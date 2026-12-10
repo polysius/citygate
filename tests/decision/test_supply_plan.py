@@ -1,0 +1,246 @@
+"""The supply plan at its boundary: artifacts in, SupplyPlan out, and how it reacts to each upstream input.
+
+Scenarios are shaped like Massachusetts send-out: about 5,000 to 40,000 MMcf a month, peaking in winter.
+The perturbation tests are the proof that the plan really depends on the forecaster, the recommender,
+the filed contract terms and the asset-derived capacity.
+"""
+
+import time
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from citygate.core.contracts import (
+    Capacity,
+    DemandAdjustment,
+    ScenarioSet,
+    SupplyPlan,
+    SupplyTerms,
+    plan_months,
+)
+from citygate.decision.nodes import register
+from citygate.decision.optimisation import Commitments, solve_supply_plan
+from citygate.decision.planning import (
+    OPTIMISED,
+    RULE_OF_THUMB,
+    adjusted_demand,
+    assumptions_from_terms,
+    citygate_prices_for_plan,
+    plan_supply,
+)
+from citygate.graph.model import NodeRegistry
+from citygate.graph.testing import run_node
+from citygate.world.fleet import FILED_SUPPLY_TERMS
+
+MONTHS = plan_months(date(2026, 9, 1))  # September to August
+JANUARY = 4
+# Normal total send-out (MMcf) for September to August, and how much of each month's weather swing is felt.
+NORMAL_TOTAL_MMCF = np.array(
+    [6_000, 10_000, 22_000, 33_000, 40_000, 34_000, 25_000, 15_000, 9_000, 6_000, 5_000, 5_500.0]
+)
+WEATHER_SENSITIVITY = np.array([0.1, 0.3, 0.7, 1.0, 1.0, 1.0, 0.7, 0.4, 0.2, 0.1, 0.0, 0.0])
+N_SCENARIOS = 36
+
+
+def scenario_set(n: int = N_SCENARIOS, seed: int = 7) -> ScenarioSet:
+    """One scenario per weather year: a seeded cold or mild swing applied to the winter months."""
+    swing = np.random.default_rng(seed).normal(0.0, 0.15, size=(n, 1))
+    total = NORMAL_TOTAL_MMCF * (1 + swing * WEATHER_SENSITIVITY)
+    return ScenarioSet(
+        months=MONTHS,
+        weather_years=tuple(range(1990, 1990 + n)),
+        residential_mmcf=0.6 * total,
+        commercial_mmcf=0.4 * total,
+    )
+
+
+def adjustment(reduction_mmcf: np.ndarray | None = None) -> DemandAdjustment:
+    reduction = np.zeros(12) if reduction_mmcf is None else reduction_mmcf
+    detail = pd.DataFrame(columns=list(DemandAdjustment.DETAIL_COLUMNS))
+    return DemandAdjustment(months=MONTHS, residential_reduction_mmcf=reduction, detail=detail)
+
+
+def terms(**changes: float) -> SupplyTerms:
+    return SupplyTerms(values={**FILED_SUPPLY_TERMS, **changes}, citations={})
+
+
+def capacity(**by_resource: np.ndarray) -> Capacity:
+    full = {resource: np.ones(12) for resource in ("pipeline", "peaking", "storage")}
+    detail = pd.DataFrame(columns=list(Capacity.DETAIL_COLUMNS))
+    return Capacity(months=MONTHS, detail=detail, **{**full, **by_resource})
+
+
+@pytest.fixture
+def gas_monthly(real_gold) -> pd.DataFrame:
+    return real_gold.query("SELECT month, citygate_price FROM fct_gas_monthly ORDER BY month")
+
+
+def plan_with(gas_monthly, *, scenarios=None, adj=None, filed=None, cap=None) -> SupplyPlan:
+    return plan_supply(
+        scenarios or scenario_set(),
+        adj or adjustment(),
+        filed or terms(),
+        cap or capacity(),
+        gas_monthly,
+        time_limit_seconds=25.0,
+    )
+
+
+# --- The plan on realistic inputs ----------------------------------------------------------------
+
+
+@pytest.fixture
+def baseline(gas_monthly) -> SupplyPlan:
+    return plan_with(gas_monthly)
+
+
+def test_every_supply_plan_column_is_filled_for_every_month_and_scenario(baseline):
+    plan = baseline
+    assert tuple(plan.by_month["month"]) == MONTHS
+    assert list(plan.outcomes["weather_year"]) == list(scenario_set().weather_years)
+    assert not plan.by_month.isna().any().any()
+    assert not plan.outcomes.isna().any().any()
+    assert set(plan.strategies["strategy"]) == {OPTIMISED, RULE_OF_THUMB}
+
+
+def test_nominations_respect_the_filed_pipeline_limits(baseline):
+    nominations = baseline.nominations_mmcf
+    cap = FILED_SUPPLY_TERMS["pipeline_capacity_mmcf"]
+    assert (nominations <= cap + 1e-6).all()
+    assert (nominations >= cap * FILED_SUPPLY_TERMS["pipeline_min_take_fraction"] - 1e-6).all()
+
+
+def test_optimised_plan_is_no_costlier_than_the_rule_of_thumb_on_the_same_scenarios(baseline):
+    by_strategy = baseline.strategies.set_index("strategy")["expected_cost_musd"]
+
+    assert by_strategy[OPTIMISED] <= by_strategy[RULE_OF_THUMB] + 1e-9
+    assert by_strategy[OPTIMISED] == pytest.approx(baseline.expected_cost_musd)
+    assert baseline.expected_cost_musd == pytest.approx(baseline.outcomes["total_cost_musd"].mean())
+
+
+def test_the_supply_plan_with_36_scenarios_solves_within_the_time_budget(gas_monthly):
+    started = time.perf_counter()
+    plan_with(gas_monthly)
+    assert time.perf_counter() - started < 30.0
+
+
+# --- Prices -----------------------------------------------------------------------------------------
+
+
+def test_plan_prices_are_the_calendar_month_mean_of_the_last_three_complete_years():
+    months = pd.date_range("2018-01-01", "2026-08-01", freq="MS")
+    price = (months.year - 2000) * 10.0 + months.month  # 2023 -> 230 + month, and so on
+    history = pd.DataFrame({"month": months, "citygate_price": price})
+    history.loc[history["month"] == "2026-03-01", "citygate_price"] = np.nan  # 2026 is incomplete anyway
+
+    prices = citygate_prices_for_plan(history, MONTHS)
+
+    # Complete years are ..., 2023, 2024, 2025 (2026 has no price for all twelve months).
+    assert prices[0] == pytest.approx(np.mean([239, 249, 259]))  # September
+    assert prices[4] == pytest.approx(np.mean([231, 241, 251]))  # January
+
+
+def test_plan_prices_use_real_history_and_are_finite(gas_monthly):
+    prices = citygate_prices_for_plan(gas_monthly, MONTHS)
+
+    assert np.isfinite(prices).all()
+    assert (prices > 0).all()
+
+
+# --- Integration perturbations --------------------------------------------------------------------------
+
+
+def test_a_positive_demand_adjustment_lowers_expected_cost_and_raises_no_nomination(gas_monthly, baseline):
+    winter_savings = np.array([0, 0, 200, 600, 900, 700, 300, 0, 0, 0, 0, 0.0])
+
+    adjusted = plan_with(gas_monthly, adj=adjustment(winter_savings))
+
+    assert adjusted.expected_cost_musd < baseline.expected_cost_musd
+    assert (adjusted.nominations_mmcf <= baseline.nominations_mmcf + 1e-3).all()
+
+
+def test_demand_is_floored_at_zero_when_the_adjustment_exceeds_it(gas_monthly):
+    everything = np.full(12, 1e6)
+
+    plan = plan_with(gas_monthly, adj=adjustment(everything))
+
+    assert (plan.by_month["mean_demand_mmcf"] == 0).all()
+    assert plan.served_fraction == 1.0
+
+
+def test_half_pipeline_availability_in_january_caps_the_nomination_and_raises_cost(gas_monthly, baseline):
+    half = np.ones(12)
+    half[JANUARY] = 0.5
+
+    derated = plan_with(gas_monthly, cap=capacity(pipeline=half))
+
+    filed_capacity = FILED_SUPPLY_TERMS["pipeline_capacity_mmcf"]
+    assert derated.nominations_mmcf[JANUARY] <= 0.5 * filed_capacity + 1e-6
+    assert derated.by_month["pipeline_cap_mmcf"][JANUARY] == pytest.approx(0.5 * filed_capacity)
+    assert derated.expected_cost_musd > baseline.expected_cost_musd
+
+
+def test_no_peaking_availability_in_a_month_means_no_peaking_volume_in_any_scenario(gas_monthly):
+    january_down = np.ones(12)
+    january_down[JANUARY] = 0.0
+    demand = adjusted_demand(scenario_set(), adjustment())
+    prices = citygate_prices_for_plan(gas_monthly, MONTHS)
+
+    available = solve_supply_plan(demand, prices, assumptions_from_terms(terms(), capacity()))
+    down = assumptions_from_terms(terms(), capacity(peaking=january_down))
+    unavailable = solve_supply_plan(demand, prices, down)
+    # Even a contract that is switched on gives no January gas when January has no peaking capacity.
+    switched_on = Commitments(unavailable.commitments.nominations, np.ones(12, dtype=bool))
+    forced_on = solve_supply_plan(demand, prices, down, fixed=switched_on)
+
+    assert max(o.peaking_by_month_mmcf[JANUARY] for o in available.outcomes) > 0  # the test can fail
+    for solved in (unavailable, forced_on):
+        assert all(o.peaking_by_month_mmcf[JANUARY] == pytest.approx(0, abs=1e-9) for o in solved.outcomes)
+    assert not unavailable.commitments.peaking_active[JANUARY]  # no standby fee for gas it cannot get
+
+
+def test_doubling_the_filed_peaking_capacity_changes_the_plan_and_does_not_raise_cost(gas_monthly, baseline):
+    doubled = terms(peaking_capacity_mmcf=2 * FILED_SUPPLY_TERMS["peaking_capacity_mmcf"])
+
+    plan = plan_with(gas_monthly, filed=doubled)
+
+    assert plan.expected_cost_musd <= baseline.expected_cost_musd + 1e-9
+    assert not np.allclose(plan.by_month["peaking_cap_mmcf"], baseline.by_month["peaking_cap_mmcf"])
+    assert plan.outcomes["peaking_mmcf"].sum() != pytest.approx(baseline.outcomes["peaking_mmcf"].sum())
+
+
+# --- The graph nodes ---------------------------------------------------------------------------------------
+
+
+def test_the_plan_node_sets_a_supply_plan_from_its_input_pins(run_context):
+    registry = NodeRegistry()
+    register(registry)
+
+    outputs = run_node(
+        registry.find("decision.plan"),
+        run_context,
+        inputs={
+            "scenarios": scenario_set(n=6),
+            "adjustment": adjustment(),
+            "terms": terms(),
+            "capacity": capacity(),
+            "lakehouse": None,
+        },
+    )
+
+    assert isinstance(outputs["plan"], SupplyPlan)
+    assert len(outputs["plan"].outcomes) == 6
+
+
+def test_the_variance_node_sets_a_report_whose_effects_add_up(run_context):
+    registry = NodeRegistry()
+    register(registry)
+
+    report = run_node(registry.find("decision.variance"), run_context, inputs={"lakehouse": None})["variance"]
+
+    frame = report.frame
+    assert len(frame) == 12
+    effects = frame[["weather_effect_musd", "volume_effect_musd", "mix_effect_musd", "price_effect_musd"]]
+    np.testing.assert_allclose(effects.sum(axis=1), frame["total_variance_musd"], rtol=0, atol=1e-9)
