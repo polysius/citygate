@@ -1,0 +1,141 @@
+"""Response models of the HTTP API. Optional numbers are None where the warehouse holds NaN."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class Health(BaseModel):
+    status: str
+    mode: str  # "offline" or "live": which agent POST /ask uses
+    latest_run_id: str | None
+
+
+class Run(BaseModel):
+    run_id: str
+    graph: str
+    status: str
+    variables: str  # the what-if variables of the run, as JSON text
+    started_at: str | None
+    finished_at: str | None
+
+
+class Strategy(BaseModel):
+    strategy: str
+    expected_cost_musd: float | None
+    served_fraction: float | None
+
+
+class PlanMonth(BaseModel):
+    month: str
+    nomination_mmcf: float | None
+    peaking_active: bool
+    mean_demand_mmcf: float | None
+    pipeline_cap_mmcf: float | None
+    peaking_cap_mmcf: float | None
+    storage_cap_mmcf: float | None
+
+
+class PlanResponse(BaseModel):
+    run_id: str
+    months: list[PlanMonth]
+    peaking_months: list[str]
+    strategies: list[Strategy]
+    program_reduction_mmcf: float | None
+
+
+class CapacityMonth(BaseModel):
+    month: str
+    pipeline: float | None  # share of the resource available, 0 to 1
+    peaking: float | None
+    storage: float | None
+
+
+class Derate(BaseModel):
+    asset_id: str
+    resource: str
+    reason: str | None
+    lost: float | None  # asset-months of capacity lost
+
+
+class CapacityResponse(BaseModel):
+    run_id: str
+    by_month: list[CapacityMonth]
+    derates: list[Derate]
+
+
+class ForecastPoint(BaseModel):
+    target_date: str
+    step: int
+    point: float | None
+    lower_80: float | None
+    upper_80: float | None
+    lower_95: float | None
+    upper_95: float | None
+
+
+class BacktestRow(BaseModel):
+    model: str
+    horizon_days: int
+    mase: float | None
+    coverage_80: float | None
+    folds: int
+    drift_psi: float | None
+
+
+class ForecastResponse(BaseModel):
+    run_id: str
+    series_id: str | None
+    champion: str | None
+    points: list[ForecastPoint]
+    backtest: list[BacktestRow]
+
+
+class Offer(BaseModel):
+    offer_id: str
+    rank: int
+    score: float | None
+    enroll_probability: float | None
+
+
+class RecommendationsResponse(BaseModel):
+    run_id: str
+    customer_id: str
+    offers: list[Offer]
+
+
+class UpstreamArtifact(BaseModel):
+    artifact_id: str
+    kind: str
+    node_type: str
+    depth: int  # 1 is a direct input
+
+
+class LineageResponse(BaseModel):
+    run_id: str
+    artifact_id: str
+    upstream: list[UpstreamArtifact]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+class CitationResponse(BaseModel):
+    doc_id: str
+    page: int
+    section: str
+
+
+class AskResponse(BaseModel):
+    question: str
+    live: bool  # whether the server was started with --live
+    mode: str  # what answered: "live" or "offline-benchmark"
+    status: str
+    sql: str
+    columns: list[str]
+    rows: list[list]
+    text: str
+    citations: list[CitationResponse]
+    attempts: int
+    error: str

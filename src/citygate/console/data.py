@@ -1,0 +1,269 @@
+"""Read one run back from the warehouse, in the same SQL style as ``citygate.summary``.
+
+Every function takes a warehouse and a run id and returns plain frames or dataclasses, so the console,
+the chart command and the HTTP API share one copy of the queries. A table the run never wrote reads
+as an empty frame: a run can be partial, and the front ends show what exists.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import date, datetime, time
+from typing import Any
+
+import pandas as pd
+
+from citygate.ask import latest_run_id
+from citygate.core.warehouse import Warehouse
+
+RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
+
+STRATEGIES_SQL = """
+SELECT strategy, expected_cost_musd, served_fraction
+FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"""
+
+PLAN_SQL = """
+SELECT month, nomination_mmcf, peaking_active, mean_demand_mmcf, pipeline_cap_mmcf, peaking_cap_mmcf, storage_cap_mmcf
+FROM art_supply_plan WHERE run_id = ? ORDER BY month"""
+
+CAPACITY_SQL = "SELECT month, pipeline, peaking, storage FROM art_capacity WHERE run_id = ? ORDER BY month"
+
+DERATES_SQL = """
+SELECT asset_id, resource, reason, sum(lost_fraction) AS lost
+FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason ORDER BY asset_id, lost DESC"""
+
+REDUCTION_SQL = "SELECT sum(reduction_mmcf) AS total FROM art_demand_adjustment WHERE run_id = ?"
+
+FORECAST_SQL = """
+SELECT target_date, step, point, lower_80, upper_80, lower_95, upper_95, series_id, model
+FROM art_forecast_points WHERE run_id = ? ORDER BY step"""
+
+BACKTEST_SQL = """
+SELECT model, horizon_days, mase, coverage_80, folds, drift_psi
+FROM art_forecast_backtest WHERE run_id = ? ORDER BY mase"""
+
+HEALTH_SQL = """
+SELECT asset_id, predicted_rul_cycles, anomaly_score, is_alert
+FROM art_asset_health WHERE run_id = ? ORDER BY predicted_rul_cycles"""
+
+FINDINGS_SQL = """
+SELECT asset_id, predicted_class, count(*) AS photos, avg(confidence) AS mean_confidence
+FROM art_inspection_findings WHERE run_id = ?
+GROUP BY asset_id, predicted_class ORDER BY asset_id, photos DESC"""
+
+FLOOD_SQL = "SELECT asset_id, max_depth_m, surge_m FROM art_flood_impact WHERE run_id = ? ORDER BY max_depth_m DESC"
+
+RECOMMENDATIONS_SQL = """
+SELECT customer_id, offer_id, rank, score, enroll_probability
+FROM art_recommendations WHERE run_id = ? AND customer_id = ? ORDER BY rank"""
+
+ARTIFACTS_SQL = "SELECT artifact_id, kind, node_id, node_type FROM artifacts WHERE run_id = ? ORDER BY node_id"
+
+LINEAGE_SQL = "SELECT artifact_id, consumed_artifact_id FROM lineage WHERE run_id = ?"
+
+BRIEF_PATH_SQL = "SELECT any_value(path) AS path FROM art_brief_claims WHERE run_id = ?"
+
+
+def plain(value: Any) -> Any:
+    """A JSON-safe Python value: NaN and NaT become None, numpy scalars and dates become builtins."""
+    if value is None or value is pd.NaT:
+        return None
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, datetime):  # includes pandas.Timestamp
+        is_plain_date = value.tzinfo is None and value.time() == time(0)  # a DATE column read back by pandas
+        return value.date().isoformat() if is_plain_date else value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if hasattr(value, "item"):  # numpy scalar
+        return plain(value.item())
+    return value
+
+
+def records(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    """The rows of a frame as dicts of JSON-safe values."""
+    return [{column: plain(value) for column, value in row.items()} for row in frame.to_dict("records")]
+
+
+def _read(warehouse: Warehouse, table: str, sql: str, *params: Any) -> pd.DataFrame:
+    """The rows of ``sql``; empty when no run has written ``table`` yet."""
+    return warehouse.query(sql, list(params)) if warehouse.has_table(table) else pd.DataFrame()
+
+
+# --- runs ---------------------------------------------------------------------------------------
+
+
+def list_runs(warehouse: Warehouse) -> pd.DataFrame:
+    return _read(warehouse, "runs", RUNS_SQL)
+
+
+def find_run(warehouse: Warehouse, run_id: str) -> pd.Series | None:
+    runs = list_runs(warehouse)
+    found = runs[runs["run_id"] == run_id] if not runs.empty else runs
+    return None if found.empty else found.iloc[0]
+
+
+def resolve_run_id(warehouse: Warehouse, requested: str | None) -> str | None:
+    """The requested run if it exists, else the latest successful run; None when there is no such run."""
+    if requested is None:
+        return latest_run_id(warehouse)
+    return requested if find_run(warehouse, requested) is not None else None
+
+
+# --- what a run decided -------------------------------------------------------------------------
+
+
+def strategies(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_plan_strategies", STRATEGIES_SQL, run_id)
+
+
+def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_supply_plan", PLAN_SQL, run_id)
+
+
+def capacity_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_capacity", CAPACITY_SQL, run_id)
+
+
+def derates(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_capacity_derates", DERATES_SQL, run_id)
+
+
+def program_reduction_mmcf(warehouse: Warehouse, run_id: str) -> float | None:
+    total = _read(warehouse, "art_demand_adjustment", REDUCTION_SQL, run_id)
+    if total.empty or pd.isna(total["total"].iloc[0]):
+        return None
+    return float(total["total"].iloc[0])
+
+
+def forecast_points(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_forecast_points", FORECAST_SQL, run_id)
+
+
+def backtest(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_forecast_backtest", BACKTEST_SQL, run_id)
+
+
+def asset_health(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_asset_health", HEALTH_SQL, run_id)
+
+
+def inspection_findings(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_inspection_findings", FINDINGS_SQL, run_id)
+
+
+def flood_depths(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_flood_impact", FLOOD_SQL, run_id)
+
+
+def recommendations(warehouse: Warehouse, run_id: str, customer_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_recommendations", RECOMMENDATIONS_SQL, run_id, customer_id)
+
+
+def brief_path(warehouse: Warehouse, run_id: str) -> str | None:
+    found = _read(warehouse, "art_brief_claims", BRIEF_PATH_SQL, run_id)
+    if found.empty or pd.isna(found["path"].iloc[0]):
+        return None
+    return str(found["path"].iloc[0])
+
+
+# --- lineage ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Upstream:
+    artifact_id: str
+    kind: str
+    node_type: str
+    depth: int  # 1 is a direct input
+
+
+@dataclass(frozen=True)
+class Lineage:
+    """The artifacts of one run and which artifact each one consumed."""
+
+    artifacts: pd.DataFrame  # artifact_id, kind, node_id, node_type; empty before any run
+    edges: pd.DataFrame  # artifact_id, consumed_artifact_id
+
+    def has(self, artifact_id: str) -> bool:
+        return not self.artifacts.empty and bool((self.artifacts["artifact_id"] == artifact_id).any())
+
+    def upstream(self, artifact_id: str) -> list[Upstream]:
+        """Everything ``artifact_id`` was computed from, nearest first, each artifact once."""
+        if self.edges.empty or self.artifacts.empty:
+            return []
+        inputs: dict[str, list[str]] = {}
+        for row in self.edges.itertuples():
+            inputs.setdefault(row.artifact_id, []).append(row.consumed_artifact_id)
+        described = self.artifacts.set_index("artifact_id")
+
+        found: list[Upstream] = []
+        seen = {artifact_id}
+        frontier = [artifact_id]
+        depth = 0
+        while frontier:
+            depth += 1
+            following = []
+            for current in frontier:
+                for consumed in inputs.get(current, []):
+                    if consumed in seen:
+                        continue
+                    seen.add(consumed)
+                    following.append(consumed)
+                    kind, node_type = ("?", "?")
+                    if consumed in described.index:
+                        kind, node_type = described.loc[consumed, ["kind", "node_type"]]
+                    found.append(Upstream(consumed, str(kind), str(node_type), depth))
+            frontier = following
+        return found
+
+
+def load_lineage(warehouse: Warehouse, run_id: str) -> Lineage:
+    return Lineage(
+        _read(warehouse, "artifacts", ARTIFACTS_SQL, run_id), _read(warehouse, "lineage", LINEAGE_SQL, run_id)
+    )
+
+
+def artifact_run_id(warehouse: Warehouse, artifact_id: str) -> str | None:
+    """The run that produced an artifact; artifact ids are random, so one id names one run."""
+    if not warehouse.has_table("artifacts"):
+        return None
+    found = warehouse.query("SELECT run_id FROM artifacts WHERE artifact_id = ?", [artifact_id])
+    return None if found.empty else str(found["run_id"].iloc[0])
+
+
+# --- the whole run, for the console --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunView:
+    """Everything the console shows for one run, read once so the warehouse file is not held open."""
+
+    run_id: str
+    strategies: pd.DataFrame
+    plan: pd.DataFrame
+    derates: pd.DataFrame
+    reduction_mmcf: float | None
+    forecast: pd.DataFrame
+    backtest: pd.DataFrame
+    health: pd.DataFrame
+    findings: pd.DataFrame
+    flood: pd.DataFrame
+    lineage: Lineage
+
+
+def load_run(warehouse: Warehouse, run_id: str) -> RunView:
+    return RunView(
+        run_id=run_id,
+        strategies=strategies(warehouse, run_id),
+        plan=plan_by_month(warehouse, run_id),
+        derates=derates(warehouse, run_id),
+        reduction_mmcf=program_reduction_mmcf(warehouse, run_id),
+        forecast=forecast_points(warehouse, run_id),
+        backtest=backtest(warehouse, run_id),
+        health=asset_health(warehouse, run_id),
+        findings=inspection_findings(warehouse, run_id),
+        flood=flood_depths(warehouse, run_id),
+        lineage=load_lineage(warehouse, run_id),
+    )

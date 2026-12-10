@@ -1,0 +1,271 @@
+"""The terminal console: one tab per question an operator asks after a run."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any, ClassVar
+
+import pandas as pd
+from rich.text import Text
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import VerticalScroll
+from textual.widgets import DataTable, Footer, Header, Input, OptionList, Static, TabbedContent, TabPane, Tabs
+from textual.widgets.option_list import Option
+
+from citygate.agent.answer import Answer
+from citygate.ask import build_agent
+from citygate.console import charts, data, theme
+from citygate.core.settings import Settings
+from citygate.core.warehouse import Warehouse
+
+MAX_ANSWER_ROWS = 50
+
+
+def _academy_available() -> bool:
+    """The Learn tab exists only when the academy's ``play`` does; it is built by another module."""
+    try:
+        from citygate.academy import play  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+TAB_TITLES = {"plan": "Plan", "forecast": "Forecast", "assets": "Assets", "ask": "Ask", "lineage": "Lineage"}
+if _academy_available():
+    TAB_TITLES["learn"] = "Learn"
+
+
+def fill_table(table: DataTable, columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> None:
+    """Replace a table's contents with already formatted rows."""
+    table.clear(columns=True)
+    table.add_columns(*columns)
+    for row in rows:
+        table.add_row(*(str(cell) for cell in row))
+
+
+def _number(value: Any, spec: str = ",.1f") -> str:
+    return "" if pd.isna(value) else format(value, spec)
+
+
+class CitygateConsole(App):
+    CSS = f"""
+    Screen {{ background: {theme.BACKGROUND}; color: {theme.FOREGROUND}; }}
+    Header, Footer {{ background: {theme.SURFACE}; color: {theme.FOREGROUND}; }}
+    TabbedContent {{ height: 1fr; }}
+    Tabs {{ background: {theme.SURFACE}; }}
+    Tab.-active {{ color: {theme.FLAME}; }}
+    Underline > .underline--bar {{ color: {theme.FLAME}; }}
+    .heading {{ color: {theme.FLAME}; text-style: bold; margin: 1 0 0 0; }}
+    #banner {{ color: {theme.AMBER}; padding: 0 1; }}
+    DataTable {{ height: auto; max-height: 16; background: {theme.BACKGROUND}; }}
+    DataTable > .datatable--header {{ background: {theme.SURFACE}; color: {theme.FLAME}; }}
+    Input {{ background: {theme.SURFACE}; border: tall {theme.BAND}; }}
+    Input:focus {{ border: tall {theme.FLAME}; }}
+    OptionList {{ height: 12; background: {theme.BACKGROUND}; }}
+    .muted {{ color: {theme.MUTED}; }}
+    """
+    TITLE = "citygate"
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("q", "quit", "Quit"),
+        Binding("escape", "focus_tabs", "Tabs"),
+        *(
+            Binding(str(number), f"show_tab('{tab}')", TAB_TITLES[tab], show=False)
+            for number, tab in enumerate(TAB_TITLES, start=1)
+        ),
+    ]
+
+    def __init__(self, settings: Settings, *, live: bool = False, run_id: str | None = None) -> None:
+        super().__init__()
+        self.settings = settings
+        self.live = live
+        self.requested_run_id = run_id
+        self.view: data.RunView | None = None
+
+    # --- layout ---------------------------------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield Static("", id="banner")
+        with TabbedContent(initial="plan"):
+            with TabPane("Plan", id="plan"), VerticalScroll():
+                yield Static("Supply strategies", classes="heading")
+                yield DataTable(id="strategies", cursor_type="row")
+                yield Static("Monthly nomination against capacity", classes="heading")
+                yield Static(id="plan-bars")
+                yield Static("Capacity derates by asset and reason", classes="heading")
+                yield DataTable(id="derates", cursor_type="row")
+                yield Static(id="reduction", classes="muted")
+            with TabPane("Forecast", id="forecast"), VerticalScroll():
+                yield Static("30-day send-out forecast", classes="heading")
+                yield Static(id="forecast-chart")
+                yield Static("Backtest", classes="heading")
+                yield DataTable(id="backtest", cursor_type="row")
+            with TabPane("Assets", id="assets"), VerticalScroll():
+                yield Static("Compressor health", classes="heading")
+                yield DataTable(id="health", cursor_type="row")
+                yield Static("Inspection findings", classes="heading")
+                yield DataTable(id="findings", cursor_type="row")
+                yield Static("Flood depths", classes="heading")
+                yield DataTable(id="flood", cursor_type="row")
+            with TabPane("Ask", id="ask"), VerticalScroll():
+                yield Input(placeholder="Ask about the twin's data, then press Enter", id="question")
+                yield Static(id="ask-meta", classes="muted")
+                yield Static(id="ask-sql", classes="muted")
+                yield DataTable(id="ask-rows", cursor_type="row")
+                yield Static(id="ask-text")
+                yield Static(id="ask-sources", classes="muted")
+            with TabPane("Lineage", id="lineage"), VerticalScroll():
+                yield Static("Pick an artifact to see what it was computed from", classes="heading")
+                yield OptionList(id="artifacts")
+                yield DataTable(id="upstream", cursor_type="row")
+            if _academy_available():
+                from citygate.console.learn import LearnPane
+
+                yield LearnPane(self.settings, id="learn")
+        yield Footer()
+
+    # --- loading --------------------------------------------------------------------------------
+
+    def on_mount(self) -> None:
+        self.load_run()
+
+    def load_run(self) -> None:
+        """Read the run once, then close the warehouse so ``citygate run`` can write while the console is open."""
+        self.view = None
+        if self.settings.warehouse_path.exists():
+            with Warehouse(self.settings.warehouse_path, read_only=True) as warehouse:
+                run_id = data.resolve_run_id(warehouse, self.requested_run_id)
+                self.view = data.load_run(warehouse, run_id) if run_id else None
+        banner = self.query_one("#banner", Static)
+        if self.view is None:
+            banner.update("No run yet. Run `citygate demo`, then restart the console.")
+            self.sub_title = "no run"
+            return
+        banner.display = False
+        self.sub_title = f"run {self.view.run_id}"
+        self._show_plan(self.view)
+        self._show_forecast(self.view)
+        self._show_assets(self.view)
+        self._show_lineage(self.view)
+
+    def _show_plan(self, view: data.RunView) -> None:
+        fill_table(
+            self.query_one("#strategies", DataTable),
+            ("strategy", "expected cost ($M)", "served"),
+            [
+                (r.strategy, _number(r.expected_cost_musd), _number(r.served_fraction, ".2%"))
+                for r in view.strategies.itertuples()
+            ],
+        )
+        self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
+        fill_table(
+            self.query_one("#derates", DataTable),
+            ("asset", "resource", "reason", "asset-months lost"),
+            [(r.asset_id, r.resource, r.reason, _number(r.lost, ".2f")) for r in view.derates.itertuples()],
+        )
+        peaking = (
+            [str(m)[:7] for m in view.plan.loc[view.plan["peaking_active"], "month"]] if not view.plan.empty else []
+        )
+        lines = [f"Peaking gas is active in: {', '.join(peaking) if peaking else 'no month'}."]
+        if view.reduction_mmcf is not None:
+            lines.append(f"Efficiency programs remove {view.reduction_mmcf:,.0f} MMcf of residential demand.")
+        self.query_one("#reduction", Static).update("\n".join(lines))
+
+    def _show_forecast(self, view: data.RunView) -> None:
+        self.query_one("#forecast-chart", Static).update(charts.forecast_chart(view.forecast))
+        fill_table(
+            self.query_one("#backtest", DataTable),
+            ("model", "horizon (days)", "MASE", "80% coverage", "folds"),
+            [
+                (r.model, r.horizon_days, _number(r.mase, ".3f"), _number(r.coverage_80, ".1%"), r.folds)
+                for r in view.backtest.itertuples()
+            ],
+        )
+
+    def _show_assets(self, view: data.RunView) -> None:
+        fill_table(
+            self.query_one("#health", DataTable),
+            ("asset", "remaining life (cycles)", "anomaly score", "alert"),
+            [
+                (
+                    r.asset_id,
+                    _number(r.predicted_rul_cycles, ",.0f"),
+                    _number(r.anomaly_score, ".2f"),
+                    "ALERT" if r.is_alert else "",
+                )
+                for r in view.health.itertuples()
+            ],
+        )
+        fill_table(
+            self.query_one("#findings", DataTable),
+            ("asset", "finding", "photos", "mean confidence"),
+            [
+                (r.asset_id, r.predicted_class, r.photos, _number(r.mean_confidence, ".2f"))
+                for r in view.findings.itertuples()
+            ],
+        )
+        fill_table(
+            self.query_one("#flood", DataTable),
+            ("asset", "deepest water (m)", "surge (m)"),
+            [(r.asset_id, _number(r.max_depth_m, ".2f"), _number(r.surge_m, ".2f")) for r in view.flood.itertuples()],
+        )
+
+    def _show_lineage(self, view: data.RunView) -> None:
+        picker = self.query_one("#artifacts", OptionList)
+        picker.clear_options()
+        picker.add_options(
+            Option(f"{r.node_type}  ({r.kind})  {r.artifact_id}", id=r.artifact_id)
+            for r in view.lineage.artifacts.itertuples()
+        )
+
+    # --- actions --------------------------------------------------------------------------------
+
+    def action_show_tab(self, tab: str) -> None:
+        self.query_one(TabbedContent).active = tab
+
+    def action_focus_tabs(self) -> None:
+        self.query_one(Tabs).focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if self.view is None or event.option_list.id != "artifacts" or event.option.id is None:
+            return
+        upstream = self.view.lineage.upstream(event.option.id)
+        fill_table(
+            self.query_one("#upstream", DataTable),
+            ("depth", "node", "kind", "artifact"),
+            [(u.depth, u.node_type, u.kind, u.artifact_id) for u in upstream]
+            or [("", "nothing: this artifact read no other artifact", "", "")],
+        )
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        question = event.value.strip()
+        if event.input.id != "question" or not question:
+            return
+        if self.view is None:
+            self.query_one("#ask-meta", Static).update("No run yet: run `citygate demo` first.")
+            return
+        self.query_one("#ask-meta", Static).update("asking...")
+        self.ask_question(question)
+
+    @work(thread=True, exclusive=True)
+    def ask_question(self, question: str) -> None:
+        """Run the agent off the UI thread: live mode waits on the network."""
+        with Warehouse(self.settings.warehouse_path, read_only=True) as warehouse:
+            answer = build_agent(warehouse, live=self.live).ask(question)
+        self.call_from_thread(self.show_answer, answer)
+
+    def show_answer(self, answer: Answer) -> None:
+        self.query_one("#ask-meta", Static).update(
+            f"mode: {answer.mode}   status: {answer.status}   attempts: {answer.attempts}"
+        )
+        self.query_one("#ask-sql", Static).update(Text(answer.sql))
+        fill_table(
+            self.query_one("#ask-rows", DataTable),
+            answer.columns,
+            [[data.plain(value) for value in row] for row in answer.rows[:MAX_ANSWER_ROWS]],
+        )
+        self.query_one("#ask-text", Static).update(Text(answer.text or answer.error))
+        sources = [f"source: {c.doc_id}, page {c.page}" for c in answer.citations]
+        self.query_one("#ask-sources", Static).update("\n".join(sources))

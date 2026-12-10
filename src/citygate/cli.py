@@ -4,6 +4,9 @@
     citygate run --set storm_surge_m=2.5  run a graph with what-if variables
     citygate ask "which plan month has the highest nomination?"   ask the twin (add --live for Claude)
     citygate learn                        play one Academy session about how the twin works
+    citygate console                      browse the latest run in a terminal UI
+    citygate chart plan                   draw a chart inline (PNG in Ghostty, kitty or WezTerm)
+    citygate serve --port 8000            serve the latest run over HTTP
     citygate graph build                  rewrite graphs/decision_cycle.json from the node registry
     citygate graph palette                list every kind of node
     citygate world                        write the seeded synthetic sources only
@@ -110,6 +113,28 @@ def _cmd_learn(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _cmd_console(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.console.app import CitygateConsole
+
+    CitygateConsole(settings, live=args.live).run()
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace, settings: Settings) -> int:
+    import uvicorn
+
+    from citygate.serve.app import create_app
+
+    uvicorn.run(create_app(settings, live=args.live), host="127.0.0.1", port=args.port)
+    return 0
+
+
+def _cmd_chart(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.console.chart_command import show_chart
+
+    return show_chart(settings, args.chart, console, png_path=Path(args.png) if args.png else None)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="citygate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -132,6 +157,20 @@ def build_parser() -> argparse.ArgumentParser:
     ask.set_defaults(handler=_cmd_ask)
 
     commands.add_parser("learn", help="play one Academy session").set_defaults(handler=_cmd_learn)
+
+    console_command = commands.add_parser("console", help="open the terminal console on the latest run")
+    console_command.add_argument("--live", action="store_true", help="the Ask tab asks Claude")
+    console_command.set_defaults(handler=_cmd_console)
+
+    serve = commands.add_parser("serve", help="serve the HTTP API on 127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--live", action="store_true", help="POST /ask asks Claude (needs the llm extra)")
+    serve.set_defaults(handler=_cmd_serve)
+
+    chart = commands.add_parser("chart", help="draw a chart of the latest run (an inline image in Ghostty)")
+    chart.add_argument("chart", choices=("plan", "forecast"))
+    chart.add_argument("--png", metavar="FILE", help="write the PNG to FILE instead of drawing it")
+    chart.set_defaults(handler=_cmd_chart)
 
     graph = commands.add_parser("graph", help="build or inspect graphs")
     graph_commands = graph.add_subparsers(dest="graph_command", required=True)

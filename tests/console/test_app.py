@@ -1,0 +1,134 @@
+"""Open each console tab with Textual's pilot over the small warehouse."""
+
+import asyncio
+import functools
+
+import pytest
+from textual.widgets import DataTable, Input, OptionList, RichLog, Static, TabbedContent
+
+from citygate.console.app import CitygateConsole
+from citygate.core.settings import Settings
+from tests.console.small_run import NEW
+
+SIZE = (150, 60)
+
+
+def pilot_test(test):
+    """Run an async test body to completion; the project has no async pytest plugin."""
+
+    @functools.wraps(test)
+    def run(**fixtures):
+        asyncio.run(test(**fixtures))
+
+    return run
+
+
+def _text(app, selector: str) -> str:
+    return str(app.query_one(selector, Static).content)
+
+
+def _cells(app, selector: str) -> list[list[str]]:
+    table = app.query_one(selector, DataTable)
+    return [[str(cell) for cell in table.get_row_at(row)] for row in range(table.row_count)]
+
+
+@pilot_test
+async def test_plan_tab_shows_strategies_bars_derates_and_program_reduction(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert app.sub_title == f"run {NEW}"
+        assert _cells(app, "#strategies")[0][:2] == ["stochastic", "20.0"]
+        bars = _text(app, "#plan-bars")
+        assert "2027-02" in bars and "peaking" in bars
+        assert ["CS-B", "pipeline", "overhaul", "0.50"] in _cells(app, "#derates")
+        assert "2027-02" in _text(app, "#reduction")  # the peaking month
+        assert "12 MMcf" in _text(app, "#reduction")
+
+
+@pilot_test
+async def test_forecast_tab_shows_the_chart_and_the_backtest(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("2")
+        assert app.query_one(TabbedContent).active == "forecast"
+        assert "2027-01-04" in _text(app, "#forecast-chart")
+        assert _cells(app, "#backtest")[0] == ["gbm", "7", "0.300", "75.0%", "6"]
+        assert _cells(app, "#backtest")[1][3] == ""  # a missing coverage is blank, not "nan"
+
+
+@pilot_test
+async def test_assets_tab_shows_health_findings_and_flood_depths(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("3")
+        assert app.query_one(TabbedContent).active == "assets"
+        assert _cells(app, "#health")[0] == ["CS-A", "40", "0.90", "ALERT"]
+        assert ["CS-A", "crack", "2", "0.70"] in _cells(app, "#findings")
+        assert _cells(app, "#flood")[0] == ["CS-A", "1.50", "2.50"]
+
+
+@pilot_test
+async def test_ask_tab_shows_an_offline_answer_with_mode_sql_and_rows(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("4")
+        question = app.query_one("#question", Input)
+        question.focus()
+        question.value = "Which month of the plan has the highest nomination?"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "offline-benchmark" in _text(app, "#ask-meta")
+        assert "art_supply_plan" in _text(app, "#ask-sql")
+        assert _cells(app, "#ask-rows") == [["2027-02-01", "600.0"]]
+
+
+@pilot_test
+async def test_lineage_tab_lists_what_an_artifact_was_computed_from(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("5")
+        picker = app.query_one("#artifacts", OptionList)
+        assert picker.option_count == 4
+        picker.focus()
+        picker.highlighted = picker.get_option_index(f"{NEW}-brief")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert [row[:2] for row in _cells(app, "#upstream")] == [
+            ["1", "decision.plan"],
+            ["2", "forecast.train"],
+            ["2", "lakehouse.build"],
+        ]
+
+
+@pilot_test
+async def test_without_a_run_the_console_says_to_run_the_demo(tmp_path):
+    app = CitygateConsole(Settings(data_dir=tmp_path))
+    async with app.run_test(size=SIZE) as pilot:
+        assert "citygate demo" in _text(app, "#banner")
+        assert app.sub_title == "no run"
+        await pilot.press("4")
+        app.query_one("#question", Input).focus()
+        await pilot.press("x", "enter")
+        assert "No run yet" in _text(app, "#ask-meta")
+
+
+@pilot_test
+async def test_the_learn_tab_runs_an_academy_session_when_the_academy_exists(small_settings):
+    pytest.importorskip("citygate.academy.play")
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        assert "learn" in {pane.id for pane in app.query("TabPane")}
+        await pilot.press("6")
+        await pilot.click("#learn-start")
+        learner_input = app.query_one("#learn-input", Input)
+        for _ in range(100):  # the session runs in a thread; wait until it asks its first question
+            await pilot.pause(0.1)
+            if not learner_input.disabled:
+                break
+        assert not learner_input.disabled
+        learner_input.value = "1"
+        await pilot.press("enter")
+        await pilot.pause()
+        log = "\n".join(line.text for line in app.query_one("#learn-log", RichLog).lines)
+        assert "> 1" in log  # the answer reached the session and was echoed

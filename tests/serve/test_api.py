@@ -1,0 +1,177 @@
+"""The HTTP API over a small warehouse of two runs (see tests/console/small_run.py)."""
+
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from citygate.agent.llm import OFFLINE_MODE
+from citygate.core.settings import Settings
+from citygate.serve.app import create_app
+from tests.console.small_run import BRIEF_HTML, NEW, OLD, add_failed_run
+
+
+@pytest.fixture
+def client(small_settings):
+    return TestClient(create_app(small_settings))
+
+
+@pytest.fixture
+def empty_client(tmp_path):
+    """A server started before any run has created the warehouse."""
+    return TestClient(create_app(Settings(data_dir=tmp_path)))
+
+
+def test_before_any_run_every_run_route_says_to_run_the_demo(empty_client):
+    for path in (
+        "/runs/latest",
+        "/plan",
+        "/capacity",
+        "/forecast",
+        "/recommendations/c-1",
+        "/lineage/x",
+        "/brief/latest",
+    ):
+        response = empty_client.get(path)
+        assert response.status_code == 404, path
+        assert "citygate demo" in response.json()["detail"]
+    assert empty_client.post("/ask", json={"question": "anything"}).status_code == 404
+    assert empty_client.get("/runs").json() == []
+    assert empty_client.get("/health").json() == {"status": "ok", "mode": "offline", "latest_run_id": None}
+
+
+def test_the_latest_run_is_the_newest_successful_one(small_settings):
+    add_failed_run(small_settings)
+    client = TestClient(create_app(small_settings))
+    assert client.get("/runs/latest").json()["run_id"] == NEW
+    assert client.get("/health").json()["latest_run_id"] == NEW
+    assert [run["run_id"] for run in client.get("/runs").json()] == ["run-failed", NEW, OLD]
+
+
+def test_run_id_reads_an_older_run_and_an_unknown_run_is_a_404(client):
+    nominations = lambda run: [m["nomination_mmcf"] for m in client.get("/plan", params=run).json()["months"]]  # noqa: E731
+    assert nominations({}) == [200.0, 600.0, 400.0]
+    assert nominations({"run_id": OLD}) == [100.0, 300.0, 200.0]
+    missing = client.get("/plan", params={"run_id": "nope"})
+    assert missing.status_code == 404
+    assert "nope" in missing.json()["detail"]
+
+
+def test_plan_lists_months_peaking_months_strategies_and_program_reduction(client):
+    plan = client.get("/plan").json()
+    assert [m["month"] for m in plan["months"]] == ["2027-01-01", "2027-02-01", "2027-03-01"]
+    assert plan["peaking_months"] == ["2027-02-01"]
+    assert [s["strategy"] for s in plan["strategies"]] == ["stochastic", "deterministic"]
+    assert plan["program_reduction_mmcf"] == 12.0  # (1 + 2 + 3) * 2 for the latest run
+
+
+def test_capacity_sums_derates_by_asset_and_reason(client):
+    capacity = client.get("/capacity").json()
+    derates = {(d["asset_id"], d["reason"]): d["lost"] for d in capacity["derates"]}
+    assert derates == {("CS-A", "anomaly_alert"): 0.1, ("CS-A", "overhaul"): 0.2, ("CS-B", "overhaul"): 0.5}
+    assert capacity["by_month"][1]["pipeline"] == 0.8
+
+
+def test_forecast_returns_points_and_backtest_with_missing_numbers_as_null(client):
+    forecast = client.get("/forecast").json()
+    assert forecast["champion"] == "gbm"
+    assert [p["step"] for p in forecast["points"]] == [1, 2, 3, 4]
+    assert forecast["points"][2]["lower_95"] is None
+    assert forecast["backtest"][0]["model"] == "gbm"
+    assert forecast["backtest"][1]["coverage_80"] is None
+
+
+def test_recommendations_are_ranked_for_one_customer(client):
+    offers = client.get("/recommendations/c-1").json()["offers"]
+    assert [(o["rank"], o["offer_id"]) for o in offers] == [(1, "o-1"), (2, "o-2")]
+    assert client.get("/recommendations/nobody").status_code == 404
+
+
+def test_lineage_walks_upstream_from_an_artifact(client):
+    upstream = client.get(f"/lineage/{NEW}-brief").json()["upstream"]
+    assert [(u["kind"], u["depth"]) for u in upstream] == [
+        ("SupplyPlan", 1),
+        ("Forecast", 2),
+        ("LakehouseBuild", 2),
+    ]
+
+
+def test_lineage_of_an_older_runs_artifact_points_to_its_run(client):
+    response = client.get(f"/lineage/{OLD}-brief")
+    assert response.status_code == 404
+    assert f"?run_id={OLD}" in response.json()["detail"]
+    assert client.get(f"/lineage/{OLD}-brief", params={"run_id": OLD}).status_code == 200
+
+
+def test_ask_answers_offline_and_says_which_mode_answered(client):
+    response = client.post("/ask", json={"question": "Which month of the plan has the highest nomination?"})
+    body = response.json()
+    assert response.status_code == 200
+    assert (body["live"], body["mode"], body["status"]) == (False, OFFLINE_MODE, "answered")
+    assert body["rows"] == [["2027-02-01", 600.0]]
+    assert "art_supply_plan" in body["sql"]
+
+
+def test_ask_refuses_an_off_topic_question_with_a_200(client):
+    body = client.post("/ask", json={"question": "Tell me a joke about penguins"}).json()
+    assert body["status"] == "refused"
+    assert body["text"]
+
+
+def test_the_server_reports_live_mode_only_when_started_with_it(small_settings):
+    assert TestClient(create_app(small_settings, live=True)).get("/health").json()["mode"] == "live"
+
+
+def test_brief_latest_returns_the_brief_html(client):
+    response = client.get("/brief/latest")
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.text == BRIEF_HTML
+    assert client.get("/brief/latest", params={"run_id": OLD}).status_code == 404  # that run's file is gone
+
+
+# --- /inspect: the vision app mounted over the warehouse's defect library ----------------------------
+
+
+def _photo(path) -> bytes:
+    return path.read_bytes()
+
+
+def test_a_library_photo_finds_its_own_defect_class_first(client, small_settings):
+    folder = small_settings.data_dir / "synthetic" / "vision" / "images"
+    assert client.get("/inspect/health").json() == {"status": "ok", "gallery_size": 6}
+    for label in ("clean", "crack"):
+        response = client.post(
+            "/inspect/search", params={"k": 3}, files={"file": ("p.png", _photo(folder / f"lib-{label}-1.png"))}
+        )
+        matches = response.json()["matches"]
+        assert response.status_code == 200
+        assert [m["label"] for m in matches] == [label] * 3
+
+
+class FakeSearcher:
+    gallery_size = 1
+
+    def search(self, image, k):
+        return []
+
+
+def test_inspect_upload_limits_still_apply(small_settings):
+    client = TestClient(create_app(small_settings, searcher=FakeSearcher()))
+
+    too_big = client.post("/inspect/search", files={"file": ("p.png", b"x" * (11 * 1024 * 1024))})
+    assert too_big.status_code == 413
+
+    not_an_image = client.post("/inspect/search", files={"file": ("p.png", b"not an image")})
+    assert not_an_image.status_code == 400
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (4000, 10)).save(buffer, "PNG")  # long side more than 100 times the short side
+    assert client.post("/inspect/search", files={"file": ("p.png", buffer.getvalue())}).status_code == 400
+
+
+def test_inspect_without_a_library_is_a_404(empty_client):
+    buffer = io.BytesIO()
+    Image.new("RGB", (20, 20)).save(buffer, "PNG")
+    response = empty_client.post("/inspect/search", files={"file": ("p.png", buffer.getvalue())})
+    assert response.status_code == 404

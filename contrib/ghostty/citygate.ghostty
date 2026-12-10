@@ -1,0 +1,42 @@
+# citygate settings for Ghostty. Load this file from your own config (see README.md).
+#
+# Every key below was checked against src/config/Config.zig of the ghostty-windows source tree.
+# The colours are the console's own (src/citygate/console/theme.py), so the console, the PNG charts
+# and the terminal around them match.
+
+# Colours
+background = #10151b
+foreground = #d8dee6
+cursor-color = #4da3ff
+selection-background = #2b4a6b
+selection-foreground = #d8dee6
+
+# ANSI palette: 0 to 7 are the normal colours, 8 to 15 the bright ones.
+palette = 0=#1c232c
+palette = 1=#ef6b6b
+palette = 2=#4ec9a0
+palette = 3=#f5a623
+palette = 4=#4da3ff
+palette = 5=#c792ea
+palette = 6=#56d4dd
+palette = 7=#d8dee6
+palette = 8=#7b8794
+palette = 9=#ff8a8a
+palette = 10=#74e0bb
+palette = 11=#ffc15e
+palette = 12=#7dbcff
+palette = 13=#dcb0f5
+palette = 14=#86e6ee
+palette = 15=#ffffff
+
+# Text and room around it
+font-size = 13
+window-padding-x = 8
+window-padding-y = 6
+
+# Open the console with Ctrl+Shift+G. The text action types the command into the focused shell and
+# presses Enter (\r). Change the --project path to where you cloned citygate.
+keybind = ctrl+shift+g=text:uv run --project C:/Users/you/citygate citygate console\r
+
+# The same command in the command palette.
+command-palette-entry = title:Open the citygate console,description:Run citygate console in this shell,action:"text:uv run --project C:/Users/you/citygate citygate console\r"

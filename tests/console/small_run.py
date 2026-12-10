@@ -1,0 +1,243 @@
+"""A small warehouse for the console and API tests: two successful runs whose numbers differ.
+
+``run-old`` started first; ``run-new`` is the latest and has twice the nominations, so a test that reads
+the wrong run sees the wrong number. Every ``art_*`` table the front ends read carries both runs.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+
+import pandas as pd
+from PIL import Image, ImageDraw
+
+from citygate.core.settings import Settings
+from citygate.core.warehouse import Warehouse
+
+OLD, NEW = "run-old", "run-new"
+MONTHS = [date(2027, 1, 1), date(2027, 2, 1), date(2027, 3, 1)]
+FORECAST_DAYS = 4
+LIBRARY_LABELS = ("clean", "crack")
+LIBRARY_PHOTOS_PER_LABEL = 3
+BRIEF_HTML = "<html><body><h1>Winter brief</h1></body></html>"
+
+
+def build_small_settings(root: Path) -> Settings:
+    """Write the warehouse, the defect library photos and a brief under ``root``; return its settings."""
+    settings = Settings(data_dir=root)
+    with Warehouse(settings.warehouse_path) as warehouse:
+        _write_runs(warehouse)
+        for run_id, scale in ((OLD, 1), (NEW, 2)):
+            for table, frame in _run_tables(run_id, scale, settings).items():
+                warehouse.append(table, frame)
+        warehouse.replace("dim_defect_library", _write_library(settings))
+    return settings
+
+
+def add_failed_run(settings: Settings) -> None:
+    """A run newer than both, with no results: the latest *successful* run must still be ``run-new``."""
+    with Warehouse(settings.warehouse_path) as warehouse:
+        warehouse.append("runs", pd.DataFrame([_run_row("run-failed", datetime(2027, 1, 1), "failed")]))
+
+
+def _run_row(run_id: str, started: datetime, status: str = "ok") -> dict:
+    return {
+        "run_id": run_id,
+        "graph": "decision_cycle",
+        "variables_json": "{}",
+        "started_at": started,
+        "finished_at": started,
+        "status": status,
+    }
+
+
+def _write_runs(warehouse: Warehouse) -> None:
+    warehouse.append("runs", pd.DataFrame([_run_row(OLD, datetime(2026, 1, 1)), _run_row(NEW, datetime(2026, 2, 1))]))
+
+
+def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.DataFrame]:
+    ids = {name: f"{run_id}-{name}" for name in ("lake", "forecast", "plan", "brief")}
+    keys = {"run_id": run_id}
+    brief_path = settings.out_dir / f"brief-{run_id}.html"
+    brief_path.parent.mkdir(parents=True, exist_ok=True)
+    if run_id == NEW:
+        brief_path.write_text(BRIEF_HTML, encoding="utf-8")
+
+    forecast_days = [date(2027, 1, 1 + step) for step in range(FORECAST_DAYS)]
+    return {
+        "artifacts": pd.DataFrame(
+            {
+                "run_id": run_id,
+                "artifact_id": list(ids.values()),
+                "kind": ["LakehouseBuild", "Forecast", "SupplyPlan", "Brief"],
+                "node_id": [1, 2, 3, 4],
+                "node_type": ["lakehouse.build", "forecast.train", "decision.plan", "report.brief"],
+            }
+        ),
+        "lineage": pd.DataFrame(
+            {
+                "run_id": run_id,
+                "artifact_id": [ids["forecast"], ids["plan"], ids["plan"], ids["brief"]],
+                "consumed_artifact_id": [ids["lake"], ids["forecast"], ids["lake"], ids["plan"]],
+            }
+        ),
+        "art_supply_plan": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "month": MONTHS,
+                "nomination_mmcf": [100.0 * scale, 300.0 * scale, 200.0 * scale],
+                "peaking_active": [False, True, False],
+                "mean_demand_mmcf": [90.0, 280.0, 190.0],
+                "pipeline_cap_mmcf": [250.0, 250.0, 250.0],
+                "peaking_cap_mmcf": [50.0, 50.0, 50.0],
+                "storage_cap_mmcf": [500.0, 500.0, 500.0],
+                "citygate_price": [5.0, 9.0, 6.0],
+            }
+        ),
+        "art_plan_strategies": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "strategy": ["stochastic", "deterministic"],
+                "expected_cost_musd": [10.0 * scale, 12.0 * scale],
+                "served_fraction": [1.0, 0.98],
+            }
+        ),
+        "art_capacity": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "month": MONTHS,
+                "pipeline": [1.0, 0.8, 1.0],
+                "peaking": [1.0, 1.0, 1.0],
+                "storage": [1.0, 1.0, 1.0],
+            }
+        ),
+        "art_capacity_derates": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "asset_id": ["CS-A", "CS-A", "CS-B"],
+                "resource": "pipeline",
+                "month": [MONTHS[0], MONTHS[1], MONTHS[1]],
+                "lost_fraction": [0.1, 0.2, 0.5],
+                "reason": ["anomaly_alert", "overhaul", "overhaul"],
+            }
+        ),
+        "art_demand_adjustment": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "month": MONTHS,
+                "offer_category": "weatherization",
+                "expected_enrollments": 5.0,
+                "reduction_mmcf": [1.0 * scale, 2.0 * scale, 3.0 * scale],
+            }
+        ),
+        "art_forecast_points": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["forecast"],
+                "target_date": forecast_days,
+                "step": range(1, FORECAST_DAYS + 1),
+                "point": [200.0, 210.0, 230.0, 220.0],
+                "lower_80": [180.0, 190.0, 205.0, 200.0],
+                "upper_80": [220.0, 230.0, 255.0, 240.0],
+                "lower_95": [170.0, 180.0, None, 190.0],
+                "upper_95": [230.0, 240.0, 265.0, 250.0],
+                "series_id": "sendout",
+                "model": "gbm",
+            }
+        ),
+        "art_forecast_backtest": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["forecast"],
+                "model": ["gbm", "seasonal_naive"],
+                "horizon_days": [7, 7],
+                "mase": [0.3, 1.0],
+                "coverage_80": [0.75, None],
+                "folds": [6, 6],
+                "series_id": "sendout",
+                "drift_psi": 0.1,
+            }
+        ),
+        "art_asset_health": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "asset_id": ["CS-A", "CS-B"],
+                "predicted_rul_cycles": [40.0, 120.0],
+                "anomaly_score": [0.9, 0.1],
+                "is_alert": [True, False],
+                "as_of": date(2027, 1, 1),
+            }
+        ),
+        "art_inspection_findings": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "image_id": ["p1", "p2", "p3"],
+                "asset_id": ["CS-A", "CS-A", "CS-B"],
+                "predicted_class": ["crack", "crack", "clean"],
+                "confidence": [0.8, 0.6, 1.0],
+            }
+        ),
+        "art_flood_impact": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "asset_id": ["CS-A", "CS-B"],
+                "max_depth_m": [1.5, 0.0],
+                "surge_m": 2.5,
+            }
+        ),
+        "art_recommendations": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "customer_id": ["c-1", "c-1", "c-2"],
+                "offer_id": ["o-1", "o-2", "o-1"],
+                "rank": [1, 2, 1],
+                "score": [0.9 * scale, 0.5, 0.7],
+                "enroll_probability": [0.4, 0.2, 0.3],
+            }
+        ),
+        "art_brief_claims": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["brief"],
+                "claim_id": ["k1"],
+                "text": "claim",
+                "verdict": "supported",
+                "source_kind": "sql",
+                "source_ref": "x",
+                "path": str(brief_path),
+            }
+        ),
+    }
+
+
+def _write_library(settings: Settings) -> pd.DataFrame:
+    """Photos a handcrafted embedder can tell apart: plain grey, and grey with a dark diagonal crack."""
+    rows = []
+    folder = settings.data_dir / "synthetic" / "vision" / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    for label in LIBRARY_LABELS:
+        for number in range(LIBRARY_PHOTOS_PER_LABEL):
+            image = Image.new("RGB", (96, 96), (128 + number, 128, 128))
+            if label == "crack":
+                ImageDraw.Draw(image).line([(0, 10 + number), (95, 80 - number)], fill=(10, 10, 10), width=3)
+            image_id = f"lib-{label}-{number}"
+            image.save(folder / f"{image_id}.png")
+            rows.append(
+                {
+                    "image_id": image_id,
+                    "label": label,
+                    "path": f"synthetic/vision/images/{image_id}.png",
+                    "source": "synthetic",
+                }
+            )
+    return pd.DataFrame(rows)
