@@ -1,0 +1,191 @@
+# Benchmark for the citygate agent: plain-language questions with gold SQL.
+#
+# Fields: id, difficulty (easy | medium | hard), question, gold_sql, ordered (true when the row order is
+# part of the answer). Questions over artifact tables (art_*) read only the latest run, the newest
+# started_at in the runs table. Ties are broken in the SQL so each gold answer is unique.
+# Tables a question needs that a warehouse lacks (for example a warehouse that has not run the
+# recommender yet) make the evaluator skip that question, not fail it.
+
+# --- gold tables built from real data -------------------------------------------------------------
+
+- id: q01
+  difficulty: easy
+  question: What was the total residential send-out in January 2025?
+  gold_sql: >
+    SELECT round(sum(mmcf), 1) AS residential_mmcf FROM fct_sendout_daily
+    WHERE sector = 'residential' AND date >= DATE '2025-01-01' AND date < DATE '2025-02-01'
+
+- id: q02
+  difficulty: easy
+  question: What was the coldest day in 2024?
+  gold_sql: >
+    SELECT date, tavg_f FROM fct_weather_daily WHERE year(date) = 2024 ORDER BY tavg_f ASC, date ASC LIMIT 1
+
+- id: q03
+  difficulty: easy
+  question: What is the hottest day on record?
+  gold_sql: SELECT date, tmax_f FROM fct_weather_daily ORDER BY tmax_f DESC, date ASC LIMIT 1
+
+- id: q04
+  difficulty: easy
+  question: How many supply assets does the utility have?
+  gold_sql: SELECT count(*) AS assets FROM dim_asset
+
+- id: q05
+  difficulty: easy
+  question: How many compressor units are in the fleet?
+  gold_sql: SELECT count(*) AS compressor_units FROM dim_asset WHERE kind = 'compressor_unit'
+
+- id: q06
+  difficulty: easy
+  question: Which asset sits at the lowest elevation?
+  gold_sql: SELECT asset_id, elevation_m FROM dim_asset ORDER BY elevation_m ASC, asset_id ASC LIMIT 1
+
+- id: q07
+  difficulty: easy
+  question: How many residential customers were there in 2024?
+  gold_sql: SELECT residential_customers FROM dim_customer_counts WHERE year = 2024
+
+- id: q08
+  difficulty: medium
+  question: What was the average citygate price in 2023?
+  gold_sql: SELECT round(avg(citygate_price), 2) AS citygate_price FROM fct_gas_monthly WHERE year(month) = 2023
+
+- id: q09
+  difficulty: medium
+  question: Which month of 2024 had the highest commercial deliveries?
+  gold_sql: >
+    SELECT month, commercial_mmcf FROM fct_gas_monthly WHERE year(month) = 2024
+    ORDER BY commercial_mmcf DESC, month ASC LIMIT 1
+
+- id: q10
+  difficulty: medium
+  question: How many heating degree days were there in January 2025?
+  gold_sql: >
+    SELECT round(sum(hdd65), 1) AS hdd FROM fct_weather_daily
+    WHERE date >= DATE '2025-01-01' AND date < DATE '2025-02-01'
+
+- id: q11
+  difficulty: medium
+  question: Which sector had more send-out in 2024, residential or commercial?
+  gold_sql: >
+    SELECT sector FROM fct_sendout_daily WHERE year(date) = 2024
+    GROUP BY sector ORDER BY sum(mmcf) DESC, sector ASC LIMIT 1
+
+- id: q12
+  difficulty: medium
+  question: What was the average daily residential send-out in February 2024?
+  gold_sql: >
+    SELECT round(avg(mmcf), 2) AS avg_daily_mmcf FROM fct_sendout_daily
+    WHERE sector = 'residential' AND date >= DATE '2024-02-01' AND date < DATE '2024-03-01'
+
+- id: q13
+  difficulty: medium
+  question: Which station has the most assets?
+  gold_sql: >
+    SELECT station, count(*) AS assets FROM dim_asset GROUP BY station ORDER BY assets DESC, station ASC LIMIT 1
+
+- id: q14
+  difficulty: hard
+  question: Which day of 2024 had the highest total send-out across both sectors?
+  gold_sql: >
+    SELECT date, round(sum(mmcf), 1) AS total_mmcf FROM fct_sendout_daily WHERE year(date) = 2024
+    GROUP BY date ORDER BY total_mmcf DESC, date ASC LIMIT 1
+
+- id: q15
+  difficulty: hard
+  question: How many days in 2024 had more than 40 heating degree days?
+  gold_sql: SELECT count(*) AS days FROM fct_weather_daily WHERE year(date) = 2024 AND hdd65 > 40
+
+- id: q16
+  difficulty: hard
+  question: Which year up to 2025 had the highest total residential deliveries?
+  gold_sql: >
+    SELECT year(month) AS year, round(sum(residential_mmcf), 0) AS residential_mmcf FROM fct_gas_monthly
+    WHERE year(month) <= 2025 GROUP BY year(month) ORDER BY residential_mmcf DESC, year ASC LIMIT 1
+
+# --- gold tables built from the synthetic recsys sources --------------------------------------------
+
+- id: q17
+  difficulty: easy
+  question: How many customers are in each segment?
+  gold_sql: SELECT segment, count(*) AS customers FROM dim_customer GROUP BY segment
+
+- id: q18
+  difficulty: medium
+  question: Which offer title promises the highest annual therm savings?
+  gold_sql: SELECT title FROM dim_offer ORDER BY annual_therm_savings DESC, title ASC LIMIT 1
+
+- id: q19
+  difficulty: medium
+  question: How many customers enrolled in at least one offer?
+  gold_sql: SELECT count(DISTINCT customer_id) AS customers FROM fct_interactions WHERE event = 'enroll'
+
+- id: q20
+  difficulty: hard
+  question: Which offer category has the most enrollments?
+  gold_sql: >
+    SELECT o.category FROM fct_interactions i JOIN dim_offer o ON o.offer_id = i.offer_id
+    WHERE i.event = 'enroll' GROUP BY o.category ORDER BY count(*) DESC, o.category ASC LIMIT 1
+
+# --- artifact tables, latest run -----------------------------------------------------------------------
+
+- id: q21
+  difficulty: medium
+  question: Which month of the plan has the highest nomination?
+  gold_sql: >
+    SELECT month, nomination_mmcf FROM art_supply_plan
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    ORDER BY nomination_mmcf DESC, month ASC LIMIT 1
+
+- id: q22
+  difficulty: medium
+  question: Which assets lost capacity and why?
+  gold_sql: >
+    SELECT asset_id, reason, lost_fraction FROM art_capacity_derates
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND lost_fraction > 0
+
+- id: q23
+  difficulty: hard
+  question: What is the top recommended offer category?
+  gold_sql: >
+    SELECT o.category FROM art_recommendations r JOIN dim_offer o ON o.offer_id = r.offer_id
+    WHERE r.run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND r.rank = 1
+    GROUP BY o.category ORDER BY count(*) DESC, o.category ASC LIMIT 1
+
+- id: q24
+  difficulty: medium
+  question: Which supply strategy has the lowest expected cost?
+  gold_sql: >
+    SELECT strategy, expected_cost_musd FROM art_plan_strategies
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    ORDER BY expected_cost_musd ASC, strategy ASC LIMIT 1
+
+- id: q25
+  difficulty: medium
+  question: What fraction of demand does the plan serve in its worst weather scenario?
+  gold_sql: >
+    SELECT min(served_fraction) AS worst_served_fraction FROM art_plan_outcomes
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+
+- id: q26
+  difficulty: easy
+  question: Which compressor units are in alert?
+  gold_sql: >
+    SELECT asset_id FROM art_asset_health
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND is_alert
+
+- id: q27
+  difficulty: medium
+  question: In which months of the plan is peaking gas active?
+  gold_sql: >
+    SELECT month FROM art_supply_plan
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND peaking_active
+
+- id: q28
+  difficulty: hard
+  question: Which month has the largest negative revenue variance?
+  gold_sql: >
+    SELECT month, total_variance_musd FROM art_revenue_variance
+    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    ORDER BY total_variance_musd ASC, month ASC LIMIT 1

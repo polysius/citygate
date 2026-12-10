@@ -1,0 +1,144 @@
+"""A small warehouse for the agent tests: real gold tables plus hand-sized recsys and artifact tables.
+
+``real_gold`` (from tests/conftest.py) holds the real-data gold tables. The recsys gold tables and the
+artifact tables of two runs are built here, small enough to read, so each benchmark answer is checkable
+by eye. The older run has different values from the newer one, so a question that forgets to filter to
+the latest run gets the wrong answer.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pandas as pd
+
+from citygate.core.contracts import plan_months
+from citygate.core.warehouse import Warehouse
+
+OLD_RUN = "run-old"
+NEW_RUN = "run-new"
+MONTHS = plan_months(date(2026, 11, 1))
+
+
+def build_world(warehouse: Warehouse) -> None:
+    """Add the recsys gold tables, a table the agent must not see, and two runs of artifact tables."""
+    _recsys_gold(warehouse)
+    warehouse.replace("silver_secret", pd.DataFrame({"password": ["hunter2"]}))
+    truth = pd.DataFrame({"unit_id": [1], "true_rul_cycles": [99], "source": ["synthetic"]})
+    warehouse.replace("eval_sensor_truth", truth)
+    warehouse.execute(
+        "CREATE TABLE IF NOT EXISTS runs (run_id VARCHAR, graph VARCHAR, variables_json VARCHAR,"
+        " started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, status VARCHAR)"
+    )
+    add_run(warehouse, OLD_RUN, datetime(2026, 1, 1, tzinfo=UTC), peak_month=2, minimum_served=0.50,
+            cheapest="naive", alerts=["CS-S-1"], lost={"CS-S-2": ("pipeline", 0.25, "rul alert")},
+            top_offer="O1", worst_variance_month=0)
+    add_run(warehouse, NEW_RUN, datetime(2026, 2, 1, tzinfo=UTC), peak_month=5, minimum_served=0.97,
+            cheapest="optimised", alerts=["CS-N-1", "CS-C-2"],
+            lost={"CS-N-1": ("pipeline", 0.25, "rul alert"), "LNG-A": ("peaking", 0.60, "flood depth 0.8 m")},
+            top_offer="O3", worst_variance_month=3)
+
+
+def _recsys_gold(warehouse: Warehouse) -> None:
+    customers = pd.DataFrame({
+        "customer_id": [f"C{i}" for i in range(1, 7)],
+        "segment": ["residential"] * 4 + ["commercial"] * 2,
+        "town": ["Quincy", "Lynn", "Salem", "Newton", "Boston", "Everett"],
+        "home_age_years": [10, 40, 70, 25, 15, 55],
+        "floor_area_sqft": [1500, 1800, 2200, 1700, 9000, 12000],
+        "heating_system": ["gas_furnace"] * 6,
+        "income_tier": ["mid"] * 6,
+        "annual_therms": [800, 1100, 1300, 900, 5000, 7000],
+        "signup_date": [date(2020, 1, 1)] * 6,
+        "source": ["synthetic"] * 6,
+    })
+    offers = pd.DataFrame({
+        "offer_id": ["O1", "O2", "O3", "O4"],
+        "category": ["rebate", "audit", "thermostat", "heat_pump"],
+        "title": ["Furnace rebate", "Home energy audit", "Smart thermostat", "Heat pump upgrade"],
+        "annual_therm_savings": [120.0, 60.0, 90.0, 400.0],
+        "upfront_cost_usd": [3000.0, 0.0, 150.0, 9000.0],
+        "rebate_usd": [800.0, 0.0, 75.0, 2500.0],
+        "launched_on": [date(2021, 1, 1)] * 4,
+        "source": ["synthetic"] * 4,
+    })
+    events = [("C1", "O3", "view"), ("C1", "O3", "enroll"), ("C2", "O3", "enroll"), ("C3", "O1", "enroll"),
+              ("C3", "O2", "click"), ("C4", "O1", "view"), ("C1", "O2", "enroll")]
+    interactions = pd.DataFrame({
+        "customer_id": [e[0] for e in events],
+        "offer_id": [e[1] for e in events],
+        "event": [e[2] for e in events],
+        "ts": [datetime(2025, 1, 1 + i) for i in range(len(events))],
+        "source": ["synthetic"] * len(events),
+    })
+    warehouse.replace("dim_customer", customers)
+    warehouse.replace("dim_offer", offers)
+    warehouse.replace("fct_interactions", interactions)
+
+
+def add_run(
+    warehouse: Warehouse, run_id: str, started_at: datetime, *, peak_month: int, minimum_served: float,
+    cheapest: str, alerts: list[str], lost: dict[str, tuple[str, float, str]], top_offer: str,
+    worst_variance_month: int,
+) -> None:
+    """Record a run and the artifact rows it wrote, stamped with ``run_id`` like RunContext.save does."""
+    warehouse.execute("INSERT INTO runs VALUES (?, 'test', '{}', ?, NULL, 'ok')", [run_id, started_at])
+
+    nomination = [1000.0 + 10 * i for i in range(12)]
+    nomination[peak_month] = 5000.0
+    plan = pd.DataFrame({
+        "month": list(MONTHS),
+        "nomination_mmcf": nomination,
+        "peaking_active": [i in (peak_month, peak_month + 1) for i in range(12)],
+        "mean_demand_mmcf": [900.0] * 12,
+        "pipeline_cap_mmcf": [3000.0] * 12,
+        "peaking_cap_mmcf": [300.0] * 12,
+        "storage_cap_mmcf": [2000.0] * 12,
+        "citygate_price": [4.0] * 12,
+    })
+    derates = pd.DataFrame(
+        [{"asset_id": a, "resource": r, "month": MONTHS[0], "lost_fraction": f, "reason": why}
+         for a, (r, f, why) in lost.items()]
+        + [{"asset_id": "STOR-1", "resource": "storage", "month": MONTHS[0], "lost_fraction": 0.0, "reason": "none"}]
+    )
+    recommendations = pd.DataFrame({
+        "customer_id": ["C1", "C2", "C3"] * 2,
+        "offer_id": [top_offer] * 3 + ["O4"] * 3,
+        "rank": [1, 1, 1, 2, 2, 2],
+        "score": [0.9] * 3 + [0.5] * 3,
+        "enroll_probability": [0.4] * 3 + [0.1] * 3,
+    })
+    strategies = pd.DataFrame({
+        "strategy": ["optimised", "naive"],
+        "expected_cost_musd": [100.0 if cheapest == "optimised" else 130.0, 100.0 if cheapest == "naive" else 130.0],
+        "served_fraction": [0.99, 0.98],
+    })
+    outcomes = pd.DataFrame({
+        "scenario": [0, 1], "weather_year": [2015, 2016], "total_cost_musd": [100.0, 140.0],
+        "unserved_mmcf": [0.0, 5.0], "served_fraction": [0.999, minimum_served],
+        "peaking_mmcf": [0.0, 10.0], "storage_withdrawn_mmcf": [0.0, 20.0], "surplus_resold_mmcf": [0.0, 0.0],
+    })
+    health = pd.DataFrame({
+        "asset_id": ["CS-N-1", "CS-C-2", "CS-S-1"],
+        "predicted_rul_cycles": [12.0, 20.0, 150.0],
+        "anomaly_score": [0.9, 0.8, 0.1],
+        "is_alert": [a in alerts for a in ("CS-N-1", "CS-C-2", "CS-S-1")],
+        "as_of": [date(2026, 11, 1)] * 3,
+    })
+    variance_values = [-1.0, -2.0, -3.0, -4.0]
+    variance_values[worst_variance_month % 4] = -9.0
+    variance = pd.DataFrame({
+        "month": [MONTHS[i] for i in range(4)],
+        "weather_effect_musd": variance_values, "volume_effect_musd": [0.0] * 4, "mix_effect_musd": [0.0] * 4,
+        "price_effect_musd": [0.0] * 4, "total_variance_musd": variance_values,
+    })
+    frames = {
+        "art_supply_plan": plan, "art_capacity_derates": derates, "art_recommendations": recommendations,
+        "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
+        "art_revenue_variance": variance,
+    }
+    for table, frame in frames.items():
+        stamped = frame.copy()
+        stamped.insert(0, "artifact_id", f"{table}-{run_id}")
+        stamped.insert(0, "run_id", run_id)
+        warehouse.append(table, stamped)
