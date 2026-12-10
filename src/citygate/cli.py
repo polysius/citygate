@@ -66,13 +66,17 @@ def _cmd_graph_palette(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
-    from citygate.graph import GraphRunError
+    from citygate.graph import GraphError, GraphRunError
     from citygate.pipeline import DECISION_CYCLE, run_pipeline
     from citygate.summary import print_run_summary
 
     graph_path = Path(args.graph) if args.graph else DECISION_CYCLE
     try:
         outcome = run_pipeline(settings, graph_path, _parse_assignments(args.set))
+    except GraphError as error:
+        # Raised before the run starts: an unknown variable or a value of the wrong type.
+        console.print(f"[red]{error}[/red]")
+        return 2
     except GraphRunError as error:
         console.print(f"[red]run failed at node {error.node_id} ({error.node_type}):[/red] {error}")
         return 1
@@ -86,6 +90,8 @@ def _cmd_ask(args: argparse.Namespace, settings: Settings) -> int:
     from citygate.ask import build_agent
     from citygate.core.warehouse import Warehouse
 
+    if not _require_warehouse(settings):
+        return 1
     with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
         answer = build_agent(warehouse, live=args.live).ask(" ".join(args.question))
     console.print(f"[dim]mode: {answer.mode}  status: {answer.status}[/dim]")
@@ -108,6 +114,8 @@ def _cmd_learn(args: argparse.Namespace, settings: Settings) -> int:
     from citygate.academy.play import play
     from citygate.core.warehouse import Warehouse
 
+    if not _require_warehouse(settings):
+        return 1
     with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
         play(settings, warehouse, input, console.print, date.today())
     return 0
@@ -179,7 +187,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _use_utf8_output() -> None:
+    """Write UTF-8 even where Windows defaults to cp1252, so charts and tables never fail to print."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _require_warehouse(settings: Settings) -> bool:
+    """Commands that read a run need the warehouse a run writes; say so plainly when it is missing."""
+    if settings.warehouse_path.exists():
+        return True
+    console.print("[red]No warehouse yet: run `citygate demo` first.[/red]")
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
+    _use_utf8_output()
     args = build_parser().parse_args(argv)
     return args.handler(args, Settings.from_env())
 

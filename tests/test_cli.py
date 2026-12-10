@@ -1,0 +1,33 @@
+"""The CLI fails with a plain message, not a traceback, on the mistakes a new user makes first."""
+
+import shutil
+
+import pytest
+
+from citygate import cli
+from citygate.core.settings import Settings
+
+REAL_DIR = Settings.from_env().real_dir
+
+
+@pytest.fixture
+def fresh_data(tmp_path, monkeypatch):
+    """A data folder with only the committed real data, as after a fresh clone."""
+    shutil.copytree(REAL_DIR, tmp_path / "real")
+    monkeypatch.setenv("CITYGATE_DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+@pytest.mark.parametrize("argv", [["ask", "which month peaks?"], ["learn"]])
+def test_commands_that_read_a_run_ask_for_one_first(fresh_data, capsys, argv):
+    assert cli.main(argv) == 1
+    assert "run `citygate demo` first" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("assignment", "message"),
+    [("no_such_variable=1", "unknown variable"), ("storm_surge_m=abc", "is not a float")],
+)
+def test_a_bad_what_if_variable_is_a_usage_error(fresh_data, capsys, assignment, message):
+    assert cli.main(["run", "--set", assignment]) == 2
+    assert message in capsys.readouterr().out
