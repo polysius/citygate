@@ -1,29 +1,102 @@
-"""The citygate command line."""
+"""The citygate command line.
+
+    citygate demo                         generate the world, run the decision cycle, print the result
+    citygate run --set storm_surge_m=2.5  run a graph with what-if variables
+    citygate graph build                  rewrite graphs/decision_cycle.json from the node registry
+    citygate graph palette                list every kind of node
+    citygate world                        write the seeded synthetic sources only
+"""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+from rich.console import Console
+from rich.table import Table
 
 from citygate.core.settings import Settings
+
+console = Console()
+
+
+def _parse_assignments(pairs: list[str]) -> dict[str, str]:
+    variables = {}
+    for pair in pairs:
+        name, sep, value = pair.partition("=")
+        if not sep or not name:
+            raise SystemExit(f"--set expects name=value, got {pair!r}")
+        variables[name.strip()] = value.strip()
+    return variables
 
 
 def _cmd_world(args: argparse.Namespace, settings: Settings) -> int:
     from citygate.world import generate_world
 
-    written = generate_world(settings, args.modules or None)
-    for module, paths in written.items():
-        print(f"{module}: {len(paths)} file(s)")
+    for module, paths in generate_world(settings, args.modules or None).items():
+        console.print(f"{module}: {len(paths)} file(s)")
     return 0
 
 
+def _cmd_graph_build(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.graph import write_graph
+    from citygate.pipeline import DECISION_CYCLE, build_decision_cycle
+    from citygate.registry import build_registry
+
+    write_graph(build_decision_cycle(build_registry()), DECISION_CYCLE)
+    console.print(f"wrote {DECISION_CYCLE}")
+    return 0
+
+
+def _cmd_graph_palette(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.registry import build_registry
+
+    table = Table("node", "kind", "inputs", "outputs", title="citygate nodes")
+    for description in build_registry():
+        pins = [", ".join(f"{p.name}:{p.type}" for p in group) for group in (description.inputs, description.outputs)]
+        table.add_row(description.id, description.kind.value, *pins)
+    console.print(table)
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.graph import GraphRunError
+    from citygate.pipeline import DECISION_CYCLE, run_pipeline
+    from citygate.summary import print_run_summary
+
+    graph_path = Path(args.graph) if args.graph else DECISION_CYCLE
+    try:
+        outcome = run_pipeline(settings, graph_path, _parse_assignments(args.set))
+    except GraphRunError as error:
+        console.print(f"[red]run failed at node {error.node_id} ({error.node_type}):[/red] {error}")
+        return 1
+    for line in outcome.result.log:
+        console.print(f"[dim]{line}[/dim]")
+    print_run_summary(settings, outcome.run.run_id, console)
+    return 0 if outcome.result.status == "ok" else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="citygate", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="citygate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     world = commands.add_parser("world", help="write the seeded synthetic sources under data/synthetic")
     world.add_argument("modules", nargs="*", help="only these generators (default: all)")
     world.set_defaults(handler=_cmd_world)
+
+    for name, help_text in (("run", "run a decision graph"), ("demo", "run the decision cycle end to end")):
+        run = commands.add_parser(name, help=help_text)
+        run.add_argument("--graph", help="a saved graph (default: graphs/decision_cycle.json)")
+        run.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="override a graph variable")
+        run.set_defaults(handler=_cmd_run)
+
+    graph = commands.add_parser("graph", help="build or inspect graphs")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    graph_commands.add_parser("build", help="rewrite graphs/decision_cycle.json").set_defaults(handler=_cmd_graph_build)
+    graph_commands.add_parser("palette", help="list every kind of node").set_defaults(handler=_cmd_graph_palette)
     return parser
 
 
