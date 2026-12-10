@@ -1,0 +1,361 @@
+{
+  "id": "inspection",
+  "order": 5,
+  "title": "Inspection search",
+  "blurb": "How photos become findings: embeddings, nearest neighbours and recall.",
+  "units": [
+    {
+      "id": "search",
+      "title": "Search",
+      "lessons": [
+        {
+          "id": "inspection-embeddings",
+          "title": "Photos as vectors",
+          "teach": [
+            "An embedding turns a photo into a list of numbers so that photos that look alike get lists that are close together. Search then becomes geometry: find the stored lists nearest to the query's list.",
+            "Closeness is usually cosine similarity, the angle between two vectors. If every vector is scaled to length 1, the cosine similarity is just their dot product, which is fast to compute."
+          ],
+          "exercises": [
+            {
+              "id": "inspection-embeddings-q1",
+              "prompt": "What is an embedding?",
+              "explain": "Unlike a hash, an embedding is built so that nearby means similar.",
+              "concepts": [
+                "embedding"
+              ],
+              "type": "choice",
+              "options": [
+                "A hash of the file name",
+                "A label such as crack or pitting",
+                "A list of numbers that places an item in a space where similar items are close",
+                "A compressed copy of the photo"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-embeddings-q2",
+              "prompt": "Two embeddings of length 1 are compared. Their cosine similarity equals what?",
+              "explain": "Normalising first turns the cosine into a plain dot product.",
+              "concepts": [
+                "cosine-similarity"
+              ],
+              "type": "choice",
+              "options": [
+                "Their sum",
+                "Their difference",
+                "Their dot product",
+                "The square of their lengths"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-embeddings-q3",
+              "prompt": "What does a cosine similarity of 1 mean?",
+              "explain": "-1 is opposite and 0 is unrelated.",
+              "concepts": [
+                "cosine-similarity"
+              ],
+              "type": "choice",
+              "options": [
+                "The vectors are both zero",
+                "The two vectors point the same way",
+                "The vectors are opposite",
+                "The vectors are unrelated"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "inspection-embeddings-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "The scaling removes the effect of vector length.",
+              "concepts": [
+                "cosine-similarity",
+                "embedding"
+              ],
+              "type": "fill",
+              "code": "Scale each embedding to length 1 so the dot product equals the ___ similarity.",
+              "accepted": [
+                "cosine"
+              ]
+            },
+            {
+              "id": "inspection-embeddings-q5",
+              "prompt": "Match each term to its meaning.",
+              "explain": "Search compares the query's embedding with the index and returns its nearest neighbours.",
+              "concepts": [
+                "embedding",
+                "nearest-neighbour"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Embedding",
+                  "The vector for one photo"
+                ],
+                [
+                  "Query",
+                  "The photo you search with"
+                ],
+                [
+                  "Index",
+                  "The stored embeddings of every photo"
+                ],
+                [
+                  "Neighbour",
+                  "A stored vector close to the query"
+                ]
+              ]
+            },
+            {
+              "id": "inspection-embeddings-q6",
+              "prompt": "Photos of the same defect on different assets still land close together. Why?",
+              "explain": "A good embedder responds to what the photo shows, not which asset it came from.",
+              "concepts": [
+                "embedding"
+              ],
+              "type": "choice",
+              "options": [
+                "The assets have the same name",
+                "The photos were taken the same day",
+                "The index sorts them together",
+                "The embedding captures the defect's texture, which the class shares"
+              ],
+              "answer": 3
+            }
+          ]
+        },
+        {
+          "id": "inspection-search",
+          "title": "Nearest neighbours and recall",
+          "teach": [
+            "Brute-force search compares the query with every stored vector and sorts by similarity. That is exact and fast enough for thousands of photos. Approximate indexes trade a little accuracy for speed when there are millions.",
+            "Here recall at k is the share of queries that have a photo of the same defect class somewhere in their top k results. When the query photo is itself in the index, leave it out of its own results, or every query would find itself first."
+          ],
+          "exercises": [
+            {
+              "id": "inspection-search-q1",
+              "prompt": "The query photo is also stored in the index. How should evaluation treat it?",
+              "explain": "A photo is always its own nearest neighbour, which tells you nothing about search quality.",
+              "concepts": [
+                "leave-one-out",
+                "recall-at-k"
+              ],
+              "type": "choice",
+              "options": [
+                "Use it twice",
+                "Delete it from the index",
+                "Leave it out of its own results",
+                "Count it as the best match"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-search-q2",
+              "prompt": "Recall at 5 compared with recall at 1 on the same queries is what?",
+              "explain": "The top 5 contains the top 1, so a hit at 1 is a hit at 5.",
+              "concepts": [
+                "recall-at-k"
+              ],
+              "type": "choice",
+              "options": [
+                "Always equal",
+                "Unrelated",
+                "Always lower",
+                "At least as high"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "inspection-search-q3",
+              "prompt": "100 queries are run and 80 have a same-class photo as their top result. What is recall at 1?",
+              "explain": "Recall at k is a share of queries, so it lies between 0 and 1.",
+              "concepts": [
+                "recall-at-k"
+              ],
+              "type": "choice",
+              "options": [
+                "0.2",
+                "1.0",
+                "0.8",
+                "80"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-search-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "A larger k can only add results.",
+              "concepts": [
+                "recall-at-k"
+              ],
+              "type": "fill",
+              "code": "Recall at k can stay the same or go ___ as k grows.",
+              "accepted": [
+                "up"
+              ]
+            },
+            {
+              "id": "inspection-search-q5",
+              "prompt": "Why use an approximate index?",
+              "explain": "At the twin's size brute force is fine. Approximation matters when the index is huge.",
+              "concepts": [
+                "nearest-neighbour"
+              ],
+              "type": "choice",
+              "options": [
+                "It gives better results than brute force",
+                "It needs no embeddings",
+                "It trades a small loss in recall for speed on very large collections",
+                "It removes the need for a query"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-search-q6",
+              "prompt": "Put one search in order.",
+              "explain": "These four steps are all brute-force search needs.",
+              "concepts": [
+                "nearest-neighbour",
+                "leave-one-out"
+              ],
+              "type": "order",
+              "lines": [
+                "Embed the query photo",
+                "Score it against every stored embedding",
+                "Sort by similarity",
+                "Return the top k, leaving out the query itself"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "findings",
+      "title": "Findings",
+      "lessons": [
+        {
+          "id": "inspection-findings",
+          "title": "From photos to findings",
+          "teach": [
+            "A finding is a defect class predicted for an inspection photo, with a confidence. One way to get it is a vote: take the k nearest stored photos of known class and predict the majority class.",
+            "The confidence decides what happens next. A finding at or above 0.5 orders a repair, and the repair takes as many days as its class needs. A finding below 0.5 only orders a two-day reinspection, because a wrong repair on a guess could take an asset down for a month."
+          ],
+          "exercises": [
+            {
+              "id": "inspection-findings-q1",
+              "prompt": "A finding has a confidence of 0.4. What follows?",
+              "explain": "Low confidence buys a cheap second look instead of an expensive repair.",
+              "concepts": [
+                "finding-confidence"
+              ],
+              "type": "choice",
+              "options": [
+                "A short reinspection",
+                "An overhaul",
+                "Nothing",
+                "A repair of the predicted class"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "inspection-findings-q2",
+              "prompt": "Why not repair on every finding, whatever its confidence?",
+              "explain": "The outage from a wrong order is paid in lost capacity.",
+              "concepts": [
+                "finding-confidence",
+                "capacity-derate"
+              ],
+              "type": "choice",
+              "options": [
+                "Repairs are free",
+                "Crews are unavailable",
+                "Photos cannot be wrong",
+                "A wrong repair order, such as a crack at 30 days, takes the asset down on a guess"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "inspection-findings-q3",
+              "prompt": "How does a nearest-neighbour vote pick a class?",
+              "explain": "A larger k smooths out odd photos but blurs rare classes.",
+              "concepts": [
+                "nearest-neighbour"
+              ],
+              "type": "choice",
+              "options": [
+                "It averages the class names",
+                "It takes the class of the farthest photo",
+                "It takes the majority class among the k nearest stored photos",
+                "It takes the first photo in the index"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "inspection-findings-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "Ties need a rule, such as taking the closest.",
+              "concepts": [
+                "nearest-neighbour"
+              ],
+              "type": "fill",
+              "code": "In a nearest-neighbour vote the predicted class is the ___ class among the k neighbours.",
+              "accepted": [
+                "majority",
+                "most common"
+              ]
+            },
+            {
+              "id": "inspection-findings-q5",
+              "prompt": "Match each defect class to the days its repair takes.",
+              "explain": "Repair days feed the lost fraction in the capacity table.",
+              "concepts": [
+                "finding-confidence",
+                "capacity-derate"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "coating_loss",
+                  "3 days"
+                ],
+                [
+                  "pitting",
+                  "7 days"
+                ],
+                [
+                  "hotspot",
+                  "10 days"
+                ],
+                [
+                  "corrosion",
+                  "14 days"
+                ],
+                [
+                  "crack",
+                  "30 days"
+                ]
+              ]
+            },
+            {
+              "id": "inspection-findings-q6",
+              "prompt": "Which defect class keeps an asset down longest?",
+              "explain": "Crack repairs take 30 days in the twin's rules.",
+              "concepts": [
+                "finding-confidence"
+              ],
+              "type": "choice",
+              "options": [
+                "hotspot",
+                "pitting",
+                "crack",
+                "coating_loss"
+              ],
+              "answer": 2
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

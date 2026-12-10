@@ -1,0 +1,352 @@
+{
+  "id": "filings",
+  "order": 7,
+  "title": "Filings and SQL",
+  "blurb": "How the twin reads its contracts and answers questions safely: BM25, citations and SQL guards.",
+  "units": [
+    {
+      "id": "documents",
+      "title": "Documents",
+      "lessons": [
+        {
+          "id": "filings-bm25",
+          "title": "Keyword search with BM25",
+          "teach": [
+            "Supply terms live in filed documents, which are split into chunks and indexed. BM25 ranks the chunks for a query. A term that is rare across the filings counts for more than a common one. Repeating a term helps, with diminishing returns. A long chunk is penalised, since it matches more words by chance.",
+            "Each chunk remembers the pages it spans, so a retrieved passage can be cited exactly."
+          ],
+          "exercises": [
+            {
+              "id": "filings-bm25-q1",
+              "prompt": "A query has the words storage and withdrawal. Storage appears in most chunks and withdrawal in a few. Which weighs more?",
+              "explain": "Inverse document frequency rewards terms that tell chunks apart.",
+              "concepts": [
+                "bm25",
+                "idf"
+              ],
+              "type": "choice",
+              "options": [
+                "Storage, because it is common",
+                "They weigh the same",
+                "Whichever comes first",
+                "Withdrawal, because it is rarer"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "filings-bm25-q2",
+              "prompt": "Why does BM25 let repeated terms add less and less?",
+              "explain": "This saturation is controlled by the k1 setting.",
+              "concepts": [
+                "bm25"
+              ],
+              "type": "choice",
+              "options": [
+                "Because repeats are errors",
+                "To favour long chunks",
+                "To save memory",
+                "The twentieth mention says little more than the second"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "filings-bm25-q3",
+              "prompt": "Why does BM25 penalise long chunks?",
+              "explain": "Length normalisation is controlled by the b setting.",
+              "concepts": [
+                "bm25"
+              ],
+              "type": "choice",
+              "options": [
+                "Long chunks have no pages",
+                "A long chunk matches more words by chance",
+                "Short chunks are always better",
+                "Long chunks are slower to read"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "filings-bm25-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "Rarer across documents means a higher weight.",
+              "concepts": [
+                "idf"
+              ],
+              "type": "fill",
+              "code": "BM25 weights rare terms using inverse ___ frequency.",
+              "accepted": [
+                "document"
+              ]
+            },
+            {
+              "id": "filings-bm25-q5",
+              "prompt": "Why split filings into chunks before indexing?",
+              "explain": "A chunk with its page span turns a search hit into a citation.",
+              "concepts": [
+                "chunking"
+              ],
+              "type": "choice",
+              "options": [
+                "A passage can be scored and cited, which a whole filing cannot",
+                "Filings cannot be indexed whole",
+                "Chunks remove duplicates",
+                "Chunks load faster than files"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "filings-bm25-q6",
+              "prompt": "Match each term to its meaning.",
+              "explain": "These are the knobs and parts of the ranking function.",
+              "concepts": [
+                "bm25",
+                "idf",
+                "chunking"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "k1",
+                  "How quickly repeats stop helping"
+                ],
+                [
+                  "b",
+                  "How strongly long chunks are penalised"
+                ],
+                [
+                  "IDF",
+                  "The weight for a term's rarity"
+                ],
+                [
+                  "Chunk",
+                  "A passage that is scored on its own"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "filings-citations",
+          "title": "Citations and claims",
+          "teach": [
+            "The decision brief states claims, such as a storage capacity or a penalty fee, and each claim points to the passage that backs it, with the document and pages. A reader can then check the source instead of trusting the sentence.",
+            "Each claim gets a verdict. If the best passage agrees, the claim is supported. If it disagrees, the claim is contradicted. If nothing relevant is found, the claim is unsupported, and it stays that way rather than being softened or given an invented source."
+          ],
+          "exercises": [
+            {
+              "id": "filings-citations-q1",
+              "prompt": "Why does a claim carry the document and pages it came from?",
+              "explain": "A citation turns an assertion into something checkable.",
+              "concepts": [
+                "citation"
+              ],
+              "type": "choice",
+              "options": [
+                "To avoid searching",
+                "To make the brief longer",
+                "So a reader can check the source",
+                "Because pages are numbered"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "filings-citations-q2",
+              "prompt": "A claim says storage holds 12 Bcf. The best passage says 9 Bcf. What is the verdict?",
+              "explain": "The passage was found and it disagrees, which is different from finding nothing.",
+              "concepts": [
+                "claim-verdict"
+              ],
+              "type": "choice",
+              "options": [
+                "Supported",
+                "Rounded",
+                "Unsupported",
+                "Contradicted"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "filings-citations-q3",
+              "prompt": "No passage is found for a claim. What should the brief do?",
+              "explain": "An honest gap is better than a false citation.",
+              "concepts": [
+                "claim-verdict",
+                "citation"
+              ],
+              "type": "choice",
+              "options": [
+                "Remove the claim silently",
+                "Mark it unsupported and not invent a source",
+                "Cite the closest document",
+                "Mark it supported"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "filings-citations-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "Unsupported is not the same as wrong. It means unchecked.",
+              "concepts": [
+                "claim-verdict"
+              ],
+              "type": "fill",
+              "code": "A claim that no retrieved passage backs gets the verdict ___.",
+              "accepted": [
+                "unsupported"
+              ]
+            },
+            {
+              "id": "filings-citations-q5",
+              "prompt": "Put the claim check in order.",
+              "explain": "The verdict is recorded with the source so the check can be repeated.",
+              "concepts": [
+                "claim-verdict",
+                "citation"
+              ],
+              "type": "order",
+              "lines": [
+                "Extract the claim from the brief",
+                "Search the chunks for it",
+                "Compare the claim with the best passage",
+                "Record the verdict with the source and pages"
+              ]
+            },
+            {
+              "id": "filings-citations-q6",
+              "prompt": "Which citation is better?",
+              "explain": "A page span lets the reader open the exact passage.",
+              "concepts": [
+                "citation"
+              ],
+              "type": "choice",
+              "options": [
+                "The filing",
+                "The documents we have",
+                "Supply filing, pages 14 to 15",
+                "A supply filing"
+              ],
+              "answer": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "questions",
+      "title": "Questions",
+      "lessons": [
+        {
+          "id": "filings-sql",
+          "title": "Read-only SQL guards",
+          "teach": [
+            "The agent answers questions about the twin by writing SQL. Before any query runs, a guard parses it and checks that it is a single SELECT over tables and functions on an allowlist. The database itself can read files and change settings from SQL, so the guard has to refuse everything it does not recognise.",
+            "The guard decides what a query is. A row cap and a timeout limit what it costs. Both are needed: a harmless SELECT can still return a billion rows.",
+            "In SQL, max() returns the largest value of a column, and ORDER BY year DESC LIMIT 1 returns the row with the latest year. dim_customer_counts has one row per year: year, residential_customers, commercial_customers and source."
+          ],
+          "exercises": [
+            {
+              "id": "filings-sql-q1",
+              "prompt": "Which of these does a read-only guard reject?",
+              "explain": "A file reader is not on the allowlist, and the data it reads is outside the warehouse.",
+              "concepts": [
+                "sql-guard",
+                "allowlist"
+              ],
+              "type": "choice",
+              "options": [
+                "WITH t AS (SELECT 1 AS n) SELECT n FROM t",
+                "SELECT * FROM read_csv('x.csv')",
+                "SELECT count(*) FROM fct_gas_monthly",
+                "SELECT avg(hdd65) FROM fct_weather_daily"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "filings-sql-q2",
+              "prompt": "Why use an allowlist instead of a blocklist of dangerous words?",
+              "explain": "A blocklist is only as good as its author's imagination.",
+              "concepts": [
+                "allowlist"
+              ],
+              "type": "choice",
+              "options": [
+                "Allowlists are shorter",
+                "Allowlists need no parser",
+                "Blocklists run slower",
+                "Anything not named is refused, including what nobody thought of"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "filings-sql-q3",
+              "prompt": "Why parse the SQL instead of searching it for forbidden words?",
+              "explain": "Comments, quoting and case can hide a word that the parser still understands.",
+              "concepts": [
+                "sql-guard"
+              ],
+              "type": "choice",
+              "options": [
+                "Parsers fix mistakes",
+                "Parsing is faster",
+                "A parser sees the statement's structure, which text matching can be tricked around",
+                "Text search is not allowed"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "filings-sql-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "Anything else, such as DROP or INSERT, is refused.",
+              "concepts": [
+                "sql-guard"
+              ],
+              "type": "fill",
+              "code": "The guard allows exactly one ___ statement.",
+              "accepted": [
+                "SELECT",
+                "select"
+              ]
+            },
+            {
+              "id": "filings-sql-q5",
+              "prompt": "Why add a row cap and a timeout when the guard already checks the query?",
+              "explain": "A safe query can still be expensive.",
+              "concepts": [
+                "sql-guard"
+              ],
+              "type": "choice",
+              "options": [
+                "They make results prettier",
+                "The guard says what a query is, and the cap and timeout limit its cost",
+                "The guard cannot parse SQL",
+                "They replace the allowlist"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "filings-sql-q6",
+              "prompt": "Write a query that returns the year and the total of residential and commercial customers for the latest year in dim_customer_counts.",
+              "explain": "ORDER BY with LIMIT 1 is the usual way to ask for the latest or the largest row.",
+              "concepts": [
+                "sql-aggregation",
+                "sql-guard"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT year, residential_customers + commercial_customers AS customers FROM dim_customer_counts ORDER BY year DESC LIMIT 1"
+            },
+            {
+              "id": "filings-sql-q7",
+              "prompt": "Write a query that returns the highest residential_customers value in dim_customer_counts.",
+              "explain": "max() collapses a column to one number, as every aggregate does.",
+              "concepts": [
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT max(residential_customers) AS most_residential FROM dim_customer_counts"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

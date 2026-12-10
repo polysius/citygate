@@ -1,0 +1,416 @@
+{
+  "id": "forecasting",
+  "order": 2,
+  "title": "Forecasting",
+  "blurb": "How to judge a send-out forecast honestly: baselines, leakage, intervals and drift.",
+  "units": [
+    {
+      "id": "honest-evaluation",
+      "title": "Honest evaluation",
+      "lessons": [
+        {
+          "id": "forecasting-baselines",
+          "title": "Baselines and MASE",
+          "teach": [
+            "A forecast is only good relative to something simple. The seasonal naive forecast repeats the value from one season earlier: next Tuesday is predicted by last Tuesday. Every model has to beat it before it earns a place.",
+            "MASE divides a model's mean absolute error by the mean absolute error of the naive forecast. Below 1 the model beats the baseline, above 1 it loses. Because it is a ratio it has no units, so series of different sizes can be compared.",
+            "Gas demand follows the weather. hdd65 in fct_weather_daily counts the degrees F by which a day's average temperature (tavg_f) falls below 65, so colder days have a higher hdd65. In SQL, ORDER BY sorts rows and LIMIT 1 keeps the first one; list a second column in ORDER BY to break ties."
+          ],
+          "exercises": [
+            {
+              "id": "forecasting-baselines-q1",
+              "prompt": "With a weekly season, what does the seasonal naive forecast say for next Tuesday?",
+              "explain": "Seasonal naive repeats the same point of the previous cycle.",
+              "concepts": [
+                "seasonal-naive"
+              ],
+              "type": "choice",
+              "options": [
+                "The value from yesterday",
+                "The value from last Tuesday",
+                "The average of the last seven days",
+                "Zero"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "forecasting-baselines-q2",
+              "prompt": "A model has a MASE of 0.8. What does that tell you?",
+              "explain": "A MASE below 1 means the model beats the naive forecast on average.",
+              "concepts": [
+                "mase"
+              ],
+              "type": "choice",
+              "options": [
+                "It is wrong 80 percent of the time",
+                "It is worse than the baseline",
+                "Its errors are 0.8 units",
+                "Its errors are smaller than the naive baseline's"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "forecasting-baselines-q3",
+              "prompt": "A model has a MASE of 1.3. What should happen to it?",
+              "explain": "Higher MASE is worse. A model that loses to a free baseline adds cost and no accuracy.",
+              "concepts": [
+                "mase",
+                "seasonal-naive"
+              ],
+              "type": "choice",
+              "options": [
+                "It is retrained on fewer days",
+                "It should not ship, because the naive forecast is better",
+                "It ships with a wider interval",
+                "It ships, because 1.3 is above 1"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "forecasting-baselines-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "The naive error is the yardstick that makes the ratio meaningful.",
+              "concepts": [
+                "mase",
+                "seasonal-naive"
+              ],
+              "type": "fill",
+              "code": "MASE is the model's mean absolute error divided by the mean absolute error of the ___ forecast.",
+              "accepted": [
+                "naive",
+                "seasonal naive"
+              ]
+            },
+            {
+              "id": "forecasting-baselines-q5",
+              "prompt": "Why scale the error by the naive error instead of reporting the raw error?",
+              "explain": "A raw error of 5 MMcf means little until you know how large the series is.",
+              "concepts": [
+                "mase"
+              ],
+              "type": "choice",
+              "options": [
+                "It rewards models that guess the mean",
+                "It removes the need for a test set",
+                "It lets series of different sizes be compared",
+                "It makes every error smaller"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "forecasting-baselines-q6",
+              "prompt": "Match each term to its meaning.",
+              "explain": "These four terms are the vocabulary of every backtest in the twin.",
+              "concepts": [
+                "mase",
+                "seasonal-naive"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Seasonal naive",
+                  "Repeat the value from one season ago"
+                ],
+                [
+                  "MAE",
+                  "The average size of the miss"
+                ],
+                [
+                  "MASE",
+                  "MAE relative to the naive forecast"
+                ],
+                [
+                  "Baseline",
+                  "A simple forecast a model must beat"
+                ]
+              ]
+            },
+            {
+              "id": "forecasting-baselines-q7",
+              "prompt": "Gas demand in winter rises roughly in step with heating degree days. What is hdd65?",
+              "explain": "Below 65 F buildings need heat, so hdd65 is the weather signal that drives send-out.",
+              "concepts": [
+                "weather-driver"
+              ],
+              "type": "choice",
+              "options": [
+                "The temperature at 65 percent humidity",
+                "The highest temperature of the day",
+                "The number of days below freezing",
+                "How many degrees F the day's average temperature is below 65"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "forecasting-baselines-q8",
+              "prompt": "Write a query that returns the date and tavg_f of the coldest day in fct_weather_daily (lowest tavg_f, earliest date if tied).",
+              "explain": "The coldest day is the one the supply plan has to be able to survive.",
+              "concepts": [
+                "weather-driver",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT date, tavg_f FROM fct_weather_daily ORDER BY tavg_f, date LIMIT 1"
+            }
+          ]
+        },
+        {
+          "id": "forecasting-leakage",
+          "title": "Leakage and purge gaps",
+          "teach": [
+            "Leakage is when the model sees, while training, something it could not know when it forecasts. Daily data is ordered in time, so the test days must come after the training days. A shuffled split puts future days in training and flatters the model.",
+            "A purge gap sits between the end of training and the start of the test window. It should be at least as long as the longest forecast horizon, so no training label overlaps the days being tested.",
+            "A calibration window, kept apart from the training days, is where the model's errors are measured so that prediction intervals can be built from them."
+          ],
+          "exercises": [
+            {
+              "id": "forecasting-leakage-q1",
+              "prompt": "Why is a shuffled train and test split wrong for daily send-out?",
+              "explain": "A forecast is made from the past. Training on the future tests a skill the model will not have.",
+              "concepts": [
+                "time-split",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "It gives the test set too few rows",
+                "Training would include days that come after the test days",
+                "It breaks the weekly pattern in the test set",
+                "It makes training slower"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "forecasting-leakage-q2",
+              "prompt": "A model uses the actual temperature of the day it is forecasting as a feature, but at forecast time only a prediction exists. What is wrong?",
+              "explain": "Only features available at forecast time may be used.",
+              "concepts": [
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "That feature leaks: it will not be known when the forecast is made",
+                "Nothing, temperature drives demand",
+                "The model needs more days",
+                "The feature is too noisy"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "forecasting-leakage-q3",
+              "prompt": "What should the purge gap be at least as long as?",
+              "explain": "A label for a 14-day horizon reaches 14 days ahead, so a shorter gap lets it overlap the test days.",
+              "concepts": [
+                "purge-gap"
+              ],
+              "type": "choice",
+              "options": [
+                "One day",
+                "The training window",
+                "The longest forecast horizon",
+                "The test window"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "forecasting-leakage-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "The gap is removed from both sides of the evaluation.",
+              "concepts": [
+                "purge-gap"
+              ],
+              "type": "fill",
+              "code": "A purge ___ between training and test stops a label that looks ahead from touching the test days.",
+              "accepted": [
+                "gap"
+              ]
+            },
+            {
+              "id": "forecasting-leakage-q5",
+              "prompt": "Put one backtest fold in order.",
+              "explain": "Moving the cut forward gives several folds, each tested only on days after its own training data.",
+              "concepts": [
+                "time-split",
+                "purge-gap"
+              ],
+              "type": "order",
+              "lines": [
+                "Fit the model on the days up to the cut",
+                "Leave out the days of the purge gap",
+                "Forecast the test window",
+                "Score the forecast and move the cut forward"
+              ]
+            },
+            {
+              "id": "forecasting-leakage-q6",
+              "prompt": "A model scores far better than any baseline on the test set. What should you suspect first?",
+              "explain": "A result that looks too good is more often a leak than a breakthrough.",
+              "concepts": [
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "The test set is too large",
+                "Leakage between training and test",
+                "The model is simply good",
+                "The baseline is too strong"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "forecasting-leakage-q7",
+              "prompt": "Match each part of a split to its job.",
+              "explain": "Each window answers a separate question, so none of them may be reused for another.",
+              "concepts": [
+                "time-split",
+                "purge-gap"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Training window",
+                  "Fit the model"
+                ],
+                [
+                  "Purge gap",
+                  "Keep overlapping labels out of the test"
+                ],
+                [
+                  "Calibration window",
+                  "Measure residuals for the intervals"
+                ],
+                [
+                  "Test window",
+                  "Score the model honestly"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "intervals-and-drift",
+      "title": "Intervals and drift",
+      "lessons": [
+        {
+          "id": "forecasting-intervals",
+          "title": "Intervals and drift",
+          "teach": [
+            "A forecast needs a range, not just a point. A split-conformal interval takes the absolute errors on a calibration window and uses their quantile as the half-width: for an 80 percent interval, the 80th percentile. Coverage is the share of test days that land inside; it should be close to 80 percent.",
+            "Drift means today's inputs no longer look like the inputs the model learned from. The population stability index compares the two distributions. A common rule of thumb reads below 0.1 as stable, 0.1 to 0.25 as worth watching and above 0.25 as shifted."
+          ],
+          "exercises": [
+            {
+              "id": "forecasting-intervals-q1",
+              "prompt": "How does a split-conformal 80 percent interval get its half-width?",
+              "explain": "The interval is as wide as the model's own recent misses.",
+              "concepts": [
+                "conformal-interval"
+              ],
+              "type": "choice",
+              "options": [
+                "From the standard deviation of the forecast",
+                "From the training error",
+                "From the 80th percentile of absolute errors on a calibration window",
+                "From the largest error ever seen"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "forecasting-intervals-q2",
+              "prompt": "An 80 percent interval covers only 62 percent of test days. What does that mean?",
+              "explain": "Coverage that falls short of the target means the stated confidence is not earned.",
+              "concepts": [
+                "coverage",
+                "conformal-interval"
+              ],
+              "type": "choice",
+              "options": [
+                "The model is more accurate than expected",
+                "Nothing, 62 is close enough",
+                "The intervals are too wide",
+                "The intervals are too narrow and overconfident"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "forecasting-intervals-q3",
+              "prompt": "Why compute the residuals on a calibration window instead of on the training data?",
+              "explain": "A model has seen its training days, so its errors there understate the future.",
+              "concepts": [
+                "conformal-interval",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "It makes the model train faster",
+                "Calibration data is larger",
+                "Training data has no errors",
+                "Training errors are smaller than real ones, so intervals would be too narrow"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "forecasting-intervals-q4",
+              "prompt": "The PSI of recent weather against the training weather is 0.4. What should you do?",
+              "explain": "A PSI above 0.25 says the inputs have moved enough to doubt the model.",
+              "concepts": [
+                "drift-psi"
+              ],
+              "type": "choice",
+              "options": [
+                "Ignore it, it is below 1",
+                "Delete the recent weather",
+                "Treat the inputs as shifted and check whether the models still hold",
+                "Narrow the intervals"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "forecasting-intervals-q5",
+              "prompt": "An 80 percent interval covers 95 percent of the test days. What does that say?",
+              "explain": "Coverage should sit near the target. Too high wastes precision, too low overstates confidence.",
+              "concepts": [
+                "coverage",
+                "conformal-interval"
+              ],
+              "type": "choice",
+              "options": [
+                "The calibration window was empty",
+                "The intervals are too narrow",
+                "The intervals are wider than they need to be",
+                "The model is biased"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "forecasting-intervals-q6",
+              "prompt": "Finish the name.",
+              "explain": "It measures how stable a distribution is between two periods.",
+              "concepts": [
+                "drift-psi"
+              ],
+              "type": "fill",
+              "code": "PSI stands for population ___ index.",
+              "accepted": [
+                "stability"
+              ]
+            },
+            {
+              "id": "forecasting-intervals-q7",
+              "prompt": "Which forecast model has the lowest mean MASE in the latest backtest?",
+              "explain": "The answer is read from the latest run's backtest table.",
+              "concepts": [
+                "mase",
+                "seasonal-naive"
+              ],
+              "type": "live",
+              "generator": "backtest_winner"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

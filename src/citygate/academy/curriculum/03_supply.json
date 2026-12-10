@@ -1,0 +1,389 @@
+{
+  "id": "supply",
+  "order": 3,
+  "title": "Supply decisions",
+  "blurb": "How the winter supply plan is chosen: contracts, scenarios and a baseline to beat.",
+  "units": [
+    {
+      "id": "contracts-and-cost",
+      "title": "Contracts and cost",
+      "lessons": [
+        {
+          "id": "supply-contracts",
+          "title": "Take-or-pay, storage and peaking",
+          "teach": [
+            "The utility buys gas three ways. Pipeline supply is the base load and comes with take-or-pay: it pays for a minimum volume whether or not it takes the gas. Storage lets it buy in cheap months and draw down in winter. Peaking supply, such as liquefied gas from a coastal plant, is costly and held for the coldest spells.",
+            "Demand is strongly seasonal, so the plan is mostly a question of winter. Each month needs a nomination: the volume the utility tells the pipeline it will take.",
+            "When an outage derates the pipeline, meaning it loses part of its capacity for a month, the take-or-pay minimum shrinks with the capacity that is left, because a supplier cannot hold the utility to gas the pipe cannot carry.",
+            "In SQL, month(month) turns a date into its month number, avg() takes an average, GROUP BY gives one row per group, and ORDER BY ... DESC LIMIT 1 returns the largest row. fct_gas_monthly has the columns month, residential_mmcf, commercial_mmcf, residential_price, commercial_price, citygate_price and source."
+          ],
+          "exercises": [
+            {
+              "id": "supply-contracts-q1",
+              "prompt": "What does take-or-pay mean?",
+              "explain": "The minimum is a fixed cost, so nominating too little does not avoid it.",
+              "concepts": [
+                "take-or-pay"
+              ],
+              "type": "choice",
+              "options": [
+                "You take the gas and pay next year",
+                "You may cancel at any time",
+                "You pay for a minimum volume even if you do not take it",
+                "You pay only for the gas you burn"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "supply-contracts-q2",
+              "prompt": "The pipeline is derated to half its capacity for a month. What should happen to its take-or-pay minimum?",
+              "explain": "A supplier cannot hold you to volume it was unable to carry.",
+              "concepts": [
+                "take-or-pay",
+                "capacity-derate"
+              ],
+              "type": "choice",
+              "options": [
+                "It stays the same",
+                "It doubles",
+                "It shrinks too, since the pipe cannot deliver the gas",
+                "It becomes the whole month's demand"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "supply-contracts-q3",
+              "prompt": "Why does a utility hold gas in storage?",
+              "explain": "Storage shifts supply across time, which is what the seasonal demand shape needs.",
+              "concepts": [
+                "storage"
+              ],
+              "type": "choice",
+              "options": [
+                "To avoid paying take-or-pay",
+                "Because pipelines are unreliable in summer",
+                "Because storage gas is always cheaper in winter",
+                "To move cheap summer gas into the winter peak"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "supply-contracts-q4",
+              "prompt": "When is peaking supply used?",
+              "explain": "Peaking is the expensive last resort, so it covers only the gap.",
+              "concepts": [
+                "peaking"
+              ],
+              "type": "choice",
+              "options": [
+                "Whenever its price is below the pipeline's",
+                "Only in summer",
+                "Every month, as base load",
+                "In cold spells, when pipeline and storage together fall short"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "supply-contracts-q5",
+              "prompt": "Match each resource to its role.",
+              "explain": "The plan chooses how much of each to use in each month.",
+              "concepts": [
+                "take-or-pay",
+                "storage",
+                "peaking",
+                "nomination"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Pipeline",
+                  "Base supply with a take-or-pay minimum"
+                ],
+                [
+                  "Storage",
+                  "Moves summer gas to winter"
+                ],
+                [
+                  "Peaking",
+                  "Costly cover for the coldest days"
+                ],
+                [
+                  "Nomination",
+                  "The monthly volume told to the pipeline"
+                ]
+              ]
+            },
+            {
+              "id": "supply-contracts-q6",
+              "prompt": "Finish the term.",
+              "explain": "The name says it: you take the gas or you pay anyway.",
+              "concepts": [
+                "take-or-pay"
+              ],
+              "type": "fill",
+              "code": "A contract that charges for a minimum volume whether or not it is taken is called take-or-___.",
+              "accepted": [
+                "pay"
+              ]
+            },
+            {
+              "id": "supply-contracts-q7",
+              "prompt": "Write a query that returns the average residential_mmcf for each calendar month number (1 to 12) in fct_gas_monthly.",
+              "explain": "The winter months stand far above the summer ones, which is the shape the plan has to cover.",
+              "concepts": [
+                "winter-peak",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT month(month) AS calendar_month, avg(residential_mmcf) AS avg_mmcf FROM fct_gas_monthly GROUP BY month(month)"
+            },
+            {
+              "id": "supply-contracts-q8",
+              "prompt": "Write a query that returns the month and citygate_price of the month with the highest citygate_price in fct_gas_monthly.",
+              "explain": "Price spikes cluster in cold months, when every utility wants gas at once.",
+              "concepts": [
+                "winter-peak",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT month, citygate_price FROM fct_gas_monthly WHERE citygate_price IS NOT NULL ORDER BY citygate_price DESC, month LIMIT 1"
+            }
+          ]
+        },
+        {
+          "id": "supply-scenarios",
+          "title": "Expected cost over scenarios",
+          "teach": [
+            "The plan must be fixed before the winter's weather is known. So each candidate plan is run through every historical weather year, called a scenario, and its cost is recorded for each. The expected cost is the average over the scenarios.",
+            "Gas that cannot be delivered is charged at a heavy penalty, because running short in winter costs far more than any contract fee. A plan that is cheapest in an average year can still be the wrong plan if it fails in a cold one."
+          ],
+          "exercises": [
+            {
+              "id": "supply-scenarios-q1",
+              "prompt": "Why score a plan under many weather years?",
+              "explain": "Planning under uncertainty means judging a plan by the range of winters it might face.",
+              "concepts": [
+                "expected-cost"
+              ],
+              "type": "choice",
+              "options": [
+                "Because contracts last many years",
+                "To avoid using a forecast",
+                "To make the optimiser slower",
+                "The weather is unknown when the plan is made"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "supply-scenarios-q2",
+              "prompt": "What is the expected cost of a plan?",
+              "explain": "Averaging over scenarios counts each plausible winter once.",
+              "concepts": [
+                "expected-cost"
+              ],
+              "type": "choice",
+              "options": [
+                "Its cost in the average scenario",
+                "Its cheapest contract",
+                "The average of its cost across the weather scenarios",
+                "Its cost in the coldest scenario"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "supply-scenarios-q3",
+              "prompt": "Plan A costs 100 in every scenario. Plan B costs 90 in 8 of 10 scenarios and 170 in the other 2. Which has the lower expected cost?",
+              "explain": "Plan B averages (8 x 90 + 2 x 170) / 10 = 106, so the occasional bad year outweighs its cheap years.",
+              "concepts": [
+                "expected-cost",
+                "scenario-cost"
+              ],
+              "type": "choice",
+              "options": [
+                "Plan B, at 100",
+                "Plan B, at 90",
+                "They are equal",
+                "Plan A, at 100 against 106"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "supply-scenarios-q4",
+              "prompt": "Why is unserved gas penalised so heavily?",
+              "explain": "A heavy penalty makes the optimiser buy insurance, such as peaking supply, for the cold years.",
+              "concepts": [
+                "unserved-penalty"
+              ],
+              "type": "choice",
+              "options": [
+                "It is cheap to buy back",
+                "The penalty is set at random",
+                "Running short in winter costs far more than any contract fee",
+                "Unserved gas is not counted in the cost"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "supply-scenarios-q5",
+              "prompt": "Finish the sentence.",
+              "explain": "Expected cost is the objective the optimiser works on.",
+              "concepts": [
+                "expected-cost"
+              ],
+              "type": "fill",
+              "code": "The plan is chosen to minimise ___ cost over the weather scenarios.",
+              "accepted": [
+                "expected"
+              ]
+            },
+            {
+              "id": "supply-scenarios-q6",
+              "prompt": "Which supply strategy has the lowest expected cost over the weather scenarios?",
+              "explain": "The answer is read from the latest run's strategy comparison.",
+              "concepts": [
+                "expected-cost"
+              ],
+              "type": "live",
+              "generator": "cheapest_strategy"
+            },
+            {
+              "id": "supply-scenarios-q7",
+              "prompt": "Put the planning steps in order.",
+              "explain": "The averaging step is what turns many outcomes into one number to compare.",
+              "concepts": [
+                "expected-cost",
+                "scenario-cost"
+              ],
+              "type": "order",
+              "lines": [
+                "Forecast demand for each weather scenario",
+                "Price each candidate plan under each scenario",
+                "Average the cost across the scenarios",
+                "Choose the plan with the lowest expected cost"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "the-plan",
+      "title": "The plan",
+      "lessons": [
+        {
+          "id": "supply-rule-of-thumb",
+          "title": "The plan against a rule of thumb",
+          "teach": [
+            "A rule of thumb, such as nominating the mean demand every month, is a plan anyone could write. The optimised plan is reported beside it, with expected cost and the share of demand served, so the value of the optimiser is a number and not a claim.",
+            "Peaking supply is either active in a month or it is not. A yes-or-no choice is an integer decision, which is why the plan is a mixed-integer program: some variables are continuous volumes and some are whole-number switches."
+          ],
+          "exercises": [
+            {
+              "id": "supply-rule-of-thumb-q1",
+              "prompt": "Why compare the optimised plan with a rule of thumb?",
+              "explain": "A baseline turns a claim of improvement into a measured difference.",
+              "concepts": [
+                "rule-of-thumb"
+              ],
+              "type": "choice",
+              "options": [
+                "Because rules of thumb are required by law",
+                "To make the report longer",
+                "Because the optimiser cannot run alone",
+                "To show the optimiser earns its extra complexity"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "supply-rule-of-thumb-q2",
+              "prompt": "A plan has the lowest expected cost but serves only 90 percent of demand in the coldest year. What should the report do?",
+              "explain": "A decision-maker needs the cost and the risk side by side.",
+              "concepts": [
+                "rule-of-thumb",
+                "unserved-penalty"
+              ],
+              "type": "choice",
+              "options": [
+                "Call the plan the best without comment",
+                "Show the served fraction beside the cost",
+                "Report only the cost",
+                "Hide the cold year"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "supply-rule-of-thumb-q3",
+              "prompt": "Why is the supply plan a mixed-integer program?",
+              "explain": "Continuous variables set volumes. Integer variables set the on or off choices.",
+              "concepts": [
+                "mixed-integer",
+                "peaking"
+              ],
+              "type": "choice",
+              "options": [
+                "Peaking supply is switched on or off, and a switch is an integer",
+                "Because gas volumes are whole numbers",
+                "Because it has many scenarios",
+                "Because it uses two solvers"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "supply-rule-of-thumb-q4",
+              "prompt": "Finish the term.",
+              "explain": "Mixed means both continuous and integer variables appear.",
+              "concepts": [
+                "mixed-integer"
+              ],
+              "type": "fill",
+              "code": "Because peaking is either active or not in a month, the plan is a mixed-___ program.",
+              "accepted": [
+                "integer"
+              ]
+            },
+            {
+              "id": "supply-rule-of-thumb-q5",
+              "prompt": "In the latest supply plan, which month has the highest pipeline nomination?",
+              "explain": "The answer is read from the latest run's plan table.",
+              "concepts": [
+                "winter-peak",
+                "nomination"
+              ],
+              "type": "live",
+              "generator": "peak_nomination_month"
+            },
+            {
+              "id": "supply-rule-of-thumb-q6",
+              "prompt": "Match each term to its meaning.",
+              "explain": "These are the columns of the plan outputs.",
+              "concepts": [
+                "nomination",
+                "expected-cost",
+                "rule-of-thumb"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Nomination",
+                  "The volume told to the pipeline for a month"
+                ],
+                [
+                  "Expected cost",
+                  "The average cost across weather scenarios"
+                ],
+                [
+                  "Served fraction",
+                  "The share of demand that was met"
+                ],
+                [
+                  "Rule of thumb",
+                  "A simple plan the optimiser must beat"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

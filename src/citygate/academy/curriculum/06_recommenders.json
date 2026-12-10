@@ -1,0 +1,402 @@
+{
+  "id": "recommenders",
+  "order": 6,
+  "title": "Recommenders",
+  "blurb": "How the utility picks offers: two-stage ranking, honest evaluation and tests.",
+  "units": [
+    {
+      "id": "ranking",
+      "title": "Ranking",
+      "lessons": [
+        {
+          "id": "recommenders-two-stage",
+          "title": "Retrieval then ranking",
+          "teach": [
+            "Recommending efficiency offers to customers happens in two stages. Retrieval cheaply narrows the whole catalogue to a few dozen plausible candidates per customer, using methods such as popularity, similar customers or matrix factorisation. Ranking then scores only those candidates with a richer model and orders them.",
+            "The split exists because the rich model is too costly to run on every pair. It also means the ranker can only reorder what retrieval hands it, so candidate recall, the share of true enrolments that appear among the candidates, caps the quality of the whole system."
+          ],
+          "exercises": [
+            {
+              "id": "recommenders-two-stage-q1",
+              "prompt": "Why not run the ranking model on every offer for every customer?",
+              "explain": "Cheap breadth first, expensive precision second.",
+              "concepts": [
+                "two-stage"
+              ],
+              "type": "choice",
+              "options": [
+                "Retrieval is more accurate",
+                "Customers see only one offer",
+                "Ranking models cannot score offers",
+                "It is too costly, so retrieval narrows the list first"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "recommenders-two-stage-q2",
+              "prompt": "The right offer is not among the retrieved candidates. What can the ranker do?",
+              "explain": "A miss in retrieval is final, which is why candidate recall is watched on its own.",
+              "concepts": [
+                "two-stage",
+                "candidate-recall"
+              ],
+              "type": "choice",
+              "options": [
+                "Add the offer back",
+                "Ask the customer",
+                "Rank it first anyway",
+                "Nothing: it can only reorder the candidates it is given"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "recommenders-two-stage-q3",
+              "prompt": "Match each term to its meaning.",
+              "explain": "Each stage is judged on its own job.",
+              "concepts": [
+                "two-stage",
+                "candidate-recall",
+                "popularity-baseline"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Retrieval",
+                  "Cheaply pulls plausible offers"
+                ],
+                [
+                  "Ranking",
+                  "Orders the candidates with a richer model"
+                ],
+                [
+                  "Candidate recall",
+                  "Share of true enrolments among the candidates"
+                ],
+                [
+                  "Popularity baseline",
+                  "Recommends what most customers take"
+                ]
+              ]
+            },
+            {
+              "id": "recommenders-two-stage-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "Raising candidate recall raises the ceiling for the ranker.",
+              "concepts": [
+                "candidate-recall"
+              ],
+              "type": "fill",
+              "code": "The ranker can only reorder what retrieval gives it, so candidate ___ caps the quality of the system.",
+              "accepted": [
+                "recall"
+              ]
+            },
+            {
+              "id": "recommenders-two-stage-q5",
+              "prompt": "Which offer is ranked first for the most customers in the latest run?",
+              "explain": "The answer is read from the latest run's recommendations table.",
+              "concepts": [
+                "two-stage"
+              ],
+              "type": "live",
+              "generator": "top_ranked_offer"
+            },
+            {
+              "id": "recommenders-two-stage-q6",
+              "prompt": "Why report a popularity baseline next to the personalised models?",
+              "explain": "A model that cannot beat popularity is not earning its complexity.",
+              "concepts": [
+                "popularity-baseline"
+              ],
+              "type": "choice",
+              "options": [
+                "To fill the table",
+                "To show the personalisation adds something over recommending the common offer",
+                "Because customers like popular offers",
+                "Because popularity is always best"
+              ],
+              "answer": 1
+            }
+          ]
+        },
+        {
+          "id": "recommenders-ndcg",
+          "title": "NDCG and time-split leakage",
+          "teach": [
+            "NDCG at k scores a ranked list. A relevant offer earns credit that shrinks with its position, by 1 over log2 of the rank plus one, and the total is divided by the best score the list could have had. A value of 1 means the relevant offers sit at the top.",
+            "Recommenders are tested the way forecasts are: train on earlier events and test on later ones. A random split lets the model learn a customer's future enrolments and then be scored on them."
+          ],
+          "exercises": [
+            {
+              "id": "recommenders-ndcg-q1",
+              "prompt": "An NDCG at 10 of 1.0 means what?",
+              "explain": "NDCG compares the list with the ideal list.",
+              "concepts": [
+                "ndcg"
+              ],
+              "type": "choice",
+              "options": [
+                "Every relevant offer is ranked as high as it could be",
+                "Ten offers were shown",
+                "The model is right 100 percent of the time",
+                "Every offer was relevant"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "recommenders-ndcg-q2",
+              "prompt": "The same relevant offer is ranked first in one list and fifth in another. Which scores higher?",
+              "explain": "The discount rewards putting hits near the top.",
+              "concepts": [
+                "ndcg"
+              ],
+              "type": "choice",
+              "options": [
+                "The first, since credit shrinks with rank",
+                "They score the same",
+                "The fifth",
+                "It depends on the customer"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "recommenders-ndcg-q3",
+              "prompt": "Finish the sentence.",
+              "explain": "A lower position costs more credit.",
+              "concepts": [
+                "ndcg"
+              ],
+              "type": "fill",
+              "code": "NDCG discounts a hit by the logarithm of its ___.",
+              "accepted": [
+                "rank",
+                "position"
+              ]
+            },
+            {
+              "id": "recommenders-ndcg-q4",
+              "prompt": "Exactly one offer is relevant and it is ranked second. What is NDCG, to two places?",
+              "explain": "Credit is 1 / log2(3), about 0.63, and the ideal list would score 1.",
+              "concepts": [
+                "ndcg"
+              ],
+              "type": "choice",
+              "options": [
+                "1.00",
+                "0.63",
+                "0.33",
+                "0.50"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "recommenders-ndcg-q5",
+              "prompt": "Why split recommender data by time rather than at random?",
+              "explain": "The model must be scored on events that come after everything it learned from.",
+              "concepts": [
+                "time-split",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "Random splits need more memory",
+                "A random split lets the model train on a customer's future",
+                "Offers expire",
+                "Time splits are smaller"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "recommenders-ndcg-q6",
+              "prompt": "A recommender scores well on a random split and poorly on a time split. Which score should you trust?",
+              "explain": "The time split matches how the model is used: trained on the past, asked about the future.",
+              "concepts": [
+                "time-split",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "The time split",
+                "Their average",
+                "The random split",
+                "Neither"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "recommenders-ndcg-q7",
+              "prompt": "Put the evaluation in order.",
+              "explain": "The test window is touched only once, at the end.",
+              "concepts": [
+                "time-split",
+                "ndcg"
+              ],
+              "type": "order",
+              "lines": [
+                "Fit the retrievers on the training window",
+                "Tune the ranker on the validation window",
+                "Refit on training and validation together",
+                "Score once on the test window"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "experiments",
+      "title": "Experiments",
+      "lessons": [
+        {
+          "id": "recommenders-ab",
+          "title": "A/B power",
+          "teach": [
+            "Offline scores say how a recommender would have ranked past events. Only a live test shows whether showing the offer makes customers enrol. In an A/B test two groups of customers, the arms, get different treatments and their enrolment rates are compared.",
+            "Power is the chance that a test detects a real effect of the size you care about. The usual target is 0.8. A smaller effect needs far more customers: halving the effect roughly quadruples the sample. Decide the sample size before the test starts, because checking early and stopping on a good-looking result raises the false-positive rate."
+          ],
+          "exercises": [
+            {
+              "id": "recommenders-ab-q1",
+              "prompt": "What is the power of a test?",
+              "explain": "Low power means a real effect can easily be missed.",
+              "concepts": [
+                "ab-power"
+              ],
+              "type": "choice",
+              "options": [
+                "The chance of detecting a real effect of the size you care about",
+                "The chance the result is wrong",
+                "The size of the effect",
+                "The number of customers"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "recommenders-ab-q2",
+              "prompt": "You want to detect an effect half as large. Roughly how much larger a sample do you need?",
+              "explain": "Required sample grows with one over the effect squared.",
+              "concepts": [
+                "ab-power",
+                "effect-size"
+              ],
+              "type": "choice",
+              "options": [
+                "The same",
+                "Half",
+                "Twice",
+                "Four times"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "recommenders-ab-q3",
+              "prompt": "Why fix the sample size before the test starts?",
+              "explain": "Every extra look at the data is another chance to be fooled by noise.",
+              "concepts": [
+                "peeking"
+              ],
+              "type": "choice",
+              "options": [
+                "The arms must be equal",
+                "Stopping when the result looks good raises the false-positive rate",
+                "Customers must be told",
+                "Larger samples cost less"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "recommenders-ab-q4",
+              "prompt": "A team checks the test every day and stops on the first day the result looks significant. What is the problem?",
+              "explain": "Each look is another chance for noise to cross the line, so the stated error rate no longer holds.",
+              "concepts": [
+                "peeking"
+              ],
+              "type": "choice",
+              "options": [
+                "Repeated looks raise the chance of a false positive",
+                "Power rises above 1",
+                "The test ends too late",
+                "The arms become unequal"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "recommenders-ab-q5",
+              "prompt": "Finish the sentence.",
+              "explain": "That means a one in five chance of missing a real effect.",
+              "concepts": [
+                "ab-power"
+              ],
+              "type": "fill",
+              "code": "A common target for power is 0.8, or ___ percent.",
+              "accepted": [
+                "80"
+              ]
+            },
+            {
+              "id": "recommenders-ab-q6",
+              "prompt": "Enrolment is 10 percent against 12 percent, but each arm has only 50 customers and the difference is not significant. What can you conclude?",
+              "explain": "Absence of evidence in a small test is not evidence of absence.",
+              "concepts": [
+                "ab-power",
+                "effect-size"
+              ],
+              "type": "choice",
+              "options": [
+                "The offer works",
+                "There is no effect",
+                "The offer is harmful",
+                "The test was underpowered, so you cannot say there is no effect"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "recommenders-ab-q7",
+              "prompt": "Match each term to its meaning.",
+              "explain": "Together these fix the sample size.",
+              "concepts": [
+                "ab-power",
+                "effect-size"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Alpha",
+                  "The false-positive rate you will accept"
+                ],
+                [
+                  "Power",
+                  "The chance of detecting a real effect"
+                ],
+                [
+                  "Minimum detectable effect",
+                  "The smallest lift worth finding"
+                ],
+                [
+                  "Arm",
+                  "A group of customers getting one treatment"
+                ]
+              ]
+            },
+            {
+              "id": "recommenders-ab-q8",
+              "prompt": "Why is a good offline NDCG not enough to ship a recommender?",
+              "explain": "Offline ranking quality is a proxy for the outcome the utility cares about.",
+              "concepts": [
+                "ab-power"
+              ],
+              "type": "choice",
+              "options": [
+                "Live tests are cheaper",
+                "Only a live test shows whether the recommendations cause enrolments",
+                "Offline data has no customers",
+                "NDCG is always wrong"
+              ],
+              "answer": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

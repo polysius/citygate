@@ -1,0 +1,384 @@
+{
+  "id": "lakehouse",
+  "order": 1,
+  "title": "The lakehouse",
+  "blurb": "How raw files become trusted tables: layers, repeatable loads and quality gates.",
+  "units": [
+    {
+      "id": "layers-and-loads",
+      "title": "Layers and loads",
+      "lessons": [
+        {
+          "id": "lakehouse-layers",
+          "title": "Bronze, silver and gold",
+          "teach": [
+            "The lakehouse keeps data in three layers. Bronze is a copy of each source exactly as it arrived. Silver holds the same rows with types fixed, duplicates dropped and names tidied. Gold holds the tables people actually query, such as fct_weather_daily or dim_asset.",
+            "Every gold table carries a source column that says whether a row is real, derived or synthetic. Anyone reading a number can tell how far to trust it.",
+            "SQL queries on gold tables use a few pieces. count(*) counts rows, WHERE keeps the rows that match a condition, and GROUP BY gives one row per value of a column. fct_weather_daily has date, tmax_f, tmin_f, tavg_f, hdd65 and source. hdd65 is the day's heating degree days: how many degrees F the average temperature was below 65. fct_gas_monthly has month, residential_mmcf, commercial_mmcf, three prices and source."
+          ],
+          "exercises": [
+            {
+              "id": "lakehouse-layers-q1",
+              "prompt": "Which layer holds a copy of each file exactly as it arrived?",
+              "explain": "Bronze is the untouched copy, so a bad cleaning step in silver can always be re-run from it.",
+              "concepts": [
+                "medallion-layers"
+              ],
+              "type": "choice",
+              "options": [
+                "Silver",
+                "Gold",
+                "The report",
+                "Bronze"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "lakehouse-layers-q2",
+              "prompt": "A gold table has a source column with the values real, derived and synthetic. What is it for?",
+              "explain": "Provenance travels with the rows, so a chart built on synthetic data can say so.",
+              "concepts": [
+                "provenance"
+              ],
+              "type": "choice",
+              "options": [
+                "Sorting: it sets the row order",
+                "Provenance: it tells a reader where each row came from",
+                "Speed: it lets the database skip rows",
+                "Security: it hides private rows"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "lakehouse-layers-q3",
+              "prompt": "Match each layer to its job.",
+              "explain": "Each layer does one job, so a problem can be traced to the layer that caused it.",
+              "concepts": [
+                "medallion-layers"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Bronze",
+                  "A raw copy of the source"
+                ],
+                [
+                  "Silver",
+                  "Typed, cleaned, deduplicated rows"
+                ],
+                [
+                  "Gold",
+                  "Tables built to answer questions"
+                ]
+              ]
+            },
+            {
+              "id": "lakehouse-layers-q4",
+              "prompt": "Put the steps of a build in order.",
+              "explain": "Checks sit between silver and gold so bad rows never reach the tables people query.",
+              "concepts": [
+                "medallion-layers",
+                "quality-gate"
+              ],
+              "type": "order",
+              "lines": [
+                "Read the raw file into bronze",
+                "Cast types and drop duplicates into silver",
+                "Run the quality checks",
+                "Build the gold tables"
+              ]
+            },
+            {
+              "id": "lakehouse-layers-q5",
+              "prompt": "Finish the sentence.",
+              "explain": "Gold tables are the ones an analyst or the agent is allowed to query.",
+              "concepts": [
+                "medallion-layers"
+              ],
+              "type": "fill",
+              "code": "Tables named fct_* and dim_* belong to the ___ layer.",
+              "accepted": [
+                "gold"
+              ]
+            },
+            {
+              "id": "lakehouse-layers-q6",
+              "prompt": "Write a query that counts the days in fct_weather_daily with hdd65 above 0 (days that needed heating). Name the column anything you like.",
+              "explain": "count(*) with a WHERE filter is the basic shape of a data check.",
+              "concepts": [
+                "sql-aggregation",
+                "medallion-layers"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT count(*) AS heating_days FROM fct_weather_daily WHERE hdd65 > 0"
+            },
+            {
+              "id": "lakehouse-layers-q7",
+              "prompt": "Write a query that counts the months in fct_gas_monthly for each value of source.",
+              "explain": "Grouping by source is a quick audit of how much of a table rests on real data.",
+              "concepts": [
+                "provenance",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT source, count(*) AS months FROM fct_gas_monthly GROUP BY source"
+            }
+          ]
+        },
+        {
+          "id": "lakehouse-reruns",
+          "title": "Loads you can repeat",
+          "teach": [
+            "A load is idempotent when running it twice leaves the tables exactly as running it once would. Jobs crash and get retried, so every load must be safe to run again.",
+            "The usual recipe is to replace a table rather than append to it, or to key rows so a repeat overwrites itself. Generators that make synthetic data are seeded for the same reason: the same seed must write the same bytes.",
+            "To check a table for repeats in SQL, compare count(*), the number of rows, with count(DISTINCT column), the number of different values in that column."
+          ],
+          "exercises": [
+            {
+              "id": "lakehouse-reruns-q1",
+              "prompt": "What makes a load idempotent?",
+              "explain": "Idempotent means a retry is harmless, which is what lets a scheduler retry freely.",
+              "concepts": [
+                "idempotent-load"
+              ],
+              "type": "choice",
+              "options": [
+                "It runs faster the second time",
+                "It only ever adds rows",
+                "Running it twice gives the same tables as running it once",
+                "It never reads the same file twice"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "lakehouse-reruns-q2",
+              "prompt": "A nightly job appends every row of a file to a table. It crashes halfway and is run again. What is the likely result?",
+              "explain": "Append is not idempotent: the rows written before the crash are written again.",
+              "concepts": [
+                "idempotent-load"
+              ],
+              "type": "choice",
+              "options": [
+                "Nothing changes",
+                "The table is empty",
+                "The second run is rejected",
+                "Some rows appear twice"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "lakehouse-reruns-q3",
+              "prompt": "Which statement is safe to run again?",
+              "explain": "Replace rebuilds the whole table from its inputs, so the end state does not depend on what was there before.",
+              "concepts": [
+                "idempotent-load",
+                "deterministic-output"
+              ],
+              "type": "choice",
+              "options": [
+                "INSERT INTO gold SELECT ... FROM silver",
+                "ALTER TABLE gold ADD COLUMN extra INT",
+                "UPDATE gold SET total = total + 1",
+                "CREATE OR REPLACE TABLE gold AS SELECT ... FROM silver"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "lakehouse-reruns-q4",
+              "prompt": "Finish the statement.",
+              "explain": "CREATE OR REPLACE makes the table hold exactly the new rows, however many times it runs.",
+              "concepts": [
+                "idempotent-load"
+              ],
+              "type": "fill",
+              "code": "CREATE OR ___ TABLE fct_weather_daily AS SELECT * FROM silver_weather",
+              "accepted": [
+                "REPLACE",
+                "replace"
+              ]
+            },
+            {
+              "id": "lakehouse-reruns-q5",
+              "prompt": "Why is the synthetic data generator seeded?",
+              "explain": "A fixed seed makes the output a pure function of its inputs, which is the same property that makes a load safe to repeat.",
+              "concepts": [
+                "deterministic-output"
+              ],
+              "type": "choice",
+              "options": [
+                "It makes the file smaller",
+                "The same seed writes the same bytes, so reruns and tests agree",
+                "It makes the data look more random",
+                "It hides the data from other users"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "lakehouse-reruns-q6",
+              "prompt": "Put a safe load in order.",
+              "explain": "Validation comes before the replace, so a bad file never overwrites a good table.",
+              "concepts": [
+                "idempotent-load",
+                "quality-gate"
+              ],
+              "type": "order",
+              "lines": [
+                "Read the source file",
+                "Validate the rows",
+                "Replace the table in one statement",
+                "Record what was loaded"
+              ]
+            },
+            {
+              "id": "lakehouse-reruns-q7",
+              "prompt": "Write a query that counts the distinct dates in fct_weather_daily. If a load had duplicated rows, this number would be lower than the row count.",
+              "explain": "Comparing count(*) with count(DISTINCT key) is the standard check for duplicated rows.",
+              "concepts": [
+                "idempotent-load",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT count(DISTINCT date) AS days FROM fct_weather_daily"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trust",
+      "title": "Trust",
+      "lessons": [
+        {
+          "id": "lakehouse-gates",
+          "title": "Quality gates and quarantine",
+          "teach": [
+            "Before gold is built, each source passes a gate: checks on row counts, value ranges, missing keys and freshness. A source that fails is quarantined. Its bronze and silver tables are kept so someone can review them, but the gold tables that need it are not rebuilt and keep their last good load.",
+            "An alert says which check failed and what was left untouched. The gate refuses bad data loudly instead of repairing it quietly, because a silent repair makes every later number harder to trust."
+          ],
+          "exercises": [
+            {
+              "id": "lakehouse-gates-q1",
+              "prompt": "A source fails a check. What happens to the gold tables that depend on it?",
+              "explain": "Keeping the last good load means readers see old but correct numbers instead of new but wrong ones.",
+              "concepts": [
+                "quarantine"
+              ],
+              "type": "choice",
+              "options": [
+                "They are rebuilt with the bad rows removed",
+                "They are deleted",
+                "They are rebuilt from bronze without checks",
+                "They are not rebuilt and keep their last good load"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "lakehouse-gates-q2",
+              "prompt": "Why does the gate refuse bad data instead of quietly fixing it?",
+              "explain": "A visible failure gets fixed at its cause. A silent repair lets the cause keep happening.",
+              "concepts": [
+                "quality-gate"
+              ],
+              "type": "choice",
+              "options": [
+                "Bad data cannot be fixed",
+                "Fixing data is always slower",
+                "A silent fix hides the problem and makes later numbers harder to trust",
+                "The source system would complain"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "lakehouse-gates-q3",
+              "prompt": "Match each check to the problem it catches.",
+              "explain": "Each check guards against one way a source goes wrong.",
+              "concepts": [
+                "quality-gate"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Row-count floor",
+                  "A file that arrived truncated"
+                ],
+                [
+                  "Range check",
+                  "A temperature of 900 F"
+                ],
+                [
+                  "Null check",
+                  "A row with no key"
+                ],
+                [
+                  "Freshness check",
+                  "A feed that stopped updating"
+                ]
+              ]
+            },
+            {
+              "id": "lakehouse-gates-q4",
+              "prompt": "Which of these is a range check?",
+              "explain": "A range check bounds the values a column may hold.",
+              "concepts": [
+                "quality-gate"
+              ],
+              "type": "choice",
+              "options": [
+                "tavg_f is between -50 and 130",
+                "Every row has a date",
+                "The file was written today",
+                "The file has at least 1,000 rows"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "lakehouse-gates-q5",
+              "prompt": "Finish the sentence.",
+              "explain": "Quarantine isolates the source while keeping its tables for review.",
+              "concepts": [
+                "quarantine"
+              ],
+              "type": "fill",
+              "code": "A source that fails its gate is put in ___ so its bad rows never reach gold.",
+              "accepted": [
+                "quarantine"
+              ]
+            },
+            {
+              "id": "lakehouse-gates-q6",
+              "prompt": "Put the gate in order.",
+              "explain": "The gate decides between the last two steps, and only the success path touches gold.",
+              "concepts": [
+                "quality-gate",
+                "quarantine"
+              ],
+              "type": "order",
+              "lines": [
+                "Load the source into bronze",
+                "Run the checks",
+                "On failure, quarantine the source and alert",
+                "On success, build the gold tables"
+              ]
+            },
+            {
+              "id": "lakehouse-gates-q7",
+              "prompt": "Why keep the bronze and silver tables of a quarantined source?",
+              "explain": "The evidence of the failure is the thing a reviewer needs.",
+              "concepts": [
+                "quarantine"
+              ],
+              "type": "choice",
+              "options": [
+                "To make the next load faster",
+                "So someone can review exactly what went wrong",
+                "So gold can be built from them anyway",
+                "Because deleting tables is not allowed"
+              ],
+              "answer": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

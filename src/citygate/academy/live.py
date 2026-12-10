@@ -1,0 +1,226 @@
+"""Live exercises: choice questions written at session start from the latest run's artifact tables.
+
+A generator reads one run's tables and returns a ChoiceExercise, or None when the data cannot support a
+fair question (a table is missing, or two answers tie for first). The curriculum names generators; the
+registry below maps each name to its function.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import duckdb
+import pandas as pd
+
+from citygate.academy.curriculum import ChoiceExercise, Exercise, LiveExercise, PlayableExercise
+from citygate.academy.random import hash_string, seeded_random, shuffled
+from citygate.core.warehouse import Warehouse
+
+LiveGenerator = Callable[[Warehouse], ChoiceExercise | None]
+GENERATORS: dict[str, LiveGenerator] = {}
+MAX_OPTIONS = 4
+
+
+def generator(name: str) -> Callable[[LiveGenerator], LiveGenerator]:
+    def register(function: LiveGenerator) -> LiveGenerator:
+        GENERATORS[name] = function
+        return function
+
+    return register
+
+
+def resolve_live(exercises: list[Exercise] | tuple[Exercise, ...], warehouse: Warehouse) -> list[PlayableExercise]:
+    """The exercises with each live one replaced by its generated question, or dropped when it cannot be built.
+
+    The generated question keeps the curriculum entry's id and concepts, so review scores and retries
+    work as for any other exercise.
+    """
+    playable: list[PlayableExercise] = []
+    for exercise in exercises:
+        if not isinstance(exercise, LiveExercise):
+            playable.append(exercise)
+            continue
+        built = _try_generate(exercise.generator, warehouse)
+        if built is not None:
+            playable.append(built.model_copy(update={"id": exercise.id, "concepts": exercise.concepts}))
+    return playable
+
+
+def _try_generate(name: str, warehouse: Warehouse) -> ChoiceExercise | None:
+    """A generator's question, or None when the tables hold data it cannot make a fair question from.
+
+    Artifact tables are written by other modules. A malformed one (a repeated month, a missing column) must cost
+    the learner one question, not the whole lesson.
+    """
+    try:
+        return GENERATORS[name](warehouse)
+    except (ValueError, KeyError, TypeError, duckdb.Error):
+        return None
+
+
+# --- reading the latest run ---------------------------------------------------------------------
+
+
+def latest_run_rows(warehouse: Warehouse, table: str) -> pd.DataFrame | None:
+    """Rows of an artifact table from the newest run that wrote to it; None when there are none."""
+    if not (warehouse.has_table("runs") and warehouse.has_table(table)):
+        return None
+    frame = warehouse.query(
+        f'SELECT t.* FROM "{table}" t WHERE t.run_id = ('
+        f'SELECT r.run_id FROM runs r WHERE r.run_id IN (SELECT DISTINCT run_id FROM "{table}") '
+        "ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1)"
+    )
+    return frame if not frame.empty else None
+
+
+def _question(name: str, prompt: str, correct: str, others: list[str], explain: str) -> ChoiceExercise:
+    """A choice with the right option at a position that is shuffled but repeatable for the same data."""
+    options = shuffled([correct, *others[: MAX_OPTIONS - 1]], seeded_random(hash_string(f"{name}:{correct}")))
+    return ChoiceExercise(
+        type="choice", id=f"live:{name}", prompt=prompt, explain=explain,
+        concepts=(name,), options=tuple(options), answer=options.index(correct),
+    )
+
+
+def _single_leader(ranked: pd.Series) -> bool:
+    """True when the top value is held by exactly one entry, so the question has one right answer."""
+    return len(ranked) >= 2 and ranked.iloc[0] != ranked.iloc[1]
+
+
+def _month_label(value: object) -> str:
+    return pd.Timestamp(value).strftime("%B %Y")
+
+
+# --- generators ---------------------------------------------------------------------------------
+
+
+@generator("peak_nomination_month")
+def peak_nomination_month(warehouse: Warehouse) -> ChoiceExercise | None:
+    plan = latest_run_rows(warehouse, "art_supply_plan")
+    if plan is None:
+        return None
+    ranked = plan.dropna(subset=["nomination_mmcf"]).sort_values(["nomination_mmcf", "month"], ascending=[False, True])
+    if not _single_leader(ranked["nomination_mmcf"]):
+        return None
+    labels = [_month_label(m) for m in ranked["month"]]
+    peak = ranked.iloc[0]["nomination_mmcf"]
+    return _question(
+        "peak_nomination_month",
+        "In the latest supply plan, which month has the highest pipeline nomination?",
+        labels[0], labels[1:],
+        f"{labels[0]} is nominated at {peak:,.0f} MMcf, the most of any plan month.",
+    )
+
+
+@generator("cheapest_strategy")
+def cheapest_strategy(warehouse: Warehouse) -> ChoiceExercise | None:
+    strategies = latest_run_rows(warehouse, "art_plan_strategies")
+    if strategies is None:
+        return None
+    ranked = strategies.dropna(subset=["expected_cost_musd"]).sort_values(["expected_cost_musd", "strategy"])
+    if not _single_leader(ranked["expected_cost_musd"]):
+        return None
+    names = list(ranked["strategy"])
+    cost = ranked.iloc[0]["expected_cost_musd"]
+    return _question(
+        "cheapest_strategy",
+        "Which supply strategy has the lowest expected cost over the weather scenarios?",
+        names[0], names[1:],
+        f"{names[0]} costs {cost:,.1f} $M in expectation, less than each other strategy compared.",
+    )
+
+
+def _lost_by_asset(warehouse: Warehouse) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """(rows, totals) of the latest derate table. Totals hold each asset's lost months, most first.
+
+    The table has one row per asset, month and reason, and ``lost_fraction`` is the share of that month the
+    asset was down. An asset's loss is therefore the sum over its rows, in months of service.
+    """
+    derates = latest_run_rows(warehouse, "art_capacity_derates")
+    if derates is None:
+        return None
+    rows = derates.dropna(subset=["lost_fraction"])
+    totals = rows.groupby("asset_id", as_index=False)["lost_fraction"].sum()
+    totals = totals.sort_values(["lost_fraction", "asset_id"], ascending=[False, True]).reset_index(drop=True)
+    return rows, totals
+
+
+def _main_reason(rows: pd.DataFrame, asset_id: str) -> str | None:
+    """The reason that costs the asset the most months, or None when two reasons tie."""
+    by_reason = rows[rows["asset_id"] == asset_id].groupby("reason")["lost_fraction"].sum()
+    ranked = by_reason.sort_values(ascending=False, kind="stable")
+    if len(ranked) > 1 and ranked.iloc[0] == ranked.iloc[1]:
+        return None
+    return str(ranked.index[0])
+
+
+@generator("most_derated_asset")
+def most_derated_asset(warehouse: Warehouse) -> ChoiceExercise | None:
+    found = _lost_by_asset(warehouse)
+    if found is None or not _single_leader(found[1]["lost_fraction"]):
+        return None
+    rows, totals = found
+    top = totals.iloc[0]
+    return _question(
+        "most_derated_asset",
+        "Which asset spent the most time out of service in the latest plan year, adding up every month and reason?",
+        str(top["asset_id"]), [str(a) for a in totals["asset_id"].iloc[1:]],
+        f"{top['asset_id']} lost {top['lost_fraction']:.2f} months of service in total, "
+        f"mostly to {_main_reason(rows, top['asset_id'])}.",
+    )
+
+
+@generator("derate_reason")
+def derate_reason(warehouse: Warehouse) -> ChoiceExercise | None:
+    found = _lost_by_asset(warehouse)
+    if found is None or not _single_leader(found[1]["lost_fraction"]):
+        return None
+    rows, totals = found
+    asset = str(totals.iloc[0]["asset_id"])
+    reason = _main_reason(rows, asset)
+    others = [str(r) for r in rows["reason"].drop_duplicates() if r != reason]
+    if reason is None or not others:
+        return None
+    return _question(
+        "derate_reason",
+        f"Which reason cost {asset}, the asset that lost the most service in the latest plan year, the most months?",
+        reason, others,
+        f"'{reason}' accounts for more of {asset}'s lost months than any other reason in the derate table.",
+    )
+
+
+@generator("backtest_winner")
+def backtest_winner(warehouse: Warehouse) -> ChoiceExercise | None:
+    backtest = latest_run_rows(warehouse, "art_forecast_backtest")
+    if backtest is None:
+        return None
+    mase = backtest.groupby("model")["mase"].mean().dropna().reset_index().sort_values(["mase", "model"])
+    if not _single_leader(mase["mase"]):
+        return None
+    models = list(mase["model"])
+    return _question(
+        "backtest_winner",
+        "Which forecast model has the lowest mean MASE in the latest backtest?",
+        models[0], models[1:],
+        f"{models[0]} averages a MASE of {mase.iloc[0]['mase']:.3f} across horizons, below every other model.",
+    )
+
+
+@generator("top_ranked_offer")
+def top_ranked_offer(warehouse: Warehouse) -> ChoiceExercise | None:
+    recommendations = latest_run_rows(warehouse, "art_recommendations")
+    if recommendations is None:
+        return None
+    # Offers that are never ranked first still count, with zero customers, so they can serve as wrong options.
+    first_counts = recommendations[recommendations["rank"] == 1].groupby("offer_id").size()
+    counts = first_counts.reindex(recommendations["offer_id"].drop_duplicates(), fill_value=0)
+    counts = counts.rename("customers").reset_index().sort_values(["customers", "offer_id"], ascending=[False, True])
+    if not _single_leader(counts["customers"]):
+        return None
+    offers = list(counts["offer_id"])
+    return _question(
+        "top_ranked_offer",
+        "Which offer is ranked first for the most customers in the latest run?",
+        offers[0], offers[1:],
+        f"{offers[0]} is the first recommendation for {counts.iloc[0]['customers']} customers, the most of any offer.",
+    )

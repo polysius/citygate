@@ -1,0 +1,372 @@
+{
+  "id": "assets",
+  "order": 4,
+  "title": "Asset health",
+  "blurb": "How compressor units are watched, and how their downtime shrinks the supply plan.",
+  "units": [
+    {
+      "id": "predicting-life",
+      "title": "Predicting life",
+      "lessons": [
+        {
+          "id": "assets-rul",
+          "title": "Remaining useful life",
+          "teach": [
+            "Remaining useful life, RUL, is the number of operating cycles a compressor unit has left before it fails. A model learns it from run-to-failure histories: sensor readings over the whole life of units that were run until they broke.",
+            "Early in life a healthy unit shows no wear, so the target is capped at a ceiling. The score also treats the two directions of error differently. Predicting too much life is worse than too little, because it means a failure nobody planned for.",
+            "A prediction close to the cap is read as no datable wear yet, and not as failure on the day of the cap."
+          ],
+          "exercises": [
+            {
+              "id": "assets-rul-q1",
+              "prompt": "What is remaining useful life?",
+              "explain": "RUL is the quantity a maintenance planner wants to know.",
+              "concepts": [
+                "rul"
+              ],
+              "type": "choice",
+              "options": [
+                "The time since the last inspection",
+                "The age of the unit in years",
+                "The number of operating cycles a unit has left before it fails",
+                "The cost of replacing the unit"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "assets-rul-q2",
+              "prompt": "Why is the RUL target capped at a ceiling during training?",
+              "explain": "Asking the model to date wear that has not started only teaches it noise.",
+              "concepts": [
+                "rul",
+                "rul-cap"
+              ],
+              "type": "choice",
+              "options": [
+                "To make late predictions impossible",
+                "Because units never last past the cap",
+                "Healthy units look alike, so early in life there is no wear signal to tell 300 cycles left from 200",
+                "To keep the numbers small"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "assets-rul-q3",
+              "prompt": "A prediction close to the cap means what?",
+              "explain": "The twin schedules no overhaul for a unit in the healthy band.",
+              "concepts": [
+                "rul-cap"
+              ],
+              "type": "choice",
+              "options": [
+                "The model has failed",
+                "The unit needs an overhaul now",
+                "The unit fails on that day",
+                "No datable wear yet, not failure at exactly the cap"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "assets-rul-q4",
+              "prompt": "Why does the RUL score penalise late predictions more than early ones?",
+              "explain": "An early overhaul wastes some life. A late one lets the unit break.",
+              "concepts": [
+                "late-penalty"
+              ],
+              "type": "choice",
+              "options": [
+                "Late predictions cost more to store",
+                "Late predictions are harder to compute",
+                "Early predictions are never useful",
+                "Predicting too much life means an unplanned failure"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "assets-rul-q5",
+              "prompt": "Finish the sentence.",
+              "explain": "The asymmetric score builds that cost into the metric.",
+              "concepts": [
+                "late-penalty"
+              ],
+              "type": "fill",
+              "code": "A late prediction says the unit has more life than it does, so the score penalises it ___ than an early one.",
+              "accepted": [
+                "more",
+                "harder",
+                "higher"
+              ]
+            },
+            {
+              "id": "assets-rul-q6",
+              "prompt": "Put the training recipe in order.",
+              "explain": "Whole units are held out, because windows from one unit are too alike to count as separate tests.",
+              "concepts": [
+                "rul",
+                "holdout-by-unit"
+              ],
+              "type": "order",
+              "lines": [
+                "Collect run-to-failure histories",
+                "Label every cycle with its capped RUL",
+                "Fit the model on windows of sensor readings",
+                "Score on units held out whole"
+              ]
+            },
+            {
+              "id": "assets-rul-q7",
+              "prompt": "Why hold out whole units instead of random windows?",
+              "explain": "The test must contain units the model has never seen at all.",
+              "concepts": [
+                "holdout-by-unit",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "There are too few windows",
+                "Windows from the same unit share wear, so a random split leaks",
+                "Whole units are faster to score",
+                "Random windows have no labels"
+              ],
+              "answer": 1
+            }
+          ]
+        },
+        {
+          "id": "assets-conditions",
+          "title": "Operating conditions",
+          "teach": [
+            "A sensor reading moves for two reasons: the unit is wearing, or the unit is running under a different load or ambient temperature. The second kind is large and says nothing about health.",
+            "Condition normalisation groups readings by operating condition and standardises each sensor within its group: subtract the group mean and divide by its standard deviation. What remains is the part that moves with wear."
+          ],
+          "exercises": [
+            {
+              "id": "assets-conditions-q1",
+              "prompt": "A unit's sensor jumps between two plateaus as the plant changes load. What explains it?",
+              "explain": "Condition changes are frequent and large, so they swamp the slow drift of wear.",
+              "concepts": [
+                "operating-condition"
+              ],
+              "type": "choice",
+              "options": [
+                "A change of units",
+                "Sudden damage",
+                "A change of operating condition, not wear",
+                "A sensor that is broken"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "assets-conditions-q2",
+              "prompt": "What does condition normalisation do?",
+              "explain": "After it, a reading of 1.5 means high for that condition, not high overall.",
+              "concepts": [
+                "condition-normalisation"
+              ],
+              "type": "choice",
+              "options": [
+                "Removes all sensors that vary",
+                "Sorts readings by time",
+                "Averages the units together",
+                "Standardises each sensor within its operating-condition group"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "assets-conditions-q3",
+              "prompt": "What goes wrong if the model skips condition normalisation?",
+              "explain": "Condition is the easiest signal in the data, so an unguarded model uses it.",
+              "concepts": [
+                "condition-normalisation",
+                "operating-condition"
+              ],
+              "type": "choice",
+              "options": [
+                "It ignores the sensors",
+                "It predicts every unit as healthy",
+                "It trains more slowly",
+                "It learns the operating condition instead of the wear"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "assets-conditions-q4",
+              "prompt": "Finish the sentence.",
+              "explain": "The result is a z-score within the condition group.",
+              "concepts": [
+                "condition-normalisation"
+              ],
+              "type": "fill",
+              "code": "To standardise a reading, subtract the mean and divide by the standard ___.",
+              "accepted": [
+                "deviation"
+              ]
+            },
+            {
+              "id": "assets-conditions-q5",
+              "prompt": "The group means and deviations are fitted on training units only. Why?",
+              "explain": "Any statistic learned from data is part of the model, so it must come from training data.",
+              "concepts": [
+                "condition-normalisation",
+                "leakage"
+              ],
+              "type": "choice",
+              "options": [
+                "Using test units would leak information about them into the model",
+                "Deviations cannot be computed on test data",
+                "Test units have no conditions",
+                "It saves memory"
+              ],
+              "answer": 0
+            },
+            {
+              "id": "assets-conditions-q6",
+              "prompt": "Match each term to its meaning.",
+              "explain": "These terms describe the data every health model starts from.",
+              "concepts": [
+                "operating-condition",
+                "condition-normalisation",
+                "rul"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Operating condition",
+                  "The load and ambient setting a unit runs under"
+                ],
+                [
+                  "Wear",
+                  "Slow damage that shortens life"
+                ],
+                [
+                  "Z-score",
+                  "A reading in standard deviations from the mean"
+                ],
+                [
+                  "Run-to-failure",
+                  "A history that ends when the unit breaks"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alarms-and-capacity",
+      "title": "Alarms and capacity",
+      "lessons": [
+        {
+          "id": "assets-alarms",
+          "title": "False alarms and derates",
+          "teach": [
+            "An alert threshold trades two mistakes. Set it low and the detector flags healthy units, costing needless inspections. Set it high and it misses a unit that is failing. Neither error is free, so the threshold is chosen against their costs.",
+            "A unit that is down removes part of its resource's capacity. The capacity share says how much of the resource it carries. The lost fraction is the days down in a month as a share of the month. Overhauls, floods, inspection findings and alerts all add days. An overhaul takes 21 days, starting 14 days before the predicted end of life, and only when that end falls inside the plan year.",
+            "In SQL, sum() adds a column up and GROUP BY gives one row per group. dim_asset has one row per asset: asset_id, kind, station, resource, capacity_share, x_km, y_km, elevation_m and source."
+          ],
+          "exercises": [
+            {
+              "id": "assets-alarms-q1",
+              "prompt": "You lower the alert threshold. What happens?",
+              "explain": "A sensitive detector catches more failures and also flags more healthy units.",
+              "concepts": [
+                "alert-threshold",
+                "false-alarm"
+              ],
+              "type": "choice",
+              "options": [
+                "Both errors fall",
+                "More false alarms and fewer missed failures",
+                "Nothing changes",
+                "Fewer false alarms and more missed failures"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "assets-alarms-q2",
+              "prompt": "What is the cost of a false alarm?",
+              "explain": "False alarms waste crew days and missed failures cost outages, so the threshold is set against both.",
+              "concepts": [
+                "false-alarm",
+                "alert-threshold"
+              ],
+              "type": "choice",
+              "options": [
+                "A wrong remaining-life estimate",
+                "An unplanned outage",
+                "A lower citygate price",
+                "An inspection that finds nothing"
+              ],
+              "answer": 3
+            },
+            {
+              "id": "assets-alarms-q3",
+              "prompt": "What does an asset's capacity share mean?",
+              "explain": "Resource availability is 1 minus the sum of capacity share times lost fraction.",
+              "concepts": [
+                "capacity-derate"
+              ],
+              "type": "choice",
+              "options": [
+                "Its share of the fleet's cost",
+                "Its share of the customers",
+                "The part of its resource's contracted capacity lost while the asset is down",
+                "How often it is inspected"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "assets-alarms-q4",
+              "prompt": "Write a query that returns each resource in dim_asset with the sum of its assets' capacity_share.",
+              "explain": "The shares of one resource add up to a whole, so every unit's loss is a fair slice of it.",
+              "concepts": [
+                "capacity-derate",
+                "sql-aggregation"
+              ],
+              "type": "sql",
+              "gold_sql": "SELECT resource, sum(capacity_share) AS total_share FROM dim_asset GROUP BY resource"
+            },
+            {
+              "id": "assets-alarms-q5",
+              "prompt": "A unit's predicted end of life is 3 years away. Does it get an overhaul in this plan year?",
+              "explain": "The overhaul rule looks only at ends of life that fall inside the plan year.",
+              "concepts": [
+                "capacity-derate",
+                "rul"
+              ],
+              "type": "choice",
+              "options": [
+                "Yes, if its alert is on",
+                "Yes, always",
+                "No, the end of life must fall inside the plan year",
+                "Yes, in the last month"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "assets-alarms-q6",
+              "prompt": "Which asset spent the most time out of service in the latest plan year, adding up every month and reason?",
+              "explain": "The answer is read from the latest run's derate table.",
+              "concepts": [
+                "capacity-derate"
+              ],
+              "type": "live",
+              "generator": "most_derated_asset"
+            },
+            {
+              "id": "assets-alarms-q7",
+              "prompt": "Which reason cost the most derated asset the most months in the latest plan year?",
+              "explain": "The answer is read from the latest run's derate table.",
+              "concepts": [
+                "capacity-derate",
+                "false-alarm"
+              ],
+              "type": "live",
+              "generator": "derate_reason"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

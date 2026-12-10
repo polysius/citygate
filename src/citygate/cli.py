@@ -3,6 +3,7 @@
     citygate demo                         generate the world, run the decision cycle, print the result
     citygate run --set storm_surge_m=2.5  run a graph with what-if variables
     citygate ask "which plan month has the highest nomination?"   ask the twin (add --live for Claude)
+    citygate learn                        play one Academy session about how the twin works
     citygate graph build                  rewrite graphs/decision_cycle.json from the node registry
     citygate graph palette                list every kind of node
     citygate world                        write the seeded synthetic sources only
@@ -98,6 +99,17 @@ def _cmd_ask(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if not answer.error else 1
 
 
+def _cmd_learn(args: argparse.Namespace, settings: Settings) -> int:
+    from datetime import date
+
+    from citygate.academy.play import play
+    from citygate.core.warehouse import Warehouse
+
+    with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
+        play(settings, warehouse, input, console.print, date.today())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="citygate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -118,6 +130,8 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("question", nargs="+")
     ask.add_argument("--live", action="store_true", help="ask Claude (needs the llm extra and credentials)")
     ask.set_defaults(handler=_cmd_ask)
+
+    commands.add_parser("learn", help="play one Academy session").set_defaults(handler=_cmd_learn)
 
     graph = commands.add_parser("graph", help="build or inspect graphs")
     graph_commands = graph.add_subparsers(dest="graph_command", required=True)

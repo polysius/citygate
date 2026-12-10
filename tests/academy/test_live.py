@@ -1,0 +1,203 @@
+"""Live questions come from the newest run's artifact tables, and are left out when the data cannot support one."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pandas as pd
+import pytest
+
+from citygate.academy.curriculum import ChoiceExercise, LiveExercise
+from citygate.academy.live import GENERATORS, latest_run_rows, resolve_live
+from citygate.core.warehouse import Warehouse
+from tests.academy.fakes import choice
+
+MONTHS = [date(2027, m, 1) for m in range(1, 13)]
+OLD, NEW = "run-old", "run-new"
+
+
+def right_answer(question: ChoiceExercise) -> str:
+    return question.options[question.answer]
+
+
+def add_run(
+    warehouse: Warehouse, run_id: str, started: datetime, *, peak: int, strategy: str, derates: dict, offer: str,
+    model: str,
+) -> None:
+    """Write one run's artifact rows, stamped with the run id the way RunContext.save does."""
+    warehouse.execute("INSERT INTO runs VALUES (?, 'test', '{}', ?, NULL, 'ok')", [run_id, started])
+    nominations = [1000.0 + 10 * i for i in range(12)]
+    nominations[peak] = 5000.0
+    tables = {
+        "art_supply_plan": pd.DataFrame({"month": MONTHS, "nomination_mmcf": nominations}),
+        "art_plan_strategies": pd.DataFrame({
+            "strategy": ["optimised", "rule of thumb", "storage heavy"],
+            "expected_cost_musd": [100.0, 130.0, 120.0] if strategy == "optimised" else [130.0, 100.0, 120.0],
+        }),
+        "art_capacity_derates": pd.DataFrame(
+            [{"asset_id": a, "resource": "pipeline", "month": MONTHS[0], "lost_fraction": f, "reason": why}
+             for a, (f, why) in derates.items()]
+        ),
+        "art_recommendations": pd.DataFrame({
+            "customer_id": ["C1", "C2", "C3", "C4"], "offer_id": [offer, offer, "O9", "O8"], "rank": [1, 1, 1, 2],
+        }),
+        "art_forecast_backtest": pd.DataFrame({
+            "model": ["naive", "naive", "gbm", "gbm"], "horizon_days": [1, 7, 1, 7],
+            "mase": [1.0, 1.0, *([0.7, 0.9] if model == "gbm" else [1.2, 1.4])],
+        }),
+    }
+    for name, frame in tables.items():
+        warehouse.append(name, frame.assign(run_id=run_id))
+
+
+@pytest.fixture
+def world() -> Warehouse:
+    with Warehouse() as warehouse:
+        warehouse.execute(
+            "CREATE TABLE runs (run_id VARCHAR, graph VARCHAR, variables_json VARCHAR,"
+            " started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, status VARCHAR)"
+        )
+        add_run(warehouse, OLD, datetime(2026, 1, 1, tzinfo=UTC), peak=2, strategy="rule", model="naive", offer="O1",
+                derates={"CS-1": (0.50, "overhaul"), "LNG-A": (0.10, "flood")})
+        add_run(warehouse, NEW, datetime(2026, 2, 1, tzinfo=UTC), peak=5, strategy="optimised", model="gbm", offer="O3",
+                derates={"CS-N-1": (0.25, "anomaly_alert"), "LNG-A": (0.60, "flood"), "STOR-1": (0.0, "none")})
+        yield warehouse
+
+
+def test_each_generator_answers_from_the_latest_run(world):
+    expected = {
+        "peak_nomination_month": "June 2027",
+        "cheapest_strategy": "optimised",
+        "most_derated_asset": "LNG-A",
+        "derate_reason": "flood",
+        "backtest_winner": "gbm",
+        "top_ranked_offer": "O3",
+    }
+    assert set(expected) == set(GENERATORS)
+    for name, answer in expected.items():
+        question = GENERATORS[name](world)
+        assert right_answer(question) == answer, name
+        assert len(set(question.options)) == len(question.options) >= 2
+        assert question.explain
+
+
+def test_the_older_runs_answers_are_never_used(world):
+    old_only = {"CS-1", "overhaul", "rule of thumb", "O1", "March 2027"}
+    for generator in GENERATORS.values():
+        question = generator(world)
+        assert right_answer(question) not in old_only
+        assert not old_only & set(question.options) - {"rule of thumb"}
+
+
+def test_changing_the_plan_changes_the_answer(world):
+    before = right_answer(GENERATORS["peak_nomination_month"](world))
+    world.execute("UPDATE art_supply_plan SET nomination_mmcf = 9000 WHERE run_id = ? AND month = ?", [NEW, MONTHS[8]])
+    after = right_answer(GENERATORS["peak_nomination_month"](world))
+    assert (before, after) == ("June 2027", "September 2027")
+
+
+def test_a_run_started_later_takes_over(world):
+    add_run(world, "run-newest", datetime(2026, 3, 1, tzinfo=UTC), peak=0, strategy="rule", model="naive", offer="O7",
+            derates={"CS-9": (0.9, "crack"), "CS-8": (0.1, "none")})
+    assert right_answer(GENERATORS["peak_nomination_month"](world)) == "January 2027"
+    assert right_answer(GENERATORS["most_derated_asset"](world)) == "CS-9"
+    assert right_answer(GENERATORS["backtest_winner"](world)) == "naive"
+
+
+def test_no_tables_means_no_question(real_gold):
+    for name, generator in GENERATORS.items():
+        assert generator(real_gold) is None, name
+
+
+def test_a_runs_table_without_the_artifact_table_means_no_question(world):
+    world.execute("DROP TABLE art_supply_plan")
+    assert GENERATORS["peak_nomination_month"](world) is None
+    assert GENERATORS["cheapest_strategy"](world) is not None
+
+
+def test_an_empty_artifact_table_means_no_question(world):
+    world.execute("DELETE FROM art_recommendations")
+    assert latest_run_rows(world, "art_recommendations") is None
+    assert GENERATORS["top_ranked_offer"](world) is None
+
+
+def test_a_tie_for_first_means_no_question(world):
+    world.execute("UPDATE art_supply_plan SET nomination_mmcf = 5000 WHERE run_id = ? AND month = ?", [NEW, MONTHS[7]])
+    assert GENERATORS["peak_nomination_month"](world) is None
+
+
+def test_a_single_asset_or_reason_cannot_make_a_question(world):
+    world.execute("DELETE FROM art_capacity_derates WHERE run_id = ? AND asset_id <> 'LNG-A'", [NEW])
+    assert GENERATORS["most_derated_asset"](world) is None
+    assert GENERATORS["derate_reason"](world) is None
+
+
+def add_derate(world, asset: str, month: int, fraction: float, reason: str) -> None:
+    world.execute(
+        "INSERT INTO art_capacity_derates (asset_id, resource, month, lost_fraction, reason, run_id) "
+        "VALUES (?, 'pipeline', ?, ?, ?, ?)",
+        [asset, MONTHS[month], fraction, reason, NEW],
+    )
+
+
+def test_an_assets_loss_adds_up_over_its_months_and_reasons(world):
+    # CS-N-1 already has 0.25 (anomaly_alert); add 0.30 and 0.20 for a total of 0.75, above LNG-A's 0.60.
+    add_derate(world, "CS-N-1", 1, 0.30, "overhaul")
+    add_derate(world, "CS-N-1", 2, 0.20, "overhaul")
+    asset = GENERATORS["most_derated_asset"](world)
+    assert right_answer(asset) == "CS-N-1"
+    assert "0.75 months" in asset.explain
+    assert "overhaul" in asset.explain
+    reason = GENERATORS["derate_reason"](world)
+    assert right_answer(reason) == "overhaul"  # 0.50 months against 0.25 for the alert
+
+
+def test_two_reasons_tied_for_the_biggest_share_make_no_reason_question(world):
+    add_derate(world, "CS-N-1", 1, 0.25, "overhaul")  # ties the alert's 0.25; the asset still totals 0.50
+    add_derate(world, "CS-N-1", 2, 0.20, "flood")  # now 0.70, above LNG-A
+    assert right_answer(GENERATORS["most_derated_asset"](world)) == "CS-N-1"
+    assert GENERATORS["derate_reason"](world) is None
+
+
+def test_a_missing_value_is_not_the_biggest_loss(world):
+    world.execute("UPDATE art_capacity_derates SET lost_fraction = NULL WHERE run_id = ? AND asset_id = 'LNG-A'", [NEW])
+    assert right_answer(GENERATORS["most_derated_asset"](world)) == "CS-N-1"
+
+
+def test_a_malformed_artifact_table_costs_one_question_not_the_lesson(world):
+    world.execute("INSERT INTO art_supply_plan SELECT * FROM art_supply_plan WHERE run_id = ? AND month = ?",
+                  [NEW, MONTHS[11]])  # a month repeated among the top four, which no real plan has
+    world.execute("ALTER TABLE art_plan_strategies DROP COLUMN expected_cost_musd")
+    entries = [
+        LiveExercise(type="live", id=f"q{n}", prompt="p", explain="e", concepts=("x",), generator=name)
+        for n, name in enumerate(("peak_nomination_month", "cheapest_strategy", "backtest_winner"), start=1)
+    ]
+    resolved = resolve_live([choice("fixed"), *entries], world)
+    assert [e.id for e in resolved] == ["fixed", "q3"]  # only the backtest question survived
+    assert right_answer(resolved[1]) == "gbm"
+
+
+def test_an_offer_never_ranked_first_can_still_be_a_wrong_option(world):
+    world.execute("UPDATE art_recommendations SET offer_id = 'O3', rank = 1 WHERE run_id = ?", [NEW])
+    world.execute(
+        "UPDATE art_recommendations SET rank = 2, offer_id = 'O4' WHERE run_id = ? AND customer_id = 'C4'", [NEW]
+    )
+    question = GENERATORS["top_ranked_offer"](world)
+    assert right_answer(question) == "O3"
+    assert "O4" in question.options
+
+
+def test_the_same_data_gives_the_same_question(world):
+    assert GENERATORS["cheapest_strategy"](world) == GENERATORS["cheapest_strategy"](world)
+
+
+def test_resolve_live_keeps_the_entry_identity_and_drops_what_cannot_be_built(world):
+    live = LiveExercise(type="live", id="supply-q6", prompt="p", explain="e", concepts=("expected-cost",),
+                        generator="cheapest_strategy")
+    gone = LiveExercise(type="live", id="supply-q7", prompt="p", explain="e", concepts=("x",),
+                        generator="peak_nomination_month")
+    world.execute("DROP TABLE art_supply_plan")
+    resolved = resolve_live([choice("fixed"), live, gone], world)
+    assert [e.id for e in resolved] == ["fixed", "supply-q6"]
+    assert resolved[1].concepts == ("expected-cost",)
+    assert right_answer(resolved[1]) == "optimised"
