@@ -1,5 +1,144 @@
 # citygate
 
-A digital twin of a Massachusetts gas utility. It combines twelve earlier projects into
-one system in which every part feeds the winter supply decision. The full README lands with
-the modules.
+citygate is a digital twin of a Massachusetts gas utility. It combines twelve earlier projects into one
+system, and each project's work changes the same decision: how much gas the utility buys for the coming
+year, and when.
+
+One run of the twin does the following:
+
+1. It loads real EIA gas deliveries and prices and real Boston weather into a DuckDB lakehouse, beside a
+   seeded synthetic world of turbines, customers, inspection photos and regulatory filings.
+2. It forecasts daily send-out and turns 30 historical weather years into demand scenarios.
+3. It reads the contracted pipeline, storage and peaking terms out of the filed supply plan, with the page
+   each term came from.
+4. It scores turbine wear, searches inspection photos for defects, and floods the coast with a storm surge.
+   Each result removes capacity in the months it happens.
+5. It recommends efficiency offers to customers. Expected enrolments remove residential demand.
+6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief in which every
+   number links to the query that reproduces it.
+
+The run is a node graph, [graphs/decision_cycle.json](graphs/decision_cycle.json). Each step passes typed
+artifacts along its wires, and the warehouse records which artifacts each result was computed from.
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 if you do not have it.
+
+```
+uv sync
+uv run citygate demo
+```
+
+The demo takes about 30 seconds on a laptop CPU and needs no network or GPU. It prints the plan, the
+capacity lost by each asset, and the path of the brief under `data/out/`.
+
+To ask what happens if something changes, set a graph variable and run again:
+
+```
+uv run citygate run --set storm_surge_m=3
+uv run citygate run --set uptake_scale=0
+uv run citygate run --set temperature_shift_f=-3
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `storm_surge_m` | 0 | Storm surge at the coast in metres |
+| `storm_month_index` | 4 | Plan month the storm hits; 0 is September, 4 is January |
+| `uptake_scale` | 1 | Multiplier on expected program enrolment; 0 turns the programs off |
+| `temperature_shift_f` | 0 | Degrees F added to every weather year; negative is colder |
+
+## Use the results
+
+```
+uv run citygate console
+uv run citygate chart plan
+uv run citygate ask "which plan month has the highest nomination?"
+uv run citygate ask "what does the supply plan say about storm resilience?"
+uv run citygate learn
+uv run citygate serve --port 8000
+uv run citygate graph palette
+```
+
+- `citygate console` opens a terminal UI with tabs for the plan, the forecast, asset health, questions,
+  lineage and the Academy. Press `1` to `6` to switch tabs and `q` to quit.
+- `citygate chart plan` and `citygate chart forecast` draw a chart in the terminal. In Ghostty, kitty or
+  WezTerm the chart is a PNG image shown through the kitty graphics protocol. Other terminals get a Unicode
+  chart. [contrib/ghostty](contrib/ghostty) has a Ghostty config with matching colours and a key that opens
+  the console.
+- `citygate serve` starts an HTTP API on `127.0.0.1` with routes for the plan, capacity, forecast,
+  recommendations, lineage, questions and the brief. `POST /inspect/search` takes an inspection photo and
+  returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
+
+- `citygate ask` answers questions with read-only SQL over the warehouse, or with page-cited passages from
+  the filings. By default it runs offline. Offline, it can answer only its 28 benchmark questions, and every
+  answer says so. Install the `llm` extra and sign in to the Anthropic API to have Claude write the SQL:
+  `uv sync --extra llm`, then `ant auth login` or set `ANTHROPIC_API_KEY`, then add `--live`.
+- `citygate learn` plays one session of the Academy. It teaches how each part of the twin works, and it
+  grades SQL exercises against the twin's own warehouse.
+- `citygate graph palette` lists every kind of node you can wire into a graph.
+
+## How the parts change the plan
+
+| Step | Artifact | What it changes in the supply plan |
+|---|---|---|
+| `forecast.scenarios` | `ScenarioSet` | The demand the plan must meet in each weather year |
+| `recsys.uptake` | `DemandAdjustment` | Residential demand the efficiency programs remove |
+| `docs.supply_terms` | `SupplyTerms` | Contracted capacities, fees and penalties, each cited to a page |
+| `assets.health` | `AssetHealth` | Turbine overhauls and inspection outages at the compressor stations |
+| `vision.inspect` | `InspectionFindings` | Repair outages for assets whose photos show a defect |
+| `hazard.flood` | `FloodImpact` | Outages at sites the storm surge floods |
+| `assets.capacity` | `Capacity` | The share of pipeline, peaking and storage available each month |
+| `decision.plan` | `SupplyPlan` | Monthly nominations and peaking contracts |
+
+`tests/integration` proves each link. Each test changes one upstream artifact and asserts that the plan
+moves. Without the programs the plan costs more. A 3 m surge cuts January peaking. The plan obeys the
+pipeline capacity read from the filing.
+
+## Where the twelve projects went
+
+| Project | Module | Role in the twin |
+|---|---|---|
+| lakehouse-pipeline | `lakehouse` | Bronze, silver, quality gate and gold in DuckDB |
+| lstm-load-forecasting | `forecast` | Backtested daily send-out forecasts with conformal intervals |
+| forecast-to-decision | `decision`, `data/real` | The supply plan, revenue variance and the real data |
+| sensor-edge-ai | `assets` | Turbine remaining life and anomaly alerts |
+| visual-search | `vision` | Defect search over inspection photos |
+| two-stage-recsys | `recsys` | Offer recommendations and program demand reduction |
+| filings-rag | `docs` | Page-cited retrieval and supply terms from the filings |
+| nl-analytics-agent | `agent` | Guarded text-to-SQL over the whole warehouse |
+| XCOM123 | `graph`, `hazard` | The node-graph runtime and the storm-surge solver |
+| sysquest | `academy` | The learning engine, with a new curriculum |
+| deep-research | `report` | The cited brief format |
+| ghostty-windows | `console` | The terminal the console and inline charts target |
+
+[docs/PROVENANCE.md](docs/PROVENANCE.md) lists what was ported from each project, what was left out, and
+why. [docs/decisions.tsv](docs/decisions.tsv) logs each design decision made while building the twin.
+
+## Data
+
+- **Real.** Massachusetts gas deliveries, prices and customer counts from the EIA, and daily Boston Logan
+  temperatures from NOAA. All three files are in `data/real`.
+- **Derived.** Daily send-out comes from spreading each real monthly total over its days in proportion to a
+  fitted base load plus heating degree days. Every derived month sums back to the published total.
+- **Synthetic.** Turbine telemetry, inspection photos, customers, offers and their events, and the
+  regulatory filings. Seeded generators write all of them to `data/synthetic`. Each generator builds in
+  real structure, such as degradation physics, defect textures and customer preferences, so the models
+  have something to learn.
+
+Every gold table carries a `source` column, and every brief names its real and synthetic sources. Results
+measured on synthetic data are labelled that way in [RESULTS.md](RESULTS.md).
+
+## Test it
+
+```
+uv run pytest -m "not slow"
+uv run pytest
+uv run ruff check .
+```
+
+The first command runs what CI runs. The second adds the slow tests, which include a full what-if run
+of the graph.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
