@@ -47,3 +47,13 @@ def test_save_persists_rows_and_lineage_once(tmp_path):
         assert lineage[["artifact_id", "consumed_artifact_id"]].values.tolist() == [[downstream.id, upstream.id]]
         assert wh.query("SELECT status FROM runs")["status"].tolist() == ["ok"]
         assert run.latest("ScenarioSet") is downstream
+
+
+def test_a_column_first_written_with_only_nulls_takes_the_type_of_later_values():
+    from datetime import date
+
+    with Warehouse() as wh:
+        wh.append("t", pd.DataFrame({"a": [1], "storm_month": [None]}))
+        wh.append("t", pd.DataFrame({"a": [2], "storm_month": [date(2027, 1, 1)]}))
+        rows = wh.query("SELECT a, storm_month FROM t ORDER BY a")
+    assert rows["storm_month"].isna().tolist() == [True, False]

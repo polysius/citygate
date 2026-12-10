@@ -38,10 +38,11 @@ class Warehouse:
         self._connection.execute(sql, params or [])
 
     def has_table(self, name: str) -> bool:
-        found = self._connection.execute(
+        # fetchall, not fetchone: DuckDB counts a partly read result as unfinished and refuses the next statement.
+        (count,), = self._connection.execute(
             "SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [name]
-        ).fetchone()
-        return bool(found and found[0])
+        ).fetchall()
+        return count > 0
 
     def tables(self) -> list[str]:
         rows = self._connection.execute(
@@ -61,6 +62,8 @@ class Warehouse:
         """Add the rows of ``frame`` to ``table``, matching columns by name; creates the table if needed.
 
         A column the table lacks is added first, so artifact tables can grow a column between versions.
+        A column first written with nothing but nulls (a run with no storm writes no storm month) has no
+        type yet; it takes the type of the first rows that carry a value.
         """
         if frame.empty and self.has_table(table):
             return
@@ -69,14 +72,23 @@ class Warehouse:
             if not self.has_table(table):
                 self._connection.execute(f'CREATE TABLE "{table}" AS SELECT * FROM _incoming')
                 return
-            existing = set(self.query(f'SELECT * FROM "{table}" LIMIT 0').columns)
+            described = self._connection.execute(f'SELECT column_name, column_type FROM (DESCRIBE "{table}")')
+            # DuckDB names the type of an all-null column "NULL", with the quotes.
+            existing_types = {name: kind.strip('"') for name, kind in described.fetchall()}
             for column in frame.columns:
-                if column not in existing:
-                    sql_type = self._connection.execute(
-                        f'SELECT typeof("{column}") FROM _incoming LIMIT 1'
-                    ).fetchone()
-                    column_type = sql_type[0] if sql_type else "VARCHAR"
+                incoming_type = self._incoming_type(column)
+                if column not in existing_types:
+                    column_type = incoming_type or "VARCHAR"
                     self._connection.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {column_type}')
+                elif existing_types[column] == "NULL" and incoming_type:
+                    self._connection.execute(f'ALTER TABLE "{table}" ALTER COLUMN "{column}" TYPE {incoming_type}')
             self._connection.execute(f'INSERT INTO "{table}" BY NAME SELECT * FROM _incoming')
         finally:
             self._connection.unregister("_incoming")
+
+    def _incoming_type(self, column: str) -> str | None:
+        """The SQL type of a column of the registered ``_incoming`` frame, or None when it holds only nulls."""
+        found = self._connection.execute(
+            f'SELECT typeof("{column}") FROM _incoming WHERE "{column}" IS NOT NULL LIMIT 1'
+        ).fetchall()
+        return found[0][0] if found else None
