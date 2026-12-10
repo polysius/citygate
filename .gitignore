@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Generated data: only data/real is committed
+data/*
+!data/real/
+data/real/*
+!data/real/*.csv
+models/
+
+# Local env and secrets
+.env
+.env.*
+*.pem
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/
