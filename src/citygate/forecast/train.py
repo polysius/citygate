@@ -70,8 +70,11 @@ def build_forecast(sendout: pd.Series, observed_hdd: pd.Series, horizon: int = F
     """
     hdd = known_weather(observed_hdd, sendout.index[-1] + pd.Timedelta(days=horizon))
     result = run_backtest(list(MODEL_FACTORIES.values()), sendout, hdd)
-    mean_mase = result.scores.groupby("model")["mase"].mean().to_dict()
-    champion, decisions = choose_champion(mean_mase, list(MODEL_FACTORIES))
+    by_model = result.scores.groupby("model")
+    champion, decisions = choose_champion(
+        by_model["mase"].mean().to_dict(), list(MODEL_FACTORIES),
+        coverage_by_model=by_model["coverage_80"].min().to_dict(),
+    )
     points = forecast_with_intervals(MODEL_FACTORIES[champion], sendout, hdd, horizon)
     drift = hdd_drift_psi(observed_hdd[observed_hdd.index <= sendout.index[-1]])
     return ForecastResult(champion, points, result.scores, decisions, drift)

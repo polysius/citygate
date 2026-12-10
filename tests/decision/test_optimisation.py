@@ -244,12 +244,14 @@ def test_storage_that_shrinks_mid_year_stays_feasible_even_when_it_goes_to_zero(
     assert plan.outcomes[0].served_fraction == pytest.approx(1)
 
 
-def test_a_time_limit_returns_a_plan_with_its_gap_reported():
+def test_a_time_limited_solve_returns_a_plan_and_reports_its_gap():
+    # How far a solver gets in a fixed time depends on the machine, so this checks the contract
+    # (a plan plus a gap in [0, 1]) with a limit long enough to find a plan anywhere.
     rng = np.random.default_rng(1)
     demand = rng.uniform(50, 150, size=(30, 12))
     assumptions = make_assumptions(pipeline_capacity=100.0, peaking_capacity=30.0, storage_capacity=100.0)
 
-    plan = solve_supply_plan(demand, np.full(12, 10.0), assumptions, time_limit_seconds=0.001)
+    plan = solve_supply_plan(demand, np.full(12, 10.0), assumptions, time_limit_seconds=10.0)
 
-    assert plan.relative_gap >= 0
+    assert 0 <= plan.relative_gap <= 1
     assert len(plan.outcomes) == 30

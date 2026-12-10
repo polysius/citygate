@@ -117,3 +117,12 @@ def test_a_tie_does_not_promote_and_an_exact_margin_does_not_either():
     assert not promotion_decision("b", "a", 1.0, 1.0).promote
     assert not promotion_decision("b", "a", 0.95, 1.0, min_improvement=0.05).promote
     assert promotion_decision("b", "a", 0.949, 1.0, min_improvement=0.05).promote
+
+
+def test_a_challenger_with_intervals_that_undercover_is_not_promoted():
+    errors = {"naive": 1.0, "hdd": 0.40, "gbm_weather": 0.30, "gbm": 0.28}
+    coverage = {"naive": 0.80, "hdd": 0.74, "gbm_weather": 0.61, "gbm": 0.75}
+    champion, decisions = choose_champion(errors, list(errors), coverage_by_model=coverage)
+    assert champion == "gbm"
+    refused = next(d for d in decisions if d.challenger == "gbm_weather")
+    assert not refused.promote and "cover" in refused.reason
