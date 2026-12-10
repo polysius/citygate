@@ -2,6 +2,7 @@
 
     citygate demo                         generate the world, run the decision cycle, print the result
     citygate run --set storm_surge_m=2.5  run a graph with what-if variables
+    citygate ask "which plan month has the highest nomination?"   ask the twin (add --live for Claude)
     citygate graph build                  rewrite graphs/decision_cycle.json from the node registry
     citygate graph palette                list every kind of node
     citygate world                        write the seeded synthetic sources only
@@ -77,6 +78,26 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if outcome.result.status == "ok" else 1
 
 
+def _cmd_ask(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.ask import build_agent
+    from citygate.core.warehouse import Warehouse
+
+    with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
+        answer = build_agent(warehouse, live=args.live).ask(" ".join(args.question))
+    console.print(f"[dim]mode: {answer.mode}  status: {answer.status}[/dim]")
+    if answer.sql:
+        console.print(f"[dim]{answer.sql}[/dim]")
+    if answer.rows:
+        table = Table(*answer.columns)
+        for row in answer.rows[:20]:
+            table.add_row(*(str(value) for value in row))
+        console.print(table)
+    console.print(answer.text or answer.error)
+    for citation in answer.citations:
+        console.print(f"[dim]  source: {citation.doc_id}, page {citation.page}[/dim]")
+    return 0 if not answer.error else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="citygate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -92,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
         run.add_argument("--graph", help="a saved graph (default: graphs/decision_cycle.json)")
         run.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="override a graph variable")
         run.set_defaults(handler=_cmd_run)
+
+    ask = commands.add_parser("ask", help="ask a question about the twin's data or filings")
+    ask.add_argument("question", nargs="+")
+    ask.add_argument("--live", action="store_true", help="ask Claude (needs the llm extra and credentials)")
+    ask.set_defaults(handler=_cmd_ask)
 
     graph = commands.add_parser("graph", help="build or inspect graphs")
     graph_commands = graph.add_subparsers(dest="graph_command", required=True)
