@@ -146,7 +146,7 @@ def test_a_partial_period_is_rejected():
 
 
 def _monthly_from(real_gold):
-    from citygate.decision.nodes import monthly_table
+    from citygate.decision.variance import monthly_table
 
     weather = real_gold.query("SELECT date, hdd65 FROM fct_weather_daily")
     gas = real_gold.query(

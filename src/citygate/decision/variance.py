@@ -187,3 +187,19 @@ def explain_last_gas_year(monthly: pd.DataFrame) -> pd.DataFrame:
         forecast_price=frozen_budget_prices(price_history, year_months, origin),
         actual_price=price_history.loc[year_months],
     )
+
+
+def monthly_table(weather_daily: pd.DataFrame, gas_monthly: pd.DataFrame) -> pd.DataFrame:
+    """Gas deliveries and prices by month with that month's heating degree days.
+
+    Months whose weather is missing for some days are dropped, because partial HDD would bias the fit.
+    """
+    weather = weather_daily.assign(month=pd.to_datetime(weather_daily["date"]).dt.to_period("M").dt.to_timestamp())
+    by_month = weather.groupby("month").agg(hdd=("hdd65", "sum"), days=("date", "size"))
+    by_month = by_month[by_month["days"] == by_month.index.days_in_month]
+
+    gas = gas_monthly.assign(month=pd.to_datetime(gas_monthly["month"])).set_index("month")
+    columns = [f"{s}_mmcf" for s in SECTORS] + [f"{s}_price" for s in SECTORS]
+    table = gas[columns].join(by_month[["hdd"]], how="inner")
+    table["days_in_month"] = table.index.days_in_month
+    return table
