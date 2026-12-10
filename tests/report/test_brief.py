@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import math
+import re
+import time
+from datetime import date
+
+import pytest
+from bs4 import BeautifulSoup
+
+from citygate.core.contracts import Brief
+from citygate.graph.model import NodeRegistry
+from citygate.graph.testing import run_node
+from citygate.report import BriefContext, default_source_provenance, render_brief
+from citygate.report.nodes import ARTIFACT_PINS, register
+from tests.report.builders import make_artifacts, make_capacity, make_findings, make_plan
+from tests.report.conftest import save_all
+
+
+def parse(html: str) -> BeautifulSoup:
+    return BeautifulSoup(html, "lxml")
+
+
+def reading_text(element) -> str:
+    """The text a reader sees, without the bracketed source markers, with spacing around tags tidied."""
+    copy = BeautifulSoup(str(element), "lxml")
+    for marker in copy.select("a.src"):
+        marker.decompose()
+    text = " ".join(copy.get_text(" ").split())
+    return re.sub(r"\s+([,.;:)])", r"\1", text).replace("( ", "(")
+
+
+def section_text(soup: BeautifulSoup, anchor: str) -> str:
+    heading = soup.find(id=anchor)
+    parts = []
+    for sibling in heading.find_next_siblings():
+        if sibling.name == "h2":
+            break
+        parts.append(reading_text(sibling))
+    return " ".join(parts)
+
+
+@pytest.fixture
+def rendered(artifacts, brief_context):
+    html, claims = render_brief(artifacts, brief_context)
+    return html, claims, parse(html)
+
+
+def test_page_is_self_contained_and_every_source_link_resolves(rendered):
+    html, claims, soup = rendered
+    assert soup.find("script") is None
+    assert "prefers-color-scheme" in html and 'data-theme="dark"' in html
+    appendix_ids = {li["id"] for li in soup.select("ol.evidence > li")}
+    links = soup.select("a.src")
+    assert links
+    assert {a["href"].lstrip("#") for a in links} <= appendix_ids
+    assert len(appendix_ids) == len(claims)
+    assert list(claims.columns) == list(Brief.COLUMNS)
+    assert set(claims["claim_id"]) == appendix_ids
+    assert set(claims["source_kind"]) <= {"artifact", "document", "sql"}
+
+
+def test_sections_come_in_the_stated_order(rendered):
+    _, _, soup = rendered
+    anchors = [h["id"] for h in soup.find_all("h2")]
+    assert anchors == [
+        "bottom-line", "assumptions", "matrix", "changes", "forecast", "candidates", "variance", "quality",
+        "evidence", "method",
+    ]
+
+
+def test_analysis_sentences_are_marked_and_not_claims(rendered):
+    _, claims, soup = rendered
+    analyses = soup.select("p.analysis")
+    assert analyses
+    assert all(p.get_text().startswith("My analysis:") for p in analyses)
+    assert all(not p.select("a.src") for p in analyses)
+    assert not claims["text"].str.startswith("My analysis").any()
+
+
+def evidence_entries(soup: BeautifulSoup) -> list:
+    return soup.select("ol.evidence > li")
+
+
+def test_every_claim_sql_reproduces_the_claimed_value(rendered, run):
+    _, _, soup = rendered
+    checked = 0
+    for entry in evidence_entries(soup):
+        code = entry.select_one("pre.sql code")
+        if code is None:
+            continue  # a value only the artifact object holds
+        result = run.warehouse.query(code.get_text())
+        assert list(result.columns) == ["value"] and len(result) == 1, entry["id"]
+        actual, claimed = result["value"].iloc[0], entry["data-value"]
+        try:
+            assert math.isclose(float(actual), float(claimed), rel_tol=1e-9, abs_tol=1e-9), (entry["id"], actual)
+        except ValueError:
+            assert str(actual) == claimed, entry["id"]
+        checked += 1
+    assert checked >= 60
+
+
+def test_every_artifact_claim_has_a_query(rendered):
+    _, claims, soup = rendered
+    artifact_claims = set(claims.loc[claims["source_kind"] == "artifact", "claim_id"])
+    without = [e.get("id") for e in evidence_entries(soup) if e.select_one("pre.sql") is None]
+    assert not artifact_claims.intersection(without)
+
+
+def test_terms_cite_their_document_pages(rendered):
+    _, claims, soup = rendered
+    documents = claims[claims["source_kind"] == "document"]
+    assert len(documents) == 9
+    assert set(documents["source_ref"]) >= {"gas-supply-plan:p3", "gas-supply-plan:p4"}
+    assert "gas-supply-plan p.3" in soup.find(id="assumptions").find_next("table").get_text()
+
+
+def test_variables_of_the_run_appear_with_their_values(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "assumptions")
+    assert "storm_surge_m" in text and "uptake_scale" in text and "1.25" in text
+
+
+def test_bottom_line_states_saving_service_and_peaking_months(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "bottom-line")
+    assert "$118.50M" in text and "$7.50M" in text and "6.0%" in text and "99.1%" in text
+    assert "3 of 12 months" in text and "Jan 2027" in text
+
+
+def test_requirement_matrix_marks_each_cell(rendered):
+    _, claims, soup = rendered
+    rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
+    cells = [[td.select_one("span.tag").get_text() if td.select_one("span.tag") else None
+              for td in row.find_all("td")[1:]] for row in rows]
+    assert cells == [["Y", "P"], ["Y", "unknown"], ["Y", "Y"]]
+    assert set(claims["verdict"]) >= {"Y", "P"}
+
+
+def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context):
+    worse = make_artifacts(plan=make_plan(optimised_cost=130.0, served=0.90))
+    html, _ = render_brief(worse, brief_context)
+    soup = parse(html)
+    card = soup.find(id="strategy-optimised")
+    assert card.select_one("h3 .tag").get_text() == "N"
+    assert "Fails R1, R3" in card.get_text()
+
+
+def test_changing_the_plan_cost_changes_the_bottom_line(artifacts, brief_context):
+    base = section_text(parse(render_brief(artifacts, brief_context)[0]), "bottom-line")
+    cheaper = make_artifacts(plan=make_plan(optimised_cost=100.0))
+    changed = section_text(parse(render_brief(cheaper, brief_context)[0]), "bottom-line")
+    assert "$118.50M" in base and "$100.00M" in changed and "$118.50M" not in changed
+    assert "$26.00M" in changed
+
+
+def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):
+    cracked = make_artifacts(capacity=make_capacity(crack_on="CS-B-2"))
+    soup = parse(render_brief(cracked, brief_context)[0])
+    section = soup.find(id="changes").find_next("div", class_="table-wrap")
+    row = next(tr for tr in section.select("tbody tr") if "CS-B-2" in tr.get_text())
+    text = reading_text(row)
+    assert "crack repair" in text and "20.0%" in text
+    assert "Health alert" in text and "2 photos classed as crack" in text
+    clean = parse(render_brief(make_artifacts(), brief_context)[0])
+    assert "crack repair" not in section_text(clean, "changes")
+
+
+def test_demand_reduction_is_listed_by_month(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "changes")
+    assert "Nov 2026" in text and "Oct 2027" in text and "5" in text
+
+
+def test_forecast_section_reports_champion_mase_coverage_drift_and_spread(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "forecast")
+    assert "lightgbm" in text and "0.620" in text and "1.000" in text and "79.0%" in text and "0.070" in text
+    assert "3 weather-year scenarios" in text and "weather year 2021" in text
+
+
+def test_model_quality_is_labelled_synthetic(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "quality")
+    assert "synthetic data" in text and "popularity" in text and "raw_pixels" in text
+    assert "above the popular baseline" in text and "above the pixel baseline" in text
+
+
+def test_method_footer_names_real_derived_and_synthetic_sources(rendered):
+    _, _, soup = rendered
+    footer = soup.find("footer").get_text(" ")
+    for name in ("weather_daily", "gas_monthly", "NOAA", "EIA", "sendout_daily", "assets", "customers", "inspections"):
+        assert name in footer
+    assert "run-1" in footer and "2026-10-31" in footer
+    assert "not a language model" in footer
+
+
+def test_provenance_comes_from_the_catalog():
+    provenance = default_source_provenance()
+    assert provenance["weather_daily"] == "real" and provenance["assets"] == "synthetic"
+    assert provenance["sendout_daily"] == "derived"
+
+
+def test_data_strings_are_escaped(brief_context):
+    nasty = '<script>alert("x")</script> & co'
+    artifacts = make_artifacts(
+        capacity=make_capacity(crack_on=nasty), findings=make_findings(crack_on=nasty),
+    )
+    context = BriefContext(
+        run_id="r<1>&", graph_name="g<b>", as_of=date(2026, 10, 31), variables={"knob<x>": "a&b<c>"},
+    )
+    html, claims = render_brief(artifacts, context)
+    soup = parse(html)
+    assert soup.find("script") is None
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "g<b>" not in html and "r<1>" not in html and "a&b<c>" not in html
+    assert nasty in soup.get_text()
+    assert claims["text"].str.contains(nasty, regex=False).any()
+
+
+def test_runs_inside_the_time_budget(artifacts, brief_context):
+    started = time.perf_counter()
+    render_brief(artifacts, brief_context)
+    assert time.perf_counter() - started < 2.0
+
+
+def test_node_writes_the_brief_file_and_sets_claims(run):
+    built = make_artifacts()
+    save_all(run, built)
+    registry = NodeRegistry()
+    register(registry)
+    description = registry.find("report.brief")
+    assert [p.name for p in description.inputs][:2] == ["exec", "plan"]
+    inputs = {name: getattr(built, name) for name, _ in ARTIFACT_PINS}
+    outputs = run_node(description, run, inputs=inputs)
+    brief = outputs["brief"]
+    assert isinstance(brief, Brief)
+    path = run.settings.out_dir / "brief-run-1.html"
+    assert brief.path == str(path) and path.exists()
+    soup = parse(path.read_text(encoding="utf-8"))
+    assert len(soup.select("ol.evidence > li")) == len(brief.claims)
+    assert run.warehouse.query("SELECT count(*) AS n FROM art_brief_claims")["n"].iloc[0] == len(brief.claims)

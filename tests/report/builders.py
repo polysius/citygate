@@ -1,0 +1,180 @@
+"""Small artifacts built straight from the contracts, so the report tests need no other module."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from citygate.core.contracts import (
+    AssetHealth,
+    Capacity,
+    Citation,
+    DemandAdjustment,
+    FloodImpact,
+    Forecast,
+    InspectionFindings,
+    Recommendations,
+    ScenarioSet,
+    SupplyPlan,
+    SupplyTerms,
+    VarianceReport,
+    plan_months,
+)
+from citygate.report import BriefArtifacts
+from citygate.world.fleet import FILED_SUPPLY_TERMS
+
+MONTHS = plan_months(date(2026, 11, 1))
+WEATHER_YEARS = (2019, 2020, 2021)
+
+
+def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991) -> SupplyPlan:
+    by_month = pd.DataFrame({
+        "month": list(MONTHS),
+        "nomination_mmcf": np.linspace(2000.0, 3000.0, 12),
+        "peaking_active": [False, False, True, True, True, False] + [False] * 6,
+        "mean_demand_mmcf": np.linspace(2100.0, 3100.0, 12),
+        "pipeline_cap_mmcf": np.full(12, 3200.0),
+        "peaking_cap_mmcf": np.full(12, 270.0),
+        "storage_cap_mmcf": np.full(12, 2000.0),
+        "citygate_price": np.linspace(4.0, 6.0, 12),
+    })
+    outcomes = pd.DataFrame({
+        "scenario": [0, 1, 2],
+        "weather_year": list(WEATHER_YEARS),
+        "total_cost_musd": [optimised_cost - 8, optimised_cost, optimised_cost + 8],
+        "unserved_mmcf": [0.0, 0.0, 12.0],
+        "served_fraction": [1.0, 1.0, 0.973],
+        "peaking_mmcf": [100.0, 150.0, 260.0],
+        "storage_withdrawn_mmcf": [900.0, 1000.0, 1100.0],
+        "surplus_resold_mmcf": [40.0, 10.0, 0.0],
+    })
+    strategies = pd.DataFrame({
+        "strategy": ["optimised", "rule_of_thumb"],
+        "expected_cost_musd": [optimised_cost, rule_cost],
+        "served_fraction": [served, 0.962],
+    })
+    return SupplyPlan(
+        months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
+        expected_cost_musd=optimised_cost, served_fraction=served,
+    )
+
+
+def make_forecast() -> Forecast:
+    backtest = pd.DataFrame({
+        "model": ["lightgbm", "lightgbm", "seasonal_naive", "seasonal_naive"],
+        "horizon_days": [7, 30, 7, 30],
+        "mase": [0.62, 0.81, 1.0, 1.0],
+        "coverage_80": [0.79, 0.83, 0.74, 0.77],
+        "folds": [5, 5, 5, 5],
+    })
+    points = pd.DataFrame({
+        "target_date": [date(2026, 11, 1)], "step": [1], "point": [10.0], "lower_80": [8.0], "upper_80": [12.0],
+        "lower_95": [7.0], "upper_95": [13.0],
+    })
+    return Forecast(series_id="total", champion="lightgbm", points=points, backtest=backtest, drift_psi=0.07)
+
+
+def make_scenarios() -> ScenarioSet:
+    base = np.linspace(1500.0, 2500.0, 12)
+    residential = np.vstack([base * scale for scale in (0.9, 1.0, 1.15)])
+    return ScenarioSet(
+        months=MONTHS, weather_years=WEATHER_YEARS, residential_mmcf=residential, commercial_mmcf=residential * 0.4,
+    )
+
+
+def make_capacity(*, crack_on: str | None = None) -> Capacity:
+    rows = [
+        {"asset_id": "CS-A-1", "resource": "pipeline", "month": m, "lost_fraction": 0.05,
+         "reason": "scheduled overhaul"}
+        for m in MONTHS[:2]
+    ]
+    if crack_on:
+        rows += [
+            {"asset_id": crack_on, "resource": "pipeline", "month": m, "lost_fraction": 0.2, "reason": "crack repair"}
+            for m in MONTHS[2:5]
+        ]
+    return Capacity(
+        months=MONTHS, pipeline=np.full(12, 0.9), peaking=np.ones(12), storage=np.ones(12), detail=pd.DataFrame(rows),
+    )
+
+
+def make_adjustment() -> DemandAdjustment:
+    reduction = np.linspace(5.0, 20.0, 12)
+    detail = pd.DataFrame({
+        "month": list(MONTHS),
+        "offer_category": ["thermostat"] * 12,
+        "expected_enrollments": np.full(12, 100.0),
+        "reduction_mmcf": reduction,
+    })
+    return DemandAdjustment(months=MONTHS, residential_reduction_mmcf=reduction, detail=detail)
+
+
+def make_terms() -> SupplyTerms:
+    citations = {
+        name: Citation(doc_id="gas-supply-plan", page=index + 3, section="Resources")
+        for index, name in enumerate(SupplyTerms.TERM_NAMES) if name != "surplus_resale_fraction"
+    }
+    return SupplyTerms(values=dict(FILED_SUPPLY_TERMS), citations=citations)
+
+
+def make_health(*, alert_on: str = "CS-B-2") -> AssetHealth:
+    frame = pd.DataFrame({
+        "asset_id": ["CS-A-1", alert_on],
+        "predicted_rul_cycles": [210.0, 35.0],
+        "anomaly_score": [0.1, 0.9],
+        "is_alert": [False, True],
+    })
+    metrics = pd.DataFrame({"model": ["gbm"], "rmse": [18.0], "nasa_score": [900.0]})
+    return AssetHealth(as_of=date(2026, 10, 15), frame=frame, metrics=metrics)
+
+
+def make_findings(*, crack_on: str = "CS-B-2") -> InspectionFindings:
+    frame = pd.DataFrame({
+        "image_id": ["i1", "i2", "i3"],
+        "asset_id": [crack_on, crack_on, "CS-A-1"],
+        "predicted_class": ["crack", "crack", "clean"],
+        "confidence": [0.9, 0.8, 0.95],
+    })
+    metrics = pd.DataFrame({
+        "embedder": ["raw_pixels", "texture"], "recall_at_1": [0.41, 0.77], "mean_ap": [0.35, 0.7],
+    })
+    return InspectionFindings(frame=frame, metrics=metrics)
+
+
+def make_flood() -> FloodImpact:
+    frame = pd.DataFrame({"asset_id": ["CS-A-1", "LNG-1"], "max_depth_m": [0.0, 1.4]})
+    return FloodImpact(surge_m=2.0, storm_month=date(2027, 1, 1), frame=frame)
+
+
+def make_recommendations() -> Recommendations:
+    frame = pd.DataFrame({
+        "customer_id": ["c1"], "offer_id": ["o1"], "rank": [1], "score": [0.8], "enroll_probability": [0.3],
+    })
+    metrics = pd.DataFrame({
+        "model": ["popularity", "two_tower"],
+        "recall_at_10": [0.21, 0.34], "ndcg_at_10": [0.12, 0.2], "mrr": [0.1, 0.17], "coverage": [0.05, 0.4],
+    })
+    return Recommendations(frame=frame, metrics=metrics)
+
+
+def make_variance() -> VarianceReport:
+    return VarianceReport(frame=pd.DataFrame({
+        "month": list(MONTHS[:3]),
+        "weather_effect_musd": [-1.5, -2.0, 0.5],
+        "volume_effect_musd": [0.4, 0.3, 0.2],
+        "mix_effect_musd": [0.1, -0.1, 0.0],
+        "price_effect_musd": [0.8, 0.9, 1.1],
+        "total_variance_musd": [-0.2, -0.9, 1.8],
+    }))
+
+
+def make_artifacts(**overrides) -> BriefArtifacts:
+    parts = {
+        "plan": make_plan(), "forecast": make_forecast(), "scenarios": make_scenarios(),
+        "capacity": make_capacity(), "adjustment": make_adjustment(), "terms": make_terms(),
+        "health": make_health(), "findings": make_findings(), "flood": make_flood(),
+        "recommendations": make_recommendations(), "variance": make_variance(),
+    }
+    return BriefArtifacts(**{**parts, **overrides})

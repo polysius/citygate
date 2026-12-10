@@ -128,7 +128,7 @@ class Forecast(Artifact):
     def tables(self) -> dict[str, pd.DataFrame]:
         return {
             "art_forecast_points": self.points.assign(series_id=self.series_id, model=self.champion),
-            "art_forecast_backtest": self.backtest.assign(series_id=self.series_id),
+            "art_forecast_backtest": self.backtest.assign(series_id=self.series_id, drift_psi=self.drift_psi),
         }
 
 

@@ -1,0 +1,375 @@
+"""Sections 5, 6, 8 and 9: what changed the plan, the forecast, last year's variance and model quality."""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from citygate.report.evidence import SQL, ClaimBook, Scope, esc, sql_literal
+from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
+from citygate.report.inputs import BriefArtifacts, BriefContext
+
+SYNTHETIC_NOTE = (
+    "Measured on synthetic data: the customers, offers, photos and assets are generated, so these figures "
+    "show the models learn the generated structure and say nothing about real customers or assets."
+)
+
+
+# --- 5. What changed the plan --------------------------------------------------------------------------
+
+
+def _asset_evidence(asset_id: str, arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> list[str]:
+    """The health, inspection and flood rows that explain a derate on ``asset_id``."""
+    items: list[str] = []
+    asset = f"asset_id = {sql_literal(asset_id)}"
+
+    health = arts.health.frame
+    scope = Scope(ctx.run_id, arts.health)
+    for _, row in health[(health["asset_id"] == asset_id) & health["is_alert"].astype(bool)].iterrows():
+        rul, anomaly = float(row["predicted_rul_cycles"]), float(row["anomaly_score"])
+        rul_cited = book.cite_artifact(
+            scope, plain(rul), text=f"{asset_id}: predicted remaining life in cycles: {rul:.2f}", value=rul,
+            sql=scope.select("max(predicted_rul_cycles)", "art_asset_health", asset),
+        )
+        anomaly_cited = book.cite_artifact(
+            scope, f"{anomaly:.2f}", text=f"{asset_id}: anomaly score: {anomaly:.4f}", value=anomaly,
+            sql=scope.select("max(anomaly_score)", "art_asset_health", asset),
+        )
+        items.append(f"Health alert: predicted remaining life {rul_cited} cycles, anomaly score {anomaly_cited}.")
+
+    findings = arts.findings.frame
+    scope = Scope(ctx.run_id, arts.findings)
+    found = findings[(findings["asset_id"] == asset_id) & (findings["predicted_class"] != "clean")]
+    for defect, count in found["predicted_class"].value_counts().sort_index().items():
+        cited = book.cite_artifact(
+            scope, str(count), text=f"{asset_id}: inspection photos classed as {defect}: {count}", value=int(count),
+            kind=SQL,
+            sql=scope.select("count(*)", "art_inspection_findings", asset, f"predicted_class = {sql_literal(defect)}"),
+        )
+        items.append(f"Inspection: {cited} photos classed as {esc(defect)}.")
+
+    flood = arts.flood.frame
+    scope = Scope(ctx.run_id, arts.flood)
+    for _, row in flood[(flood["asset_id"] == asset_id) & (flood["max_depth_m"] > 0)].iterrows():
+        depth = float(row["max_depth_m"])
+        depth_cited = book.cite_artifact(
+            scope, f"{depth:.2f} m", text=f"{asset_id}: deepest flood water in metres: {depth:.4f}", value=depth,
+            sql=scope.select("max(max_depth_m)", "art_flood_impact", asset),
+        )
+        items.append(f"Flood: deepest water {depth_cited}.")
+    return items
+
+
+def _derate_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> list[list[str]]:
+    scope = Scope(ctx.run_id, arts.capacity)
+    detail = arts.capacity.detail
+    active = detail[detail["lost_fraction"] > 0].assign(reason=lambda f: f["reason"].fillna(""))
+    groups = (
+        active.groupby(["asset_id", "resource", "reason"])
+        .agg(months=("month", "nunique"), worst=("lost_fraction", "max"))
+        .reset_index()
+        .sort_values(["worst", "asset_id", "resource"], ascending=[False, True, True])
+    )
+    rows = []
+    for _, group in groups.iterrows():
+        asset_id, resource, reason = str(group["asset_id"]), str(group["resource"]), str(group["reason"])
+        conditions = (
+            f"asset_id = {sql_literal(asset_id)}", f"resource = {sql_literal(resource)}",
+            f"coalesce(reason, '') = {sql_literal(reason)}", "lost_fraction > 0",
+        )
+        worst = float(group["worst"])
+        months = int(group["months"])
+        worst_cited = book.cite_artifact(
+            scope, percent(worst),
+            text=f"{asset_id} {resource}: largest share lost to {reason or 'an unstated reason'}: {worst:.4f}",
+            value=worst, kind=SQL,
+            sql=scope.select("max(lost_fraction)", "art_capacity_derates", *conditions),
+        )
+        months_cited = book.cite_artifact(
+            scope, str(months),
+            text=f"{asset_id} {resource}: months derated for {reason or 'an unstated reason'}: {months}",
+            value=months, kind=SQL,
+            sql=scope.select("count(DISTINCT month)", "art_capacity_derates", *conditions),
+        )
+        evidence = _asset_evidence(asset_id, arts, ctx, book)
+        items = "".join(f"<li>{item}</li>" for item in evidence)
+        evidence_html = f"<ul>{items}</ul>" if evidence else "none found"
+        rows.append([
+            esc(asset_id), esc(resource), esc(reason or "not stated"), worst_cited, months_cited, evidence_html,
+        ])
+    return rows
+
+
+def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> tuple[list[list[str]], str]:
+    adjustment = arts.adjustment
+    scope = Scope(ctx.run_id, adjustment)
+    rows = []
+    for month, reduction in zip(adjustment.months, adjustment.residential_reduction_mmcf, strict=True):
+        value = float(reduction)
+        stamp = pd.Timestamp(month).strftime("%Y-%m-%d")
+        rows.append([esc(month_label(month)), book.cite_artifact(
+            scope, plain(value),
+            text=f"Residential demand removed by programs in {month_label(month)}, MMcf: {value:.2f}",
+            value=value, kind=SQL,
+            sql=scope.select(
+                "coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment", f"CAST(month AS DATE) = DATE '{stamp}'"
+            ),
+        )])
+    total = float(adjustment.residential_reduction_mmcf.sum())
+    total_cited = book.cite_artifact(
+        scope, plain(total), text=f"Residential demand removed by programs over the plan year, MMcf: {total:.2f}",
+        value=total, kind=SQL, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
+    )
+    return rows, total_cited
+
+
+def what_changed(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    scope = Scope(ctx.run_id, arts.capacity)
+    detail = arts.capacity.detail
+    derated = int((detail["lost_fraction"] > 0).sum())
+    count_cited = book.cite_artifact(
+        scope, str(derated), text=f"Capacity derate rows with a positive loss: {derated}", value=derated, kind=SQL,
+        sql=scope.select("count(*)", "art_capacity_derates", "lost_fraction > 0"),
+    )
+    derate_rows = _derate_rows(arts, ctx, book)
+    if derate_rows:
+        derates_html = table(
+            ["Asset", "Resource", "Reason", "Largest loss", "Months", "Evidence behind it"], derate_rows,
+            numeric=frozenset({3, 4}),
+        )
+        sentence = "Each derate is explained by the health, inspection or flood rows listed beside it."
+    else:
+        derates_html = "<p>No asset was derated in any month.</p>"
+        sentence = "With no derates, capacity did not change the plan."
+    reduction_rows, total_cited = _demand_reduction_rows(arts, ctx, book)
+    reduction_table = table(["Month", "Residential demand removed (MMcf)"], reduction_rows, numeric=frozenset({1}))
+    return f"""<h2 id="changes">What changed the plan</h2>
+<h4>Capacity derates</h4>
+<p>The run found {count_cited} asset and month rows with capacity lost.</p>
+{derates_html}
+{analysis(sentence)}
+<h4>Demand removed by efficiency programs</h4>
+<p>The recommended programs are expected to remove {total_cited} MMcf of residential demand over the plan year.</p>
+{reduction_table}"""
+
+
+# --- 6. Forecast -----------------------------------------------------------------------------------------
+
+DRIFT_SMALL, DRIFT_LARGE = 0.1, 0.25  # the usual population stability index bands
+
+
+def _seasonal_naive(backtest: pd.DataFrame) -> str | None:
+    names = [str(m) for m in backtest["model"].unique()]
+    for wanted in ("seasonal_naive", "naive"):
+        found = next((n for n in names if wanted in n.lower()), None)
+        if found:
+            return found
+    return None
+
+
+def _backtest_cell(
+    book: ClaimBook, scope: Scope, backtest: pd.DataFrame, model: str, horizon: int, column: str, *, as_percent: bool,
+) -> str:
+    rows = backtest[(backtest["model"] == model) & (backtest["horizon_days"] == horizon)]
+    if rows.empty:
+        return "not in backtest"
+    value = float(rows[column].mean())
+    return book.cite_artifact(
+        scope, percent(value) if as_percent else f"{value:.3f}",
+        text=f"{model} at a {horizon} day horizon: {column} {value:.4f}", value=value,
+        sql=scope.select(
+            f"avg({column})", "art_forecast_backtest", f"model = {sql_literal(model)}", f"horizon_days = {horizon}"
+        ),
+    )
+
+
+def _annual_totals_sql(scope: Scope, select: str, order: str = "") -> str:
+    inner = scope.rows("weather_year, sum(residential_mmcf + commercial_mmcf) AS annual", "art_demand_scenarios")
+    inner += "\nGROUP BY weather_year"
+    return f"SELECT {select} AS value\nFROM (\n{inner}\n){order}"
+
+
+def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    scenarios = arts.scenarios
+    scope = Scope(ctx.run_id, scenarios)
+    annual = scenarios.total_mmcf.sum(axis=1)
+    years = list(scenarios.weather_years)
+    # Ties go to the earlier weather year, as in the ORDER BY of the SQL that backs the claim.
+    order = sorted(range(len(years)), key=lambda i: (-annual[i], years[i]))
+    highest, lowest = order[0], sorted(range(len(years)), key=lambda i: (annual[i], years[i]))[0]
+    count_cited = book.cite_artifact(
+        scope, str(len(years)), text=f"Number of weather-year demand scenarios: {len(years)}", value=len(years),
+        kind=SQL, sql=scope.select("count(DISTINCT scenario)", "art_demand_scenarios"),
+    )
+
+    def cite_extreme(shown_label: str, index: int, aggregate: str, direction: str) -> str:
+        total = float(annual[index])
+        total_cited = book.cite_artifact(
+            scope, plain(total), text=f"Annual demand in the {shown_label} scenario, MMcf: {total:.2f}", value=total,
+            kind=SQL, sql=_annual_totals_sql(scope, f"{aggregate}(annual)"),
+        )
+        year_cited = book.cite_artifact(
+            scope, str(years[index]), text=f"Weather year of the {shown_label} scenario: {years[index]}",
+            value=int(years[index]), kind=SQL,
+            sql=_annual_totals_sql(scope, "weather_year", f"\nORDER BY annual {direction}, weather_year\nLIMIT 1"),
+        )
+        return f"{total_cited} MMcf in weather year {year_cited}"
+
+    spread = float(annual[highest] - annual[lowest])
+    spread_cited = book.cite_artifact(
+        scope, plain(spread), text=f"Spread between the highest and lowest annual demand, MMcf: {spread:.2f}",
+        value=spread, kind=SQL, sql=_annual_totals_sql(scope, "max(annual) - min(annual)"),
+    )
+    return (
+        f"<p>Across {count_cited} weather-year scenarios, annual demand runs from "
+        f"{cite_extreme('lowest-demand', lowest, 'min', 'ASC')} to "
+        f"{cite_extreme('highest-demand', highest, 'max', 'DESC')}, a spread of {spread_cited} MMcf.</p>"
+    )
+
+
+def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    forecast = arts.forecast
+    scope = Scope(ctx.run_id, forecast)
+    backtest = forecast.backtest
+    table_name = "art_forecast_points" if not forecast.points.empty else "art_forecast_backtest"
+    champion_cited = book.cite_artifact(
+        scope, forecast.champion, text=f"Champion forecast model: {forecast.champion}", value=forecast.champion,
+        sql=scope.select("any_value(model)", table_name, f"model = {sql_literal(forecast.champion)}"),
+    )
+    naive = _seasonal_naive(backtest)
+    horizons = sorted(int(h) for h in backtest.loc[backtest["model"] == forecast.champion, "horizon_days"].unique())
+    rows = []
+    for horizon in horizons:
+        champion_mase = _backtest_cell(book, scope, backtest, forecast.champion, horizon, "mase", as_percent=False)
+        if naive is None:
+            naive_mase, beats = "no naive model in backtest", tag("unknown")
+        else:
+            naive_mase = _backtest_cell(book, scope, backtest, naive, horizon, "mase", as_percent=False)
+            champion_value = backtest[(backtest["model"] == forecast.champion) & (backtest["horizon_days"] == horizon)]
+            naive_value = backtest[(backtest["model"] == naive) & (backtest["horizon_days"] == horizon)]
+            if naive_value.empty:
+                beats = tag("unknown")
+            else:
+                gap = float(naive_value["mase"].mean() - champion_value["mase"].mean())
+                beats = tag("Y" if gap > 0 else "P" if gap == 0 else "N")
+        coverage = _backtest_cell(book, scope, backtest, forecast.champion, horizon, "coverage_80", as_percent=True)
+        rows.append([str(horizon), champion_mase, naive_mase, beats, coverage])
+    backtest_html = (
+        table(
+            ["Horizon (days)", "Champion MASE", "Seasonal naive MASE", "Beats naive", "Coverage of the 80% interval"],
+            rows, numeric=frozenset({0, 1, 2, 4}), centered=frozenset({3}),
+        )
+        if rows else "<p>The backtest holds no rows for the champion.</p>"
+    )
+    psi = float(forecast.drift_psi)
+    psi_cited = book.cite_artifact(
+        scope, f"{psi:.3f}",
+        text=f"Population stability index of recent send-out against the training window: {psi:.4f}",
+        value=psi, sql=scope.select("any_value(drift_psi)", "art_forecast_backtest"),
+    )
+    band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
+    return f"""<h2 id="forecast">Forecast</h2>
+<p>The champion model is {champion_cited}, chosen by backtest. MASE is the error scaled by the seasonal naive
+forecast, so a value below the naive row means the model beats repeating last season.</p>
+{backtest_html}
+<p>Drift between the training window and recent send-out, as a population stability index: {psi_cited}.</p>
+{analysis(f"The drift is {band} by the usual bands for this index.")}
+<h4>Spread of the demand scenarios</h4>
+{_scenario_spread(arts, ctx, book)}"""
+
+
+# --- 8. Last year's revenue variance ---------------------------------------------------------------------
+
+EFFECTS = (
+    ("weather_effect_musd", "Weather"),
+    ("volume_effect_musd", "Volume"),
+    ("mix_effect_musd", "Mix"),
+    ("price_effect_musd", "Price"),
+    ("total_variance_musd", "Total variance"),
+)
+
+
+def variance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    frame = arts.variance.frame
+    scope = Scope(ctx.run_id, arts.variance)
+    rows = []
+    totals = {}
+    for column, title in EFFECTS:
+        total = float(frame[column].sum())
+        totals[column] = total
+        cited = book.cite_artifact(
+            scope, f"{'+' if total >= 0 else '-'}{musd(abs(total))}",
+            text=f"Revenue variance, {title.lower()} effect over the year, in $M: {total:.2f}", value=total, kind=SQL,
+            sql=scope.select(f"coalesce(sum({column}), 0)", "art_revenue_variance"),
+        )
+        rows.append([esc(title), cited])
+    months_cited = book.cite_artifact(
+        scope, str(len(frame)), text=f"Months in the revenue variance report: {len(frame)}", value=len(frame),
+        kind=SQL, sql=scope.select("count(*)", "art_revenue_variance"),
+    )
+    effects_table = table(["Effect", "Revenue versus forecast"], rows, numeric=frozenset({1}))
+    drivers = {c: abs(v) for c, v in totals.items() if c != "total_variance_musd"}
+    biggest = max(drivers, key=lambda c: drivers[c]) if frame.shape[0] else None
+    sentence = (
+        f"The {dict(EFFECTS)[biggest].lower()} effect is the largest of the four." if biggest else
+        "There are no months to explain."
+    )
+    return f"""<h2 id="variance">Last year's revenue variance</h2>
+<p>Revenue against forecast over {months_cited} months, split into the part due to weather, volume, customer mix
+and price. Positive means revenue came in above forecast.</p>
+{effects_table}
+{analysis(sentence)}"""
+
+
+# --- 9. Model quality ------------------------------------------------------------------------------------
+
+
+def _metric_table(
+    book: ClaimBook, scope: Scope, frame: pd.DataFrame, key: str, sql_table: str, metrics: tuple[tuple[str, str], ...],
+) -> str:
+    rows = []
+    for _, row in frame.iterrows():
+        name = str(row[key])
+        cells = [esc(name)]
+        for column, title in metrics:
+            value = float(row[column])
+            cells.append(book.cite_artifact(
+                scope, f"{value:.3f}", text=f"{name}: {title} {value:.4f}", value=value,
+                sql=scope.select(f"avg({column})", sql_table, f"{key} = {sql_literal(name)}"),
+            ))
+        rows.append(cells)
+    return table(["Model", *(title for _, title in metrics)], rows, numeric=frozenset(range(1, len(metrics) + 1)))
+
+
+def _versus_baseline(frame: pd.DataFrame, key: str, baseline_word: str, column: str, noun: str) -> str:
+    names = frame[key].astype(str)
+    is_baseline = names.str.lower().str.contains(baseline_word)
+    if not is_baseline.any() or is_baseline.all():
+        return f"There is no {baseline_word} baseline to compare against."
+    baseline = float(frame.loc[is_baseline, column].max())
+    challengers = frame[~is_baseline]
+    best = challengers.loc[challengers[column].idxmax()]
+    verdict = "above" if float(best[column]) > baseline else "not above"
+    return f"The best {noun} ({best[key]}) is {verdict} the {baseline_word} baseline on this measure."
+
+
+def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    recommender = arts.recommendations
+    recommender_table = _metric_table(
+        book, Scope(ctx.run_id, recommender), recommender.metrics, "model", "art_recsys_metrics",
+        (("recall_at_10", "Recall@10"), ("ndcg_at_10", "NDCG@10"), ("mrr", "MRR"), ("coverage", "Coverage")),
+    )
+    search = arts.findings
+    search_table = _metric_table(
+        book, Scope(ctx.run_id, search), search.metrics, "embedder", "art_inspection_metrics",
+        (("recall_at_1", "Recall@1"), ("mean_ap", "Mean AP")),
+    )
+    recommender_line = _versus_baseline(recommender.metrics, "model", "popular", "recall_at_10", "ranker")
+    search_line = _versus_baseline(search.metrics, "embedder", "pixel", "recall_at_1", "embedder")
+    return f"""<h2 id="quality">Model quality</h2>
+<div class="note"><p>{esc(SYNTHETIC_NOTE)}</p></div>
+<h4>Program recommender against popularity</h4>
+{recommender_table}
+{analysis(recommender_line)}
+<h4>Inspection search against raw pixels</h4>
+{search_table}
+{analysis(search_line)}"""
