@@ -3,7 +3,7 @@ import pytest
 from PIL import Image
 
 from citygate.vision.classify import classify, leave_one_out, vote
-from citygate.vision.embedders import ClipEmbedder, HandcraftedEmbedder, RawPixelEmbedder
+from citygate.vision.embedders import ClipEmbedder, ColourHistogramEmbedder, HandcraftedEmbedder, RawPixelEmbedder
 from citygate.vision.nodes import inspect_photos
 
 
@@ -69,6 +69,17 @@ def test_embeddings_are_unit_vectors_of_a_fixed_size(world):
     vectors = HandcraftedEmbedder().encode_images(photos)
 
     assert vectors.shape[0] == 4
+    assert np.linalg.norm(vectors, axis=1) == pytest.approx(1.0)
+
+
+def test_the_colour_histogram_ignores_where_colours_are():
+    # It knows nothing about shapes or defects: moving the pixels around changes nothing.
+    pixels = np.random.default_rng(0).integers(0, 256, size=(40, 60, 3), dtype=np.uint8)
+    shuffled = np.random.default_rng(1).permutation(pixels.reshape(-1, 3)).reshape(pixels.shape)
+
+    vectors = ColourHistogramEmbedder().encode_images([Image.fromarray(pixels), Image.fromarray(shuffled)])
+
+    assert vectors[0] == pytest.approx(vectors[1])
     assert np.linalg.norm(vectors, axis=1) == pytest.approx(1.0)
 
 

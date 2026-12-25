@@ -1,7 +1,8 @@
 """Turn photos into vectors. Every embedder has a ``name`` and ``encode_images``.
 
-``HandcraftedEmbedder`` is the default: numpy only, no download, no GPU. ``RawPixelEmbedder``
-is the baseline it has to beat. ``ClipEmbedder`` is optional and needs the ``clip`` extra.
+``HandcraftedEmbedder`` is the default: numpy only, no download, no GPU. Its feature blocks were
+chosen with the synthetic defects in mind, so it is measured against two baselines that were not:
+``RawPixelEmbedder`` and ``ColourHistogramEmbedder``. ``ClipEmbedder`` is optional and needs the ``clip`` extra.
 """
 
 from collections.abc import Sequence
@@ -181,6 +182,25 @@ class RawPixelEmbedder:
             for image in images
         ]
         return l2_normalize(np.stack(small).reshape(len(small), -1) / 255.0)
+
+
+class ColourHistogramEmbedder:
+    """Baseline: the share of the photo's pixels in each cell of a coarse RGB cube.
+
+    A textbook image descriptor with no knowledge of the photos: no lighting correction, no
+    surface model and no defect shapes.
+    """
+
+    name = "colour_histogram"
+    BINS_PER_CHANNEL = 8
+
+    def encode_images(self, images: Sequence[Image.Image]) -> np.ndarray:
+        return np.stack([self._encode(image) for image in images])
+
+    def _encode(self, image: Image.Image) -> np.ndarray:
+        pixels = np.asarray(image.convert("RGB")).reshape(-1, 3)
+        counts, _ = np.histogramdd(pixels, bins=(self.BINS_PER_CHANNEL,) * 3, range=((0, 256),) * 3)
+        return _unit_block(counts.ravel())
 
 
 class ClipEmbedder:

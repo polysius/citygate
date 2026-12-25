@@ -10,7 +10,7 @@ from citygate.core.contracts import InspectionFindings
 from citygate.core.settings import Settings
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
 from citygate.vision.classify import VOTE_NEIGHBOURS, classify, leave_one_out
-from citygate.vision.embedders import Embedder, HandcraftedEmbedder, RawPixelEmbedder
+from citygate.vision.embedders import ColourHistogramEmbedder, Embedder, HandcraftedEmbedder, RawPixelEmbedder
 
 
 def _load_photos(settings: Settings, paths: pd.Series) -> list[Image.Image]:
@@ -23,7 +23,7 @@ def _load_photos(settings: Settings, paths: pd.Series) -> list[Image.Image]:
 
 def inspect_photos(
     inspections: pd.DataFrame, library: pd.DataFrame, settings: Settings,
-    embedders: tuple[Embedder, ...] = (HandcraftedEmbedder(), RawPixelEmbedder()),
+    embedders: tuple[Embedder, ...] = (HandcraftedEmbedder(), RawPixelEmbedder(), ColourHistogramEmbedder()),
 ) -> InspectionFindings:
     """Classify with the first embedder; score every embedder by leave-one-out on the library."""
     library_photos = _load_photos(settings, library["path"])
