@@ -6,7 +6,7 @@ import pandas as pd
 
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.train import MODEL_FACTORIES
-from citygate.report.evidence import SQL, ClaimBook, Scope, esc, sql_literal
+from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
 
@@ -44,7 +44,7 @@ def _asset_evidence(asset_id: str, arts: BriefArtifacts, ctx: BriefContext, book
     for defect, count in found["predicted_class"].value_counts().sort_index().items():
         cited = book.cite_artifact(
             scope, str(count), text=f"{asset_id}: inspection photos classed as {defect}: {count}", value=int(count),
-            kind=SQL,
+            recomputes=True,
             sql=scope.select("count(*)", "art_inspection_findings", asset, f"predicted_class = {sql_literal(defect)}"),
         )
         items.append(f"Inspection: {cited} photos classed as {esc(defect)}.")
@@ -83,13 +83,13 @@ def _derate_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> li
         worst_cited = book.cite_artifact(
             scope, percent(worst),
             text=f"{asset_id} {resource}: largest share lost to {reason or 'an unstated reason'}: {worst:.4f}",
-            value=worst, kind=SQL,
+            value=worst, recomputes=True,
             sql=scope.select("max(lost_fraction)", "art_capacity_derates", *conditions),
         )
         months_cited = book.cite_artifact(
             scope, str(months),
             text=f"{asset_id} {resource}: months derated for {reason or 'an unstated reason'}: {months}",
-            value=months, kind=SQL,
+            value=months, recomputes=True,
             sql=scope.select("count(DISTINCT month)", "art_capacity_derates", *conditions),
         )
         evidence = _asset_evidence(asset_id, arts, ctx, book)
@@ -111,7 +111,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
         rows.append([esc(month_label(month)), book.cite_artifact(
             scope, plain(value),
             text=f"Residential demand removed by programs in {month_label(month)}, MMcf: {value:.2f}",
-            value=value, kind=SQL,
+            value=value, recomputes=True,
             sql=scope.select(
                 "coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment", f"CAST(month AS DATE) = DATE '{stamp}'"
             ),
@@ -119,7 +119,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
     total = float(adjustment.residential_reduction_mmcf.sum())
     total_cited = book.cite_artifact(
         scope, plain(total), text=f"Residential demand removed by programs over the plan year, MMcf: {total:.2f}",
-        value=total, kind=SQL, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
+        value=total, recomputes=True, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
     )
     return rows, total_cited
 
@@ -129,7 +129,8 @@ def what_changed(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> st
     detail = arts.capacity.detail
     derated = int((detail["lost_fraction"] > 0).sum())
     count_cited = book.cite_artifact(
-        scope, str(derated), text=f"Capacity derate rows with a positive loss: {derated}", value=derated, kind=SQL,
+        scope, str(derated), text=f"Capacity derate rows with a positive loss: {derated}", value=derated,
+        recomputes=True,
         sql=scope.select("count(*)", "art_capacity_derates", "lost_fraction > 0"),
     )
     derate_rows = _derate_rows(arts, ctx, book)
@@ -234,18 +235,18 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     highest, lowest = order[0], sorted(range(len(years)), key=lambda i: (annual[i], years[i]))[0]
     count_cited = book.cite_artifact(
         scope, str(len(years)), text=f"Number of weather-year demand scenarios: {len(years)}", value=len(years),
-        kind=SQL, sql=scope.select("count(DISTINCT scenario)", "art_demand_scenarios"),
+        recomputes=True, sql=scope.select("count(DISTINCT scenario)", "art_demand_scenarios"),
     )
 
     def cite_extreme(shown_label: str, index: int, aggregate: str, direction: str) -> str:
         total = float(annual[index])
         total_cited = book.cite_artifact(
             scope, plain(total), text=f"Annual demand in the {shown_label} scenario, MMcf: {total:.2f}", value=total,
-            kind=SQL, sql=_annual_totals_sql(scope, f"{aggregate}(annual)"),
+            recomputes=True, sql=_annual_totals_sql(scope, f"{aggregate}(annual)"),
         )
         year_cited = book.cite_artifact(
             scope, str(years[index]), text=f"Weather year of the {shown_label} scenario: {years[index]}",
-            value=int(years[index]), kind=SQL,
+            value=int(years[index]), recomputes=True,
             sql=_annual_totals_sql(scope, "weather_year", f"\nORDER BY annual {direction}, weather_year\nLIMIT 1"),
         )
         return f"{total_cited} MMcf in weather year {year_cited}"
@@ -253,7 +254,7 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     spread = float(annual[highest] - annual[lowest])
     spread_cited = book.cite_artifact(
         scope, plain(spread), text=f"Spread between the highest and lowest annual demand, MMcf: {spread:.2f}",
-        value=spread, kind=SQL, sql=_annual_totals_sql(scope, "max(annual) - min(annual)"),
+        value=spread, recomputes=True, sql=_annual_totals_sql(scope, "max(annual) - min(annual)"),
     )
     return (
         f"<p>Across {count_cited} weather-year scenarios, annual demand runs from "
@@ -268,7 +269,7 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     backtest = forecast.backtest
     champion_cited = book.cite_artifact(
         scope, forecast.champion, text=f"Champion forecast model: {forecast.champion}", value=forecast.champion,
-        sql=champion_sql(scope), kind=SQL,
+        sql=champion_sql(scope), recomputes=True,
     )
     naive = _seasonal_naive(backtest)
     horizons = sorted(int(h) for h in backtest.loc[backtest["model"] == forecast.champion, "horizon_days"].unique())
@@ -334,13 +335,13 @@ def variance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
         totals[column] = total
         cited = book.cite_artifact(
             scope, f"{'+' if total >= 0 else '-'}{musd(abs(total))}",
-            text=f"Revenue variance, {title.lower()} effect over the year, in $M: {total:.2f}", value=total, kind=SQL,
-            sql=scope.select(f"coalesce(sum({column}), 0)", "art_revenue_variance"),
+            text=f"Revenue variance, {title.lower()} effect over the year, in $M: {total:.2f}", value=total,
+            recomputes=True, sql=scope.select(f"coalesce(sum({column}), 0)", "art_revenue_variance"),
         )
         rows.append([esc(title), cited])
     months_cited = book.cite_artifact(
         scope, str(len(frame)), text=f"Months in the revenue variance report: {len(frame)}", value=len(frame),
-        kind=SQL, sql=scope.select("count(*)", "art_revenue_variance"),
+        recomputes=True, sql=scope.select("count(*)", "art_revenue_variance"),
     )
     effects_table = table(["Effect", "Revenue versus forecast"], rows, numeric=frozenset({1}))
     drivers = {c: abs(v) for c, v in totals.items() if c != "total_variance_musd"}

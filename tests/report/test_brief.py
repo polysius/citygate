@@ -119,6 +119,35 @@ def test_every_artifact_claim_has_a_query(rendered):
     assert not artifact_claims.intersection(without)
 
 
+def claim_method(claims, starting: str) -> set[str]:
+    return set(claims.loc[claims["text"].str.startswith(starting), "method"])
+
+
+@pytest.mark.parametrize(
+    "starting",
+    ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan", "Saving of"],
+)
+def test_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
+    _, claims, _ = rendered
+    assert claim_method(claims, starting) == {"recomputes"}
+    for claim in claims[claims["text"].str.startswith(starting)].itertuples():
+        assert "art_plan_outcomes" in claim.sql
+
+
+def test_each_appendix_entry_says_whether_its_query_computes_or_reads(rendered):
+    _, claims, soup = rendered
+    assert set(claims["method"]) == {"recomputes", "reads"}
+    wording = {"recomputes": "computes the figure from rows", "reads": "reads the figure as the run stored it"}
+    for claim in claims.itertuples():
+        assert wording[claim.method] in soup.find(id=claim.claim_id).get_text()
+    assert claim_method(claims, "Filed contract term") == {"reads"}
+    assert claim_method(claims, "Variable ") == {"reads"}
+    page_text = " ".join(soup.get_text(" ").split())
+    recomputed = int((claims["method"] == "recomputes").sum())
+    assert f"{recomputed} of the {len(claims)} claims" in page_text
+    assert "reproduces" not in page_text
+
+
 def test_terms_cite_their_document_pages(rendered):
     _, claims, soup = rendered
     documents = claims[claims["source_kind"] == "document"]
