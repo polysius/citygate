@@ -33,7 +33,7 @@ def test_every_citation_points_at_the_page_that_holds_the_table(settings, filed_
     terms = read_supply_terms(filed_index.chunks)
 
     plan = parse_filing((settings.resolve(PLAN_PATH)).read_bytes())
-    table_page = plan.of_kind("table")[0].page
+    table_page = next(block.page for block in plan if block.kind == "table")
     assert table_page >= 3
     assert {c.page for c in terms.citations.values()} == {table_page}
     assert all(c.doc_id == "gas-supply-plan" for c in terms.citations.values())

@@ -21,7 +21,7 @@ class FiledDocument:
 def build_doc_index(documents: Iterable[FiledDocument]) -> DocIndex:
     rows = []
     for document in documents:
-        blocks = parse_filing(document.content).blocks
+        blocks = parse_filing(document.content)
         for chunk in chunk_by_section(document.doc_id, blocks):
             rows.append({
                 "doc_id": chunk.document,

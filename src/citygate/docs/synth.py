@@ -1,7 +1,7 @@
 """Four synthetic filings of the utility, written as paginated HTML the parser reads.
 
-Pages are separated by ``page-break-after`` rules, as in the EDGAR filings the parser was built
-on. Section headings are written "Item N. Title" because the parser tracks those as sections.
+Pages are separated by ``<hr>`` page breaks. Section headings are written "Item N. Title"
+because the parser tracks those as sections.
 
 The gas supply plan carries the contracted supply terms in one table on a page of its own. Its
 values come from ``FILED_SUPPLY_TERMS`` unless the caller passes different ones, which lets tests
