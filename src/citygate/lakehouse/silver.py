@@ -54,20 +54,22 @@ def _classify_sql(rules: SourceRules, bronze: str) -> str:
     raw_for_optional = [f'NULLIF(trim("{c}"), \'\') AS "_raw_{c}"' for c in rules.optional]
     select = ", ".join(["rowid AS _row_id", *typed, *raw_for_optional])
 
-    key_rank = ""
-    if rules.key:
-        partition = ", ".join(f'"{c}"' for c in rules.key)
-        key_rank = f", row_number() OVER (PARTITION BY {partition} ORDER BY _row_id) AS _key_rank"
-
     ordered = _type_rules(rules) + [(r.reason, r.condition) for r in rules.reject_rules]
     ordered += [(f"missing_file_{c}", f'"{c}" IN (SELECT p FROM _missing_paths)') for c in rules.path_columns]
-    if rules.key:
-        ordered.append(("duplicate_key", "_key_rank > 1"))
     cases = " ".join(f"WHEN {condition} THEN '{reason}'" for reason, condition in ordered)
-    return (
-        f"SELECT *, CASE {cases} END AS _reason "
-        f"FROM (SELECT *{key_rank} FROM (SELECT {select} FROM \"{bronze}\"))"
-    )
+    checked = f'SELECT *, CASE {cases} END AS _reason FROM (SELECT {select} FROM "{bronze}")'
+    return _reject_repeated_keys(checked, rules.key) if rules.key else checked
+
+
+def _reject_repeated_keys(checked: str, key: tuple[str, ...]) -> str:
+    """Among the rows of ``checked`` that pass every other rule, keep the first of each key.
+
+    Ranking only valid rows means a bad row never takes the key from a later correction.
+    """
+    partition = ", ".join(f'"{c}"' for c in key)
+    rank = f"row_number() OVER (PARTITION BY {partition}, _reason IS NULL ORDER BY _row_id)"
+    reason = "CASE WHEN _reason IS NULL AND _key_rank > 1 THEN 'duplicate_key' ELSE _reason END"
+    return f"SELECT * REPLACE ({reason} AS _reason) FROM (SELECT *, {rank} AS _key_rank FROM ({checked}))"
 
 
 def _mark_missing_paths(warehouse: Warehouse, rules: SourceRules, bronze: str, data_dir: Path) -> None:

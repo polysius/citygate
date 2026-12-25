@@ -282,6 +282,34 @@ def test_a_repeated_key_is_rejected_once(data_dir, settings, warehouse):
     assert _count(warehouse, "silver_offers") == 5
 
 
+def test_a_correction_that_follows_an_invalid_row_is_kept(data_dir, settings, warehouse):
+    weather = read_source(data_dir, "weather_daily")
+    day = weather.index[len(weather) // 2]
+    correction = weather.loc[day].copy()
+    weather.loc[day, "tmax_f"] = "900"
+    weather.loc[len(weather)] = correction  # the same day, filed again and right this time
+    write_source(data_dir, "weather_daily", weather)
+
+    build = build_lakehouse(settings, warehouse, sources=["weather_daily"])
+
+    assert build.passed, build.checks[~build.checks["passed"]]
+    rejects = warehouse.query("SELECT reason FROM silver_rejects")
+    assert rejects["reason"].tolist() == ["temperature_out_of_range"]
+    stored = warehouse.query(f"SELECT tmax_f FROM fct_weather_daily WHERE date = '{correction['date']}'")
+    assert stored["tmax_f"].tolist() == [float(correction["tmax_f"])]
+
+
+def test_the_first_valid_row_of_a_key_wins(data_dir, settings, warehouse):
+    offers = read_source(data_dir, "offers")
+    later = offers.iloc[[0]].assign(title="Filed later")
+    write_source(data_dir, "offers", pd.concat([offers, later], ignore_index=True))
+
+    build_lakehouse(settings, warehouse, sources=["offers"])
+
+    stored = warehouse.query("SELECT title FROM silver_offers WHERE offer_id = 'O0'")
+    assert stored["title"].tolist() == ["Offer 0"]
+
+
 # --- Quarantine --------------------------------------------------------------------------------------
 
 
