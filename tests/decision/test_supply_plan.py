@@ -24,7 +24,9 @@ from citygate.decision.nodes import register
 from citygate.decision.optimisation import Commitments, solve_supply_plan
 from citygate.decision.planning import (
     OPTIMISED,
+    OPTIMISED_OUT_OF_SAMPLE,
     RULE_OF_THUMB,
+    RULE_OF_THUMB_OUT_OF_SAMPLE,
     adjusted_demand,
     assumptions_from_terms,
     citygate_prices_for_plan,
@@ -102,7 +104,9 @@ def test_every_supply_plan_column_is_filled_for_every_month_and_scenario(baselin
     assert list(plan.outcomes["weather_year"]) == list(scenario_set().weather_years)
     assert not plan.by_month.isna().any().any()
     assert not plan.outcomes.isna().any().any()
-    assert set(plan.strategies["strategy"]) == {OPTIMISED, RULE_OF_THUMB}
+    assert set(plan.strategies["strategy"]) == {
+        OPTIMISED, RULE_OF_THUMB, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB_OUT_OF_SAMPLE,
+    }
 
 
 def test_nominations_respect_the_filed_pipeline_limits(baseline):
@@ -124,6 +128,41 @@ def test_the_supply_plan_with_36_scenarios_solves_within_the_time_budget(gas_mon
     started = time.perf_counter()
     plan_with(gas_monthly)
     assert time.perf_counter() - started < 30.0
+
+
+# --- Weather years the plan has not seen -----------------------------------------------------------
+
+
+def with_one_extreme_year(n_mild: int = 11) -> ScenarioSet:
+    """Identical mild years and one whose January is far colder than any of them."""
+    total = np.tile(NORMAL_TOTAL_MMCF * 0.8, (n_mild + 1, 1))
+    total[5, JANUARY] = 1.5 * NORMAL_TOTAL_MMCF[JANUARY]
+    return ScenarioSet(
+        months=MONTHS,
+        weather_years=tuple(range(1990, 1990 + n_mild + 1)),
+        residential_mmcf=0.6 * total,
+        commercial_mmcf=0.4 * total,
+    )
+
+
+def test_a_plan_scored_on_years_it_did_not_see_is_never_cheaper_than_the_fit_to_all_years(baseline):
+    cost = baseline.strategies.set_index("strategy")["expected_cost_musd"]
+
+    assert cost[OPTIMISED_OUT_OF_SAMPLE] >= cost[OPTIMISED] - 1e-2
+
+
+def test_the_held_out_plan_was_not_fitted_to_the_year_it_is_scored_on(gas_monthly):
+    plan = plan_with(gas_monthly, scenarios=with_one_extreme_year())
+
+    served = plan.strategies.set_index("strategy")["served_fraction"]
+    # Only a plan that saw the extreme January prepares for it.
+    assert served[OPTIMISED_OUT_OF_SAMPLE] < served[OPTIMISED]
+
+
+def test_a_single_weather_year_leaves_nothing_to_hold_out(gas_monthly):
+    plan = plan_with(gas_monthly, scenarios=scenario_set(n=1))
+
+    assert list(plan.strategies["strategy"]) == [OPTIMISED, RULE_OF_THUMB]
 
 
 # --- Prices -----------------------------------------------------------------------------------------
