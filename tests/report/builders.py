@@ -63,7 +63,7 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
 
 def make_forecast() -> Forecast:
     backtest = pd.DataFrame({
-        "model": ["lightgbm", "lightgbm", "seasonal_naive", "seasonal_naive"],
+        "model": ["gbm", "gbm", "seasonal_naive", "seasonal_naive"],
         "horizon_days": [7, 30, 7, 30],
         "mase": [0.62, 0.81, 1.0, 1.0],
         "coverage_80": [0.79, 0.83, 0.74, 0.77],
@@ -73,7 +73,7 @@ def make_forecast() -> Forecast:
         "target_date": [date(2026, 11, 1)], "step": [1], "point": [10.0], "lower_80": [8.0], "upper_80": [12.0],
         "lower_95": [7.0], "upper_95": [13.0],
     })
-    return Forecast(series_id="total", champion="lightgbm", points=points, backtest=backtest, drift_psi=0.07)
+    return Forecast(series_id="total", champion="gbm", points=points, backtest=backtest, drift_psi=0.07)
 
 
 def make_scenarios() -> ScenarioSet:

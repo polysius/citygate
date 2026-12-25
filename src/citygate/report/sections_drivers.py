@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
+from citygate.forecast.train import MODEL_FACTORIES
 from citygate.report.evidence import SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
@@ -166,6 +168,40 @@ def _seasonal_naive(backtest: pd.DataFrame) -> str | None:
     return None
 
 
+def champion_sql(scope: Scope) -> str:
+    """The promotion rule of ``citygate.forecast.promote`` applied to the backtest rows.
+
+    Models are walked from simplest to most complex. A model takes over only when its mean MASE
+    over the horizons is clearly lower than the champion's and its worst 80 percent coverage is high
+    enough. Change this query together with that rule.
+    """
+    ladder = ", ".join(f"({rank}, {sql_literal(name)})" for rank, name in enumerate(MODEL_FACTORIES))
+    scores = scope.rows(
+        "row_number() OVER (ORDER BY min(rank)) AS step, model, avg(mase) AS error, min(coverage_80) AS coverage",
+        "art_forecast_backtest JOIN ladder USING (model)",
+    )
+    return f"""WITH RECURSIVE ladder(rank, model) AS (VALUES {ladder}),
+scores AS (
+{scores}
+GROUP BY model
+),
+walk(step, champion, champion_error) AS (
+SELECT step, model, error FROM scores WHERE step = 1
+UNION ALL
+SELECT s.step,
+  CASE WHEN p.promoted THEN s.model ELSE w.champion END,
+  CASE WHEN p.promoted THEN s.error ELSE w.champion_error END
+FROM walk AS w
+JOIN scores AS s ON s.step = w.step + 1
+CROSS JOIN LATERAL (
+  SELECT s.coverage >= {MIN_INTERVAL_COVERAGE} AND isfinite(s.error)
+    AND s.error < w.champion_error * {1.0 - MIN_RELATIVE_IMPROVEMENT}
+    AND NOT isnan(w.champion_error) AS promoted
+) AS p
+)
+SELECT champion AS value FROM walk ORDER BY step DESC LIMIT 1"""
+
+
 def _backtest_cell(
     book: ClaimBook, scope: Scope, backtest: pd.DataFrame, model: str, horizon: int, column: str, *, as_percent: bool,
 ) -> str:
@@ -230,10 +266,9 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     forecast = arts.forecast
     scope = Scope(ctx.run_id, forecast)
     backtest = forecast.backtest
-    table_name = "art_forecast_points" if not forecast.points.empty else "art_forecast_backtest"
     champion_cited = book.cite_artifact(
         scope, forecast.champion, text=f"Champion forecast model: {forecast.champion}", value=forecast.champion,
-        sql=scope.select("any_value(model)", table_name, f"model = {sql_literal(forecast.champion)}"),
+        sql=champion_sql(scope), kind=SQL,
     )
     naive = _seasonal_naive(backtest)
     horizons = sorted(int(h) for h in backtest.loc[backtest["model"] == forecast.champion, "horizon_days"].unique())
@@ -268,8 +303,9 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     )
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
     return f"""<h2 id="forecast">Forecast</h2>
-<p>The champion model is {champion_cited}, chosen by backtest. MASE is the error scaled by the seasonal naive
-forecast, so a value below the naive row means the model beats repeating last season.</p>
+<p>The champion model is {champion_cited}, chosen by backtest: a more complex model takes over only when it cuts
+the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error scaled by the
+seasonal naive forecast, so a value below the naive row means the model beats repeating last season.</p>
 {backtest_html}
 <p>Drift between the training window and recent send-out, as a population stability index: {psi_cited}.</p>
 {analysis(f"The drift is {band} by the usual bands for this index.")}

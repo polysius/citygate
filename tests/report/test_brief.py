@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import time
 from datetime import date
 
+import pandas as pd
 import pytest
 from bs4 import BeautifulSoup
 
@@ -13,7 +15,7 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.report import BriefContext, default_source_provenance, render_brief
 from citygate.report.nodes import ARTIFACT_PINS, register
-from tests.report.builders import make_artifacts, make_capacity, make_findings, make_plan
+from tests.report.builders import make_artifacts, make_capacity, make_findings, make_forecast, make_plan
 from tests.report.conftest import save_all
 
 
@@ -155,6 +157,37 @@ def test_one_badly_served_weather_year_fails_the_worst_year_requirement(brief_co
     assert "Fails R2" in card.get_text()
 
 
+def champion_from_the_brief_query(run, brief_context, forecast) -> str:
+    """What the champion claim's own SQL answers against the backtest rows of ``forecast``."""
+    run.save(forecast, node_id=0, node_type="test", consumed=[])
+    soup = parse(render_brief(make_artifacts(forecast=forecast), brief_context)[0])
+    entry = next(e for e in evidence_entries(soup) if e.p.get_text().startswith("Champion forecast model"))
+    return run.warehouse.query(entry.select_one("pre.sql code").get_text())["value"].iloc[0]
+
+
+@pytest.mark.parametrize(
+    ("mase", "coverage", "expected"),
+    [
+        # each step: seasonal_naive, hdd_regression, gbm
+        ((1.0, 0.60, 0.50), (0.80, 0.80, 0.80), "gbm"),
+        ((1.0, 0.60, 0.59), (0.80, 0.80, 0.80), "hdd_regression"),  # under 5 percent better is not enough
+        ((1.0, 0.60, 0.30), (0.80, 0.80, 0.60), "hdd_regression"),  # dishonest intervals are not promoted
+        ((1.0, 1.20, 0.97), (0.80, 0.80, 0.80), "seasonal_naive"),
+    ],
+)
+def test_the_champion_query_applies_the_promotion_rule_to_the_backtest(
+    run, brief_context, mase, coverage, expected,
+):
+    models = ("seasonal_naive", "hdd_regression", "gbm")
+    backtest = pd.DataFrame([
+        {"model": m, "horizon_days": h, "mase": e, "coverage_80": c, "folds": 5}
+        for m, e, c in zip(models, mase, coverage, strict=True) for h in (1, 7)
+    ])
+    # The artifact names a champion the rows may not support: the query must not just echo it.
+    forecast = dataclasses.replace(make_forecast(), champion="gbm", backtest=backtest)
+    assert champion_from_the_brief_query(run, brief_context, forecast) == expected
+
+
 def test_changing_the_plan_cost_changes_the_bottom_line(artifacts, brief_context):
     base = section_text(parse(render_brief(artifacts, brief_context)[0]), "bottom-line")
     cheaper = make_artifacts(plan=make_plan(optimised_cost=100.0))
@@ -184,7 +217,7 @@ def test_demand_reduction_is_listed_by_month(rendered):
 def test_forecast_section_reports_champion_mase_coverage_drift_and_spread(rendered):
     _, _, soup = rendered
     text = section_text(soup, "forecast")
-    assert "lightgbm" in text and "0.620" in text and "1.000" in text and "79.0%" in text and "0.070" in text
+    assert "gbm" in text and "0.620" in text and "1.000" in text and "79.0%" in text and "0.070" in text
     assert "3 weather-year scenarios" in text and "weather year 2021" in text
 
 
