@@ -27,7 +27,8 @@ READ_ONLY_QUERIES = [
     " FROM fct_sendout_daily GROUP BY ALL",
     "SELECT sum(mmcf) OVER (PARTITION BY sector ORDER BY date), lag(mmcf) OVER (ORDER BY date)"
     " FROM fct_sendout_daily",
-    "SELECT * FROM art_supply_plan WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)",
+    "SELECT * FROM art_supply_plan WHERE run_id ="
+    " (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)",
 ]
 
 WRITE_STATEMENTS = [
