@@ -6,7 +6,10 @@ import time
 
 import pytest
 
+from citygate.agent import Agent
 from citygate.agent.executor import QueryError, run_query
+from citygate.core.warehouse import Warehouse
+from tests.agent.fakes import ScriptedLLM
 
 
 def test_row_cap_truncates_large_results(agent_warehouse):
@@ -45,3 +48,32 @@ def test_a_write_that_reaches_the_executor_is_rolled_back(agent_warehouse):
     # The guard rejects this SQL first. This checks the second layer on its own.
     run_query(agent_warehouse, "DELETE FROM dim_asset")
     assert agent_warehouse.query("SELECT count(*) AS n FROM dim_asset")["n"][0] == 15
+
+
+# The SQL guard refuses all of these; they go straight to the connection to show it is not the only barrier.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM read_text('/etc/hostname')",
+        "COPY dim_asset TO '{tmp}/stolen.csv'",
+        "ATTACH '{tmp}/other.db'",
+        "SET enable_external_access = true",
+    ],
+)
+def test_the_agents_connection_cannot_reach_files_even_without_the_guard(agent_warehouse, tmp_path, sql):
+    Agent(agent_warehouse, ScriptedLLM("SELECT 1"))
+
+    with pytest.raises(QueryError, match=r"disabled|locked"):
+        run_query(agent_warehouse, sql.format(tmp=tmp_path))
+    assert list(tmp_path.glob("stolen.csv")) == []
+
+
+def test_several_agents_can_share_a_warehouse_file(tmp_path, agent_warehouse):
+    path = tmp_path / "shared.duckdb"
+    with Warehouse(path) as writer:
+        writer.replace("dim_asset", agent_warehouse.query("SELECT * FROM dim_asset"))
+
+    with Warehouse(path, read_only=True) as first, Warehouse(path, read_only=True) as second:
+        for warehouse in (first, second):
+            Agent(warehouse, ScriptedLLM("SELECT 1"))
+        assert run_query(second, "SELECT count(*) FROM dim_asset").rows == ((15,),)

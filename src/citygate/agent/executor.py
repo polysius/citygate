@@ -14,6 +14,9 @@ from citygate.core.warehouse import Warehouse
 DEFAULT_ROW_CAP = 200
 DEFAULT_TIMEOUT_S = 10.0
 
+# DuckDB settings belong to the database instance, which concurrent requests on one file share.
+_SEALING = threading.Lock()
+
 
 class QueryError(RuntimeError):
     """The database rejected the query or it ran too long. The message is safe to show the model."""
@@ -24,6 +27,23 @@ class QueryResult:
     columns: tuple[str, ...]
     rows: tuple[tuple[Any, ...], ...]
     truncated: bool  # more rows existed than the cap
+
+
+def disable_external_access(warehouse: Warehouse) -> None:
+    """Stop SQL on this database from reading or writing files and URLs, for as long as it stays open.
+
+    Locking the configuration stops later SQL from switching access back on, so a query that got past
+    the guard still cannot leave the warehouse.
+    """
+    connection = warehouse.connection
+    with _SEALING:
+        (external_access, locked), = connection.execute(
+            "SELECT current_setting('enable_external_access'), current_setting('lock_configuration')"
+        ).fetchall()
+        if external_access:
+            connection.execute("SET enable_external_access = false")
+        if not locked:
+            connection.execute("SET lock_configuration = true")
 
 
 def run_query(
