@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from citygate.assets import synth
-from citygate.assets.data import SENSOR_COLUMNS
+from citygate.assets.data import DAYS_PER_CYCLE, SENSOR_COLUMNS
 from citygate.core.catalog import SOURCES_BY_NAME
 from citygate.core.plan import plan_year
 from citygate.core.settings import Settings
@@ -51,7 +51,15 @@ def test_at_least_one_unit_is_due_inside_the_first_quarter_of_the_plan_year(writ
     plan_months = plan_year(real_gold)
     first_quarter_days = (plan_months[3] - plan_months[0]).days
 
-    assert (truth["true_rul_cycles"] <= first_quarter_days).any()
+    assert (truth["true_rul_cycles"] * DAYS_PER_CYCLE <= first_quarter_days).any()
+
+
+def test_some_units_fail_inside_the_plan_year_and_others_after_it(written_fleet):
+    _, truth = written_fleet
+    days_left = truth["true_rul_cycles"] * DAYS_PER_CYCLE
+
+    assert (days_left <= 365).sum() >= 3
+    assert (days_left > 365).sum() >= 3
 
 
 def test_exactly_one_current_unit_is_planned_to_carry_a_sensor_fault():
