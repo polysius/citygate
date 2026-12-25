@@ -112,11 +112,13 @@ def test_scenario_shape_follows_the_scenario_set_contract(gas_year_2024):
     assert winter > 3 * summer  # heating drives the winter peak
 
 
-def test_weather_candidates_exclude_models_that_do_not_beat_seasonal_naive():
+def test_weather_candidates_are_judged_on_turning_weather_into_demand():
+    """Scenarios hand the model a past year's temperatures, so missing the coming weather is no fault here."""
     backtest = pd.DataFrame({
         "model": ["seasonal_naive", "hdd_regression", "gbm_weather", "gbm"],
         "horizon_days": [7] * 4,
-        "mase": [1.0, 0.4, 1.2, 0.3],
+        "mase": [1.0, 1.1, 0.9, 0.3],
+        "mase_known_weather": [1.0, 0.4, 1.2, 0.3],
     })
     assert weather_candidates(backtest) == ["hdd_regression"]
     with pytest.raises(ValueError, match="no weather-driven model"):

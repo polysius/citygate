@@ -246,3 +246,29 @@ def test_the_boundary_cells_hold_the_level_set():
     water.step(60.0)
 
     assert np.allclose(water.depth[:, 0], 1.5)
+
+
+# --- friction with the bed ----------------------------------------------------------------------------------
+
+
+def make_flooding_channel(manning_n):
+    """A metre of water at the west end of a kilometres-long channel of dry ground with one roughness."""
+    water = ShallowWater(WaterSettings(100, 3, 100.0, drag=0.0))
+    depth = np.zeros((3, 100))
+    depth[:, :20] = 1.0
+    water.depth = depth
+    water.set_roughness(np.full(depth.shape, manning_n))
+    return water
+
+
+def test_rough_ground_slows_a_flood_without_losing_any_water():
+    smooth, rough = make_flooding_channel(0.0), make_flooding_channel(0.1)
+    volume = rough.total_volume()
+
+    for water in (smooth, rough):
+        water.step(600.0)
+
+    reach = [np.flatnonzero(water.depth[1] > 0.05).max() for water in (smooth, rough)]
+    assert reach[1] - 20 < 0.6 * (reach[0] - 20)
+    assert rough.total_volume() == pytest.approx(volume, rel=1e-6)
+    assert rough.depth.min() >= 0.0

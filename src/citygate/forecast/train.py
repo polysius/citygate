@@ -39,17 +39,22 @@ def forecast_with_intervals(
 ) -> pd.DataFrame:
     """Point forecasts for the ``horizon`` days after the last send-out day, with conformal bounds.
 
-    Half-widths come from a model fitted without the last year and scored on that year. The points
-    come from a model refitted on every day, so the forecast uses the freshest data.
+    ``hdd`` is observed weather covering ``sendout``; anything it holds after the last send-out day
+    is ignored, and normals stand in for it. Half-widths come from a model fitted without the last
+    year and scored on that year, under the same weather rule. The points come from a model refitted
+    on every day, so the forecast uses the freshest data.
     """
+    origin = sendout.index[-1]
     steps = list(range(1, horizon + 1))
-    calibration_model = factory().fit(sendout.iloc[:-CALIBRATION_DAYS], hdd.reindex(sendout.index[:-CALIBRATION_DAYS]))
+    train = sendout.iloc[:-CALIBRATION_DAYS]
+    calibration_model = factory().fit(train, hdd.reindex(train.index))
     widths = calibration_halfwidths(
-        calibration_model, sendout, hdd, sendout.index[-CALIBRATION_DAYS:], steps, INTERVAL_LEVELS
+        calibration_model, sendout, known_weather(hdd[: train.index[-1]], origin),
+        sendout.index[-CALIBRATION_DAYS:], steps, INTERVAL_LEVELS,
     )
     model = factory().fit(sendout, hdd.reindex(sendout.index))
-    origin = sendout.index[-1]
-    point = predict_path(model, sendout, hdd, origin, horizon)
+    outlook = known_weather(hdd[:origin], origin + pd.Timedelta(days=horizon))
+    point = predict_path(model, sendout, outlook, origin, horizon)
     relative = {level: np.array([widths[level][s] for s in steps]) for level in INTERVAL_LEVELS}
     return pd.DataFrame({
         "target_date": [d.date() for d in pd.date_range(origin + pd.Timedelta(days=1), periods=horizon)],
@@ -65,10 +70,10 @@ def forecast_with_intervals(
 def build_forecast(sendout: pd.Series, observed_hdd: pd.Series, horizon: int = FORECAST_DAYS) -> ForecastResult:
     """Backtest every model, gate a champion, and forecast ``horizon`` days with it.
 
-    ``observed_hdd`` may reach past the last send-out day. Those days are used as the weather
-    forecast; days beyond them get the day-of-year normal.
+    The forecast is made at the end of the last send-out day, so weather observed after that day
+    is dropped even when the gold tables hold it.
     """
-    hdd = known_weather(observed_hdd, sendout.index[-1] + pd.Timedelta(days=horizon))
+    hdd = observed_hdd[: sendout.index[-1]]
     result = run_backtest(list(MODEL_FACTORIES.values()), sendout, hdd)
     by_model = result.scores.groupby("model")
     champion, decisions = choose_champion(
@@ -76,5 +81,5 @@ def build_forecast(sendout: pd.Series, observed_hdd: pd.Series, horizon: int = F
         coverage_by_model=by_model["coverage_80"].min().to_dict(),
     )
     points = forecast_with_intervals(MODEL_FACTORIES[champion], sendout, hdd, horizon)
-    drift = hdd_drift_psi(observed_hdd[observed_hdd.index <= sendout.index[-1]])
+    drift = hdd_drift_psi(hdd)
     return ForecastResult(champion, points, result.scores, decisions, drift)

@@ -1,10 +1,9 @@
 """Forecasters of daily send-out, all behind one protocol.
 
-Weather in the forecast horizon is taken as known. A forecaster is given a heating-degree-day
-series that reaches past the origin (the real temperatures after the last send-out day stand in
-for a weather forecast, and ``series.known_weather`` fills any remaining days with the day-of-year
-normal). Backtests therefore measure how well a model turns known weather into demand, not how
-well weather is forecast. Send-out itself is only ever read up to the origin.
+The weather series a forecaster is given says what was known at the origin about each target day:
+in a forecast or a backtest, the day-of-year normal; in a demand scenario or the known-weather
+diagnostic, the temperature itself. Forecasters read it only at target days, and read send-out only
+up to the origin.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ class Forecaster(Protocol):
 
     ``fit`` gets the training slice of send-out and the weather over the same days. ``predict_batch``
     gets the full observed series, the weather series and many origins; it reads send-out only at or
-    before each origin.
+    before each origin, and weather only at each target day.
     """
 
     name: str

@@ -3,7 +3,8 @@
 Ported from XCOM123's graph/Interpreter.cpp. A run starts at an event node and follows Exec
 wires one node at a time. A node reads an input only when its function asks (``ctx.input``),
 and a Pure node behind that input is computed on demand and remembered until the next
-Action runs. An Action's outputs hold what it set the last time it ran.
+Action runs. An Action's outputs hold what it set the last time it ran. Data wires do not
+order the run: reading an Action that has not run is an error, so Exec wires must put it first.
 
 citygate adds two things. Variables take their starting values from ``run.variables`` (the
 "what if" knobs). And every artifact a node leaves on an output is saved through the run
@@ -189,7 +190,7 @@ class Interpreter:
         self.variables: dict[str, Value] = self._starting_variables()
         self.outputs: dict[PinRef, Value] = {}  # what each Action's outputs hold from its last run
         self.log: list[str] = []
-        self.executed: list[int] = []  # node ids in the order they ran
+        self.executed: list[int] = []  # node ids in the order they started
         self.steps = 0
         self.random = random.Random(run.settings.seed)
         self.stopped = False
@@ -322,12 +323,12 @@ class Interpreter:
         pin = pins.inputs[index]
         wire = self._wire_into.get(PinRef(node.id, index))
         if wire is not None:
-            return convert(self._read_output(wire.source), pin.type)
+            return convert(self._read_output(wire.source, reader=node), pin.type)
         if index in node.input_values:
             return convert(node.input_values[index], pin.type)
         return convert(pin.default, pin.type)
 
-    def _read_output(self, source: PinRef) -> Value:
+    def _read_output(self, source: PinRef, reader: Node) -> Value:
         node = self.graph.find_node(source.node)
         assert node is not None
         pins = self._pins[source.node]
@@ -336,6 +337,14 @@ class Interpreter:
             return self._evaluate_pure(node, pins)[source.pin]
         if source in self.outputs:
             return self.outputs[source]
+        if node.id not in self.executed:
+            raise GraphRunError(
+                f"node {reader.id} ({reader.type}) reads an output of node {node.id} ({node.type}), which has"
+                " not run. A data wire does not order the run: wire Exec so that the source runs first.",
+                node_id=reader.id,
+                node_type=reader.type,
+            )
+        # It is running now, or ran and left this pin unset (a loop with nothing to loop over).
         return default_value(pins.outputs[source.pin].type)
 
     def _evaluate_pure(self, node: Node, pins: NodePins) -> list[Value]:
@@ -381,7 +390,7 @@ class Interpreter:
     def _stop(self, reason: str, node: Node) -> None:
         if not self.stopped:
             self.stopped = True
-            self._stop_reason = reason
+            self._stop_reason = f"node {node.id} ({node.type}): {reason}"
             self._stop_node = node
 
 

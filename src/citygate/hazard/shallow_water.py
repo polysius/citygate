@@ -20,7 +20,8 @@ Arrays are indexed ``[j, i]`` with ``j`` the row (north) and ``i`` the column (e
 Left out of the port because the twin does not need them: sponge cells, velocity sources
 (``AddVelocity``), point queries (``SurfaceHeightAt``, ``VelocityAt``) and the frame-time cap
 (at most 64 small steps per call, with up to two seconds carried over), which exists to keep a game
-frame fast. Added: an open boundary, whose water level the caller sets over time (the sea).
+frame fast. Added: an open boundary, whose water level the caller sets over time (the sea), and
+Manning friction per cell, so that shallow water crosses rough ground slowly.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ class ShallowWater:
         self.settings = settings
         shape = (settings.height, settings.width)
         self.bed = np.zeros(shape)
+        self.roughness = np.zeros(shape)  # Manning's n of the bed; zero leaves only the linear drag
         self.depth = np.zeros(shape)
         self.solid = np.zeros(shape, dtype=bool)
         self.boundary = np.zeros(shape, dtype=bool)
@@ -61,6 +63,10 @@ class ShallowWater:
     def set_bed(self, bed: np.ndarray) -> None:
         """Set the height of the bed of every cell. The depth of water is kept."""
         self.bed = np.array(bed, dtype=float)
+
+    def set_roughness(self, manning_n: np.ndarray) -> None:
+        """Set Manning's roughness of the bed of every cell: how strongly the ground holds the water back."""
+        self.roughness = np.array(manning_n, dtype=float)
 
     def set_solid(self, mask: np.ndarray) -> None:
         """Make the cells in ``mask`` walls, which no water enters. A cell that becomes a wall loses its water."""
@@ -189,6 +195,10 @@ class ShallowWater:
         )
         push = s.gravity * dt / s.cell_size
         accelerated = (flow - push * (surface_2 - surface_1)) * np.exp(-s.drag * dt)
+        face_depth = np.maximum(np.maximum(surface_1, surface_2) - np.maximum(bed_1, bed_2), s.min_depth)
+        roughness = 0.5 * (self.roughness[first] + self.roughness[second])
+        # Manning friction, taken implicitly so that it can only slow the flow, however thin the water.
+        accelerated /= 1.0 + dt * s.gravity * roughness**2 * np.abs(flow) / face_depth ** (4.0 / 3.0)
         return np.where(blocked, 0.0, accelerated)
 
     def _sample_u(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:

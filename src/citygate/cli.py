@@ -65,6 +65,11 @@ def _cmd_graph_palette(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _print_log(lines: list[str]) -> None:
+    for line in lines:
+        console.print(f"[dim]{line}[/dim]")
+
+
 def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     from citygate.graph import GraphError, GraphRunError
     from citygate.pipeline import DECISION_CYCLE, run_pipeline
@@ -78,10 +83,11 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         console.print(f"[red]{error}[/red]")
         return 2
     except GraphRunError as error:
-        console.print(f"[red]run failed at node {error.node_id} ({error.node_type}):[/red] {error}")
+        # The log so far holds what explains the failure, such as the quality alerts.
+        _print_log(error.result.log)
+        console.print(f"[red]run failed:[/red] {error}")
         return 1
-    for line in outcome.result.log:
-        console.print(f"[dim]{line}[/dim]")
+    _print_log(outcome.result.log)
     print_run_summary(settings, outcome.run.run_id, console)
     return 0 if outcome.result.status == "ok" else 1
 

@@ -9,8 +9,9 @@ that change from cycle to cycle.
 Two fleets are written to ``sensor_readings``:
 - ``history``: about a hundred turbines run to failure, for training and held-out evaluation.
 - ``current``: one turbine per compressor unit id, each cut off at a seeded point so its true
-  remaining life spans roughly 10 to 250 cycles. At least one is due inside the first quarter of
-  the plan year and one carries an injected sensor drift.
+  remaining life spans roughly 10 to 250 cycles (40 to 1000 days, see data.py), so some fail inside
+  the plan year and most after it. At least one is due inside its first quarter and one carries an
+  injected sensor drift.
 ``sensor_truth`` holds the true remaining life of the current units, for scoring only.
 """
 
@@ -22,7 +23,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from citygate.assets.data import N_OPERATING_CONDITIONS, SENSOR_COLUMNS, SETTING_COLUMNS
+from citygate.assets.data import (
+    DAYS_PER_CYCLE,
+    N_OPERATING_CONDITIONS,
+    SENSOR_COLUMNS,
+    SETTING_COLUMNS,
+)
 from citygate.core.catalog import SOURCES_BY_NAME
 from citygate.core.settings import Settings
 from citygate.world.fleet import compressor_unit_ids
@@ -33,6 +39,8 @@ MIN_LIFE, MAX_LIFE = 140, 360
 # Current units are observed for at least this many cycles, so every one has a window of history.
 MIN_OBSERVED_CYCLES = 45
 CURRENT_RUL_RANGE = (10, 250)
+# The most cycles a unit can have left and still fail in the first quarter of the plan year.
+FIRST_QUARTER_CYCLES = 90 // DAYS_PER_CYCLE
 
 # Wear is exp(-remaining_life / timescale): 1 at failure, 0.37 one timescale before it, as in C-MAPSS where
 # every engine ends at a similar degraded state whatever its lifetime.
@@ -169,8 +177,8 @@ def plan_current_fleet(seed: int, unit_ids: list[str]) -> list[CurrentUnit]:
     """Where each current unit is cut off, and which one carries the sensor fault.
 
     True remaining lives are spread evenly over ``CURRENT_RUL_RANGE`` with jitter, so the fleet
-    always holds units due soon and units far from due. The shortest is kept under 25 cycles, so
-    at least one unit falls inside the first quarter of the plan year.
+    always holds units due soon and units far from due. The shortest is kept within
+    ``FIRST_QUARTER_CYCLES``, so at least one unit fails inside the first quarter of the plan year.
     """
     rng = np.random.default_rng([seed, 1])
     low, high = CURRENT_RUL_RANGE
@@ -178,7 +186,7 @@ def plan_current_fleet(seed: int, unit_ids: list[str]) -> list[CurrentUnit]:
     spacing = (high - low) / (n - 1)
     ruls = np.linspace(low, high, n) + rng.uniform(-spacing / 3, spacing / 3, n)
     ruls = np.clip(np.round(ruls), low, high).astype(int)
-    ruls[0] = int(rng.integers(low, 25))
+    ruls[0] = int(rng.integers(low, FIRST_QUARTER_CYCLES + 1))
     ruls = rng.permutation(ruls)
 
     faulty = int(rng.choice(np.flatnonzero(ruls >= FAULT_MIN_RUL)))

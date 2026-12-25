@@ -8,7 +8,7 @@ from citygate.lakehouse.build import alerts, build_lakehouse
 
 def _run(ctx: NodeContext) -> None:
     build = build_lakehouse(ctx.run.settings, ctx.run.warehouse)
-    for alert in alerts(build):
+    for alert in alerts(build, ctx.run.warehouse):
         ctx.log(alert)
     ctx.set("build", build)
     ctx.set("passed", build.passed)

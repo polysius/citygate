@@ -1,8 +1,7 @@
 """Daily series the forecasters work on, built from the gold tables.
 
-Send-out is the observed series. Weather is a second series that reaches beyond the last send-out
-day: the real temperatures that follow it stand in for a weather forecast, and past them the
-day-of-year normal fills in.
+Send-out is the observed series. Weather is a second series, and may reach beyond the last send-out
+day. A forecast drops what it could not have known and fills those days with day-of-year normals.
 """
 
 from __future__ import annotations

@@ -26,7 +26,7 @@ class BatchStats:
     rows: int
     rejects: int
     null_counts: Mapping[str, int]  # required column -> rows where it is empty or not of its type
-    periods: tuple = ()  # distinct values of the rules' period column
+    periods: tuple = ()  # distinct values of the rules' period column in the rows that reach silver
 
 
 def _row_count_check(rows: int, history: list[int]) -> CheckResult:

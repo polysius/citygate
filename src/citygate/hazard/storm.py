@@ -2,9 +2,21 @@
 
 The bed is ``citygate.world.terrain.elevation_m`` on a grid of ``CELL_KM`` cells covering the
 80 x 50 km territory. The sea lies west of x = 0: the westernmost column of cells is the open
-boundary, held at the surge level, and the other three edges are closed. Water starts at rest at
-mean sea level, so only the estuary (below sea level) is wet. The surge ramps up, holds and
-recedes over a day of simulated time.
+boundary, and the other three edges are closed. Water starts at rest at mean sea level, so only
+the estuary (below sea level) is wet.
+
+The sea follows a finite storm-tide hydrograph, so water has to travel inland while the sea is
+still high and a site does not simply fill up to the peak. Its assumptions:
+
+* Shape: a raised cosine, ``peak * sin^2(pi t / T)``. It rises smoothly from still water, has one
+  peak halfway and recedes the same way it rose.
+* Duration T: 12.4 hours, one semidiurnal tidal cycle. A Massachusetts nor'easter does its damage
+  when its surge rides a high tide, so the sea is above half its peak for only about 6 hours.
+* Friction: Manning's n of 0.025 for the sea and estuary bed (open water) and 0.1 for land
+  (developed and marsh ground), the usual values in two-dimensional flood models.
+
+The run goes on for ``SETTLE_SECONDS`` after the sea is down, because water already on land is
+still moving inland.
 """
 
 from __future__ import annotations
@@ -18,29 +30,19 @@ from citygate.hazard.shallow_water import ShallowWater, WaterSettings
 from citygate.world.terrain import HEIGHT_KM, WIDTH_KM, elevation_m
 
 CELL_KM = 1.0
-# Bed friction per second. The source's 0.02 is for game-scale rivers; over hours and kilometre cells it would
-# damp the inflow to a crawl, so the surge uses a figure for open coastal flow.
-DRAG_PER_SECOND = 0.002
-
 HOUR = 3600.0
-RAMP_UP_SECONDS = 6 * HOUR
-HOLD_SECONDS = 6 * HOUR
-RECEDE_SECONDS = 12 * HOUR
-STORM_SECONDS = RAMP_UP_SECONDS + HOLD_SECONDS + RECEDE_SECONDS
+SURGE_SECONDS = 12.4 * HOUR
+SETTLE_SECONDS = 6 * HOUR
+STORM_SECONDS = SURGE_SECONDS + SETTLE_SECONDS
+SEA_MANNING_N = 0.025
+LAND_MANNING_N = 0.1
 
 
 def surge_level(seconds: float, surge_m: float) -> float:
     """The sea level at the western boundary ``seconds`` after the storm begins."""
-    if seconds < RAMP_UP_SECONDS:
-        return surge_m * _smoothstep(seconds / RAMP_UP_SECONDS)
-    if seconds < RAMP_UP_SECONDS + HOLD_SECONDS:
-        return surge_m
-    receding = (seconds - RAMP_UP_SECONDS - HOLD_SECONDS) / RECEDE_SECONDS
-    return surge_m * (1.0 - _smoothstep(min(receding, 1.0)))
-
-
-def _smoothstep(fraction: float) -> float:
-    return fraction * fraction * (3.0 - 2.0 * fraction)
+    if seconds >= SURGE_SECONDS:
+        return 0.0
+    return surge_m * float(np.sin(np.pi * seconds / SURGE_SECONDS)) ** 2
 
 
 @dataclass(frozen=True)
@@ -54,10 +56,12 @@ class Site:
 def build_basin() -> ShallowWater:
     """The territory at rest at mean sea level, with the sea as its western boundary."""
     width, height = round(WIDTH_KM / CELL_KM), round(HEIGHT_KM / CELL_KM)
-    water = ShallowWater(WaterSettings(width, height, CELL_KM * 1000.0, drag=DRAG_PER_SECOND))
+    # Manning friction is the only friction here, so the solver's linear drag is off.
+    water = ShallowWater(WaterSettings(width, height, CELL_KM * 1000.0, drag=0.0))
     centres_x = (np.arange(width) + 0.5) * CELL_KM
     centres_y = (np.arange(height) + 0.5) * CELL_KM
     water.set_bed(elevation_m(centres_x[None, :], centres_y[:, None]))
+    water.set_roughness(np.where(water.bed < 0.0, SEA_MANNING_N, LAND_MANNING_N))
     water.fill_to_level(0.0)
     sea = np.zeros((height, width), dtype=bool)
     sea[:, 0] = True
