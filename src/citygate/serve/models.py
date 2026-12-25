@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from citygate.agent.guardrails import MAX_QUESTION_CHARS
+
 
 class Health(BaseModel):
     status: str
@@ -118,7 +120,7 @@ class LineageResponse(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
 
 
 class CitationResponse(BaseModel):

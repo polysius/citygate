@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from citygate.vision.preprocess import MAX_ASPECT_RATIO, UnsupportedImageError
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ACCEPTED_FORMATS = ("JPEG", "PNG", "WEBP")  # no other Pillow parser sees untrusted bytes
 MAX_PIXELS = 64_000_000  # checked before decoding, so a small file cannot expand to gigabytes
 DEFAULT_K = 10
 MAX_K = 50
@@ -37,7 +38,8 @@ class SearchResponse(BaseModel):
 def decode_upload(data: bytes) -> Image.Image:
     """Decode uploaded bytes into an RGB image, or raise ValueError with a message for the caller."""
     try:
-        image = Image.open(io.BytesIO(data))  # reads the header only, so the size is known here
+        # open() reads the header only, so the size is known before decoding
+        image = Image.open(io.BytesIO(data), formats=ACCEPTED_FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise ValueError(f"image is larger than {MAX_PIXELS:,} pixels")
         # Check the shape before decoding: a 1 x 64,000,000 image is within the pixel limit
@@ -51,8 +53,9 @@ def decode_upload(data: bytes) -> Image.Image:
         image.load()  # a truncated file only fails here, not in open()
         # Phone photos store rotation in EXIF metadata, so apply it before embedding.
         return ImageOps.exif_transpose(image).convert("RGB")
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
-        raise ValueError("the file is not a readable image") from error
+    # Pillow reports some corrupt files, such as a PNG with a broken chunk, as SyntaxError.
+    except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError("the file is not a readable image (JPEG, PNG or WEBP)") from error
 
 
 class LimitBodySize:

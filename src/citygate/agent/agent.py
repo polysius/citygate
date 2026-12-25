@@ -6,7 +6,7 @@ from citygate.agent import guardrails
 from citygate.agent.answer import Answer, DocSearcher, Status
 from citygate.agent.catalogue import ColumnDoc, build_catalogue
 from citygate.agent.domains import CITYGATE, Domain
-from citygate.agent.executor import DEFAULT_ROW_CAP, DEFAULT_TIMEOUT_S
+from citygate.agent.executor import DEFAULT_ROW_CAP, DEFAULT_TIMEOUT_S, disable_external_access
 from citygate.agent.llm import LLMClient
 from citygate.agent.machine import Context, Run, run_machine
 from citygate.agent.retrieval import SchemaRetriever
@@ -16,7 +16,10 @@ MAX_REPAIRS = 2
 
 
 class Agent:
-    """Answers plain-language questions over the gold tables and the artifact tables of every run."""
+    """Answers plain-language questions over the gold tables and the artifact tables of every run.
+
+    Building one cuts ``warehouse`` off from the file system, so load any files into it first.
+    """
 
     def __init__(
         self,
@@ -30,6 +33,7 @@ class Agent:
         rate_limiter: guardrails.RateLimiter | None = None,
         domain: Domain = CITYGATE,
     ):
+        disable_external_access(warehouse)
         self._warehouse = warehouse
         self._llm = llm
         self._doc_searcher = doc_searcher

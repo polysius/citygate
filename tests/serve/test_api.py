@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from citygate.agent.guardrails import DEFAULT_MAX_CALLS, MAX_QUESTION_CHARS
 from citygate.agent.llm import OFFLINE_MODE
 from citygate.core.settings import Settings
 from citygate.serve.app import create_app
@@ -117,6 +118,22 @@ def test_ask_refuses_an_off_topic_question_with_a_200(client):
     body = client.post("/ask", json={"question": "Tell me a joke about penguins"}).json()
     assert body["status"] == "refused"
     assert body["text"]
+
+
+def test_ask_limits_each_client_address_across_requests(small_settings):
+    app = create_app(small_settings)
+    first = TestClient(app, client=("10.0.0.1", 5000))
+    ask = lambda client: client.post("/ask", json={"question": "Tell me a joke"}).json()["status"]  # noqa: E731
+
+    assert [ask(first) for _ in range(DEFAULT_MAX_CALLS)] == ["refused"] * DEFAULT_MAX_CALLS
+    assert ask(first) == "rate_limited"
+    assert ask(TestClient(app, client=("10.0.0.2", 5000))) == "refused"
+
+
+def test_ask_accepts_no_longer_a_question_than_the_guardrails_do(client):
+    longest = "joke " * (MAX_QUESTION_CHARS // 5)
+    assert client.post("/ask", json={"question": longest}).json()["status"] == "refused"
+    assert client.post("/ask", json={"question": longest + "x"}).status_code == 422
 
 
 def test_the_server_reports_live_mode_only_when_started_with_it(small_settings):

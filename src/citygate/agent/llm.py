@@ -1,7 +1,8 @@
 """The model behind the agent: one protocol and two clients.
 
 ``AnthropicLLM`` asks Claude for JSON ``{"sql", "rationale"}`` through structured outputs.
-``OfflineLLM`` has no model at all: it recognises the benchmark questions and returns their gold SQL.
+``OfflineLLM`` has no model at all: it recognises the benchmark questions, however lightly reworded, and
+returns their gold SQL.
 Both tell the agent their ``mode`` so an answer never passes the offline path off as a model.
 """
 
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from citygate.agent.benchmark import BenchmarkQuestion
-from citygate.agent.retrieval import BM25, tokenise
+from citygate.agent.matching import meaning
 
 LIVE_MODE = "live"
 OFFLINE_MODE = "offline-benchmark"
@@ -20,9 +21,6 @@ OFFLINE_MODE = "offline-benchmark"
 MODEL = "claude-opus-5-5"
 BETAS = ["server-side-fallback-2026-07-01"]
 MAX_TOKENS = 16000
-
-# Normalised BM25 similarity (1.0 is the benchmark question itself) a question needs to count as a match.
-OFFLINE_THRESHOLD = 0.6
 
 
 class AgentError(RuntimeError):
@@ -135,35 +133,20 @@ def _parse_draft(message: Any) -> SqlDraft:
 
 
 class OfflineLLM:
-    """No model: match the question to a benchmark question and return that question's gold SQL."""
+    """No model: find the benchmark question that means the same and return that question's gold SQL."""
 
     mode = OFFLINE_MODE
     model = "none"
 
-    def __init__(self, questions: list[BenchmarkQuestion], threshold: float = OFFLINE_THRESHOLD):
-        self._questions = questions
-        self._threshold = threshold
-        self._tokens = [tokenise(q.question) for q in questions]
-        self._index = BM25(self._tokens)
+    def __init__(self, questions: list[BenchmarkQuestion]):
+        self._by_meaning = {meaning(q.question): q for q in questions}
 
     def draft_sql(self, request: SqlRequest) -> SqlDraft:
         if request.error:
             return SqlDraft("", "Offline mode returns stored benchmark SQL and cannot repair a query.")
-        index, similarity = self._best_match(request.question)
-        if similarity < self._threshold:
-            return SqlDraft("", "Offline mode answers only the benchmark questions, and this is not one of them.")
-        match = self._questions[index]
-        return SqlDraft(match.gold_sql, f"Matched benchmark question {match.id} (similarity {similarity:.2f}).")
-
-    def _best_match(self, question: str) -> tuple[int, float]:
-        """The closest benchmark question and a similarity in [0, 1]; 1.0 means the same words."""
-        query = tokenise(question)
-        wanted = set(query)
-        similarities = []
-        for i, tokens in enumerate(self._tokens):
-            # A raw BM25 score is unbounded, so divide by what this benchmark question scores against itself.
-            ceiling = self._index.score(tokens, i)
-            coverage = len(wanted & set(tokens)) / len(wanted) if wanted else 0.0
-            similarities.append(self._index.score(query, i) / ceiling * coverage if ceiling else 0.0)
-        best = max(range(len(similarities)), key=similarities.__getitem__)
-        return best, similarities[best]
+        match = self._by_meaning.get(meaning(request.question))
+        if match is None:
+            return SqlDraft(
+                "", "No stored question matches this one. Offline mode answers only the benchmark questions."
+            )
+        return SqlDraft(match.gold_sql, f"Matched benchmark question {match.id}.")
