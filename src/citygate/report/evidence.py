@@ -113,10 +113,16 @@ class ClaimBook:
             {
                 "claim_id": c.claim_id, "text": c.text, "verdict": c.verdict,
                 "source_kind": c.source_kind, "source_ref": c.source_ref,
+                "sql": c.sql, "expected_value": _as_text(c.value),
             }
             for c in self._claims
         ]
-        return pd.DataFrame(rows, columns=list(Brief.COLUMNS))
+        return pd.DataFrame(rows, columns=[*Brief.COLUMNS, "sql", "expected_value"])
+
+
+def _as_text(value: float | str) -> str:
+    """One column holds names and numbers alike; ``repr`` keeps every digit of a float."""
+    return value if isinstance(value, str) else repr(value)
 
 
 def render_appendix(claims: tuple[Claim, ...]) -> str:

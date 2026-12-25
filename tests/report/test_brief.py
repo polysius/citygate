@@ -16,6 +16,7 @@ from citygate.graph.testing import run_node
 from citygate.report import BriefContext, default_source_provenance, render_brief
 from citygate.report.nodes import ARTIFACT_PINS, register
 from tests.report.builders import make_artifacts, make_capacity, make_findings, make_forecast, make_plan
+from tests.report.claim_checks import assert_claims_hold
 from tests.report.conftest import save_all
 
 
@@ -57,7 +58,7 @@ def test_page_is_self_contained_and_every_source_link_resolves(rendered):
     assert links
     assert {a["href"].lstrip("#") for a in links} <= appendix_ids
     assert len(appendix_ids) == len(claims)
-    assert list(claims.columns) == list(Brief.COLUMNS)
+    assert set(Brief.COLUMNS) <= set(claims.columns)
     assert set(claims["claim_id"]) == appendix_ids
     assert set(claims["source_kind"]) <= {"artifact", "document", "sql"}
 
@@ -100,6 +101,15 @@ def test_every_claim_sql_reproduces_the_claimed_value(rendered, run):
             assert str(actual) == claimed, entry["id"]
         checked += 1
     assert checked >= 60
+
+
+def test_each_claim_stored_in_the_warehouse_carries_a_query_that_returns_its_value(run):
+    built = make_artifacts()
+    save_all(run, built)
+    registry = NodeRegistry()
+    register(registry)
+    run_node(registry.find("report.brief"), run, inputs={name: getattr(built, name) for name, _ in ARTIFACT_PINS})
+    assert_claims_hold(run.warehouse, run.warehouse.query("SELECT * FROM art_brief_claims"))
 
 
 def test_every_artifact_claim_has_a_query(rendered):
