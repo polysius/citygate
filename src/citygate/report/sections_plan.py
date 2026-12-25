@@ -18,12 +18,10 @@ STRATEGY_TITLES = {OPTIMISED: "Optimised plan", RULE_OF_THUMB: "Rule of thumb"}
 SERVICE_TARGET = 0.98
 # A served fraction within three points of the target is a partial pass.
 SERVICE_PARTIAL = SERVICE_TARGET - 0.03
-# Nominations are compared with capacity to this tolerance (MMcf) so rounding is not a violation.
-NOMINATION_TOLERANCE = 1e-6
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
-    ("R2", "No month's nomination above available pipeline capacity"),
+    ("R2", "Service at least 98 percent in every weather year"),
     ("R3", "Expected cost no higher than the rule of thumb"),
 )
 
@@ -197,6 +195,25 @@ def assumptions(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 </ul>"""
 
 
+def _service_verdict(served: float) -> str:
+    if served >= SERVICE_TARGET:
+        return "Y"
+    return "P" if served >= SERVICE_PARTIAL else "N"
+
+
+def _worst_year_cell(plan, scope: Scope, book: ClaimBook) -> Cell:
+    """The optimiser minimises expected cost, so nothing forces every weather year to be served."""
+    if plan.outcomes.empty:
+        return Cell("unknown", "no weather year outcomes are stored")
+    worst = float(plan.outcomes["served_fraction"].min())
+    verdict = _service_verdict(worst)
+    return Cell(verdict, book.cite_artifact(
+        scope, percent(worst), text=f"Optimised plan: served fraction in its worst weather year: {worst:.4f}",
+        value=worst, kind=SQL, verdict=verdict,
+        sql=scope.select("min(served_fraction)", "art_plan_outcomes"),
+    ))
+
+
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:
     """One cell per requirement for each strategy. Safe to call twice: repeated claims are the same claims."""
     plan = arts.plan
@@ -205,29 +222,15 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
     for name in (OPTIMISED, RULE_OF_THUMB):
         title = STRATEGY_TITLES[name]
         served = float(strategy_row(plan, name)["served_fraction"])
-        if served >= SERVICE_TARGET:
-            service = "Y"
-        elif served >= SERVICE_PARTIAL:
-            service = "P"
-        else:
-            service = "N"
+        service = _service_verdict(served)
         service_cell = Cell(service, book.cite_artifact(
             scope, percent(served), text=f"{title}: expected served fraction {served:.4f} against the 98% requirement",
             value=served, sql=_strategy_sql(scope, "served_fraction", name), verdict=service,
         ))
         cells[name] = [service_cell]
 
-    by_month = plan.by_month
-    over = int((by_month["nomination_mmcf"] > by_month["pipeline_cap_mmcf"] + NOMINATION_TOLERANCE).sum())
-    nomination = "Y" if over == 0 else "N"
-    cells[OPTIMISED].append(Cell(nomination, book.cite_artifact(
-        scope, f"{over} months over", text=f"Optimised plan: months with nomination above pipeline capacity: {over}",
-        value=over, kind=SQL, verdict=nomination,
-        sql=scope.select(
-            "count(*)", "art_supply_plan", f"nomination_mmcf > pipeline_cap_mmcf + {NOMINATION_TOLERANCE}"
-        ),
-    )))
-    cells[RULE_OF_THUMB].append(Cell("unknown", "monthly nominations are not stored for this strategy"))
+    cells[OPTIMISED].append(_worst_year_cell(plan, scope, book))
+    cells[RULE_OF_THUMB].append(Cell("unknown", "outcomes per weather year are not stored for this strategy"))
 
     saving = (
         float(strategy_row(plan, RULE_OF_THUMB)["expected_cost_musd"])

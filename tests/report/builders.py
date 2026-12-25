@@ -45,7 +45,7 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
         "weather_year": list(WEATHER_YEARS),
         "total_cost_musd": [optimised_cost - 8, optimised_cost, optimised_cost + 8],
         "unserved_mmcf": [0.0, 0.0, 12.0],
-        "served_fraction": [1.0, 1.0, 0.973],
+        "served_fraction": [served + 0.009, served + 0.009, served - 0.018],
         "peaking_mmcf": [100.0, 150.0, 260.0],
         "storage_withdrawn_mmcf": [900.0, 1000.0, 1100.0],
         "surplus_resold_mmcf": [40.0, 10.0, 0.0],

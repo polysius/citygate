@@ -133,7 +133,7 @@ def test_requirement_matrix_marks_each_cell(rendered):
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
     cells = [[td.select_one("span.tag").get_text() if td.select_one("span.tag") else None
               for td in row.find_all("td")[1:]] for row in rows]
-    assert cells == [["Y", "P"], ["Y", "unknown"], ["Y", "Y"]]
+    assert cells == [["Y", "P"], ["P", "unknown"], ["Y", "Y"]]
     assert set(claims["verdict"]) >= {"Y", "P"}
 
 
@@ -143,7 +143,16 @@ def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context
     soup = parse(html)
     card = soup.find(id="strategy-optimised")
     assert card.select_one("h3 .tag").get_text() == "N"
-    assert "Fails R1, R3" in card.get_text()
+    assert "Fails R1, R2, R3" in card.get_text()
+
+
+def test_one_badly_served_weather_year_fails_the_worst_year_requirement(brief_context):
+    plan = make_plan()
+    plan.outcomes.loc[2, "served_fraction"] = 0.90
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    card = soup.find(id="strategy-optimised")
+    assert card.select_one("h3 .tag").get_text() == "N"
+    assert "Fails R2" in card.get_text()
 
 
 def test_changing_the_plan_cost_changes_the_bottom_line(artifacts, brief_context):
