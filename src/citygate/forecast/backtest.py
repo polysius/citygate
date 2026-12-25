@@ -11,8 +11,8 @@ error on the fold's training slice as its scale. Intervals are split-conformal: 
 Two more scores are reported beside it.
 
 ``mase_known_weather`` is a diagnostic: the same forecasts handed the actual temperatures of the
-target days. It says how well a model turns weather into demand, which is what demand scenarios
-need, and never how well it forecasts.
+target days. It says how well a model turns weather into demand, never how well it forecasts, so it
+plays no part in choosing the champion. Demand scenarios supply their own weather and do use it.
 
 ``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
 utility nominates the month's supply, and compares the sum with the real published monthly total.

@@ -35,8 +35,12 @@ class DemandScenarios:
 
 
 def weather_candidates(backtest: pd.DataFrame) -> list[str]:
-    """Weather-driven models the forecast backtest shows beating seasonal naive, which cannot see weather."""
-    error = backtest.groupby("model")["mase"].mean()
+    """Weather-driven models that turn weather into demand better than seasonal naive, which cannot see it.
+
+    A scenario supplies the weather, so the test is the backtest's known-weather score. The headline
+    MASE also charges a model for not knowing the coming weather, which no scenario asks of it.
+    """
+    error = backtest.groupby("model")["mase_known_weather"].mean()
     return [name for name in WEATHER_MODELS if name in error and error[name] < error.get("seasonal_naive", np.inf)]
 
 
