@@ -1,4 +1,4 @@
-"""The forecasters: one protocol, no look-ahead, and weather taken as known."""
+"""The forecasters: one protocol, no look-ahead, and the weather they are handed."""
 
 from __future__ import annotations
 

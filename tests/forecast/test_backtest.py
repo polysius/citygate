@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from citygate.forecast.backtest import run_backtest
-from citygate.forecast.models import HddRegression, SeasonalNaive
+from citygate.forecast.models import HddRegression, SeasonalNaive, predict_path
 from citygate.forecast.promote import MIN_RELATIVE_IMPROVEMENT
 
 
@@ -113,3 +113,40 @@ def test_the_mase_scale_comes_from_each_folds_training_slice_only(spied, sendout
         scales = result.predictions[result.predictions["fold"] == fold.fold_id]["scale"].unique()
         assert len(scales) == 1
         assert scales[0] == pytest.approx(mase_scale(sendout.to_numpy()[: fold.fit_end + 1], 7))
+
+
+def test_a_forecast_is_scored_without_weather_from_after_its_origin(sendout, weather):
+    """A heatwave or cold snap after the origin is unknowable, so it must not move the forecast."""
+    hdd = weather["hdd65"]
+    last_fold_only = hdd.copy()
+    last_fold_only[sendout.index[-180] : sendout.index[-1]] += 40.0
+    factory = lambda: HddRegression((5,))  # noqa: E731
+    honest = run_backtest([factory], sendout, hdd)
+    tampered = run_backtest([factory], sendout, last_fold_only)
+    pd.testing.assert_series_equal(honest.predictions["point"], tampered.predictions["point"])
+    pd.testing.assert_series_equal(honest.scores["mase"], tampered.scores["mase"])
+    assert (tampered.scores["mase_known_weather"] > honest.scores["mase_known_weather"]).all()
+
+
+def test_the_known_weather_diagnostic_shows_how_much_skill_was_borrowed_from_the_future(sendout, weather):
+    scores = run_backtest([lambda: HddRegression((5,))], sendout, weather["hdd65"]).scores.set_index("horizon_days")
+    assert (scores["mase"] > 1.5 * scores["mase_known_weather"]).all()
+
+
+def test_the_month_ahead_score_compares_summed_forecasts_with_the_published_monthly_totals(sendout, real_gold_frames):
+    """Each month is forecast whole from the eve of its first day, as a first-of-month nomination would be."""
+    result = run_backtest([SeasonalNaive], sendout, pd.Series(0.0, index=sendout.index))
+    gas = real_gold_frames["fct_gas_monthly"]
+    eia = pd.Series(
+        (gas["residential_mmcf"] + gas["commercial_mmcf"]).to_numpy(), index=pd.to_datetime(gas["month"])
+    )
+    first_test_day = sendout.index[result.folds[0].test_start]
+    months = eia[(eia.index >= first_test_day) & (eia.index <= sendout.index[-1])]
+    errors = []
+    for start, total in months.items():
+        days = pd.date_range(start, start + pd.offsets.MonthEnd(0))
+        eve = start - pd.Timedelta(days=1)
+        forecast = predict_path(SeasonalNaive(), sendout, sendout, eve, len(days)).sum()
+        errors.append(abs(forecast - total) / total)
+    assert len(months) >= 34
+    assert result.scores["month_ahead_mape"].to_numpy() == pytest.approx(np.full(3, np.mean(errors)))
