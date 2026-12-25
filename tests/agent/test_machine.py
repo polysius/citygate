@@ -136,6 +136,16 @@ def test_a_question_about_filings_goes_to_the_document_search(agent_warehouse):
     assert llm.requests == [] and answer.sql == "" and answer.rows == ()
 
 
+def test_asking_what_a_document_says_goes_to_the_document_search(agent_warehouse):
+    # "supply plan" also names the optimiser's plan, so the phrasing is what marks a filings question.
+    question = "what does the supply plan say about storm resilience?"
+    searcher = FakeDocSearcher([DocHit("Both LNG plants sit above the 100-year flood line.", "gas-supply-plan", 7)])
+    answer = Agent(agent_warehouse, ScriptedLLM(GOOD), doc_searcher=searcher).ask(question)
+
+    assert answer.status is Status.ANSWERED
+    assert answer.citations == (Citation("gas-supply-plan", 7),)
+
+
 def test_a_data_question_never_touches_the_document_search(agent_warehouse):
     searcher = FakeDocSearcher([DocHit("x", "d", 1)])
     llm = ScriptedLLM("SELECT month, nomination_mmcf FROM art_supply_plan")

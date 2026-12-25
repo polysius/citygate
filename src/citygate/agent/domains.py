@@ -68,6 +68,8 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
     document_terms=(
         "filing", "filings", "filed", "rate case", "tariff", "docket", "regulator", "regulatory",
         "inspection standard", "document", "documents",
+        # "supply plan" names both the filing and the optimiser's plan; asking what it says means the filing.
+        "say about", "says about", "said about",
     ),
     table_notes={
         "runs": (
