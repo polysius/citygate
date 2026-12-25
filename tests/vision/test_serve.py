@@ -96,6 +96,28 @@ def test_a_truncated_image_is_rejected(client):
     assert post(client, data[: len(data) // 2]).status_code == 400
 
 
+def test_a_png_with_a_broken_chunk_is_rejected_not_a_server_error(client):
+    data = bytearray(image_bytes(format="PNG"))
+    length_at = data.index(b"IDAT") - 4
+    data[length_at:length_at + 4] = (1).to_bytes(4, "big")  # Pillow raises SyntaxError for this, not OSError
+
+    response = post(client, bytes(data))
+
+    assert response.status_code == 400
+    assert "not a readable image" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("format", ["JPEG", "PNG", "WEBP"])
+def test_the_photo_formats_are_accepted(client, format):
+    assert post(client, image_bytes(format=format)).status_code == 200
+
+
+@pytest.mark.parametrize("format", ["GIF", "TIFF", "BMP", "PPM"])
+def test_a_readable_image_in_another_format_is_not_decoded(client, searcher, format):
+    assert post(client, image_bytes(format=format)).status_code == 400
+    assert searcher.queries == []
+
+
 @pytest.mark.parametrize("mode", ["L", "RGBA", "P"])
 def test_images_that_are_not_rgb_are_accepted(client, searcher, mode):
     response = post(client, image_bytes(mode=mode, format="PNG"))
