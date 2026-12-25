@@ -7,12 +7,14 @@ These are a cheap first filter, not the security boundary. If every one is bypas
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
 MAX_QUESTION_CHARS = 500
+DEFAULT_MAX_CALLS = 20
 
 # Phrases that try to change the agent's instructions, ask it to modify data, or ask it to read files.
 INJECTION_PATTERNS = [
@@ -64,18 +66,22 @@ def check_output(text: str) -> Decision:
 class RateLimiter:
     """Sliding window: at most `max_calls` per user in any `window_s` seconds."""
 
-    def __init__(self, max_calls: int = 20, window_s: float = 60.0, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, max_calls: int = DEFAULT_MAX_CALLS, window_s: float = 60.0, clock: Callable[[], float] = time.monotonic
+    ):
         self._max_calls = max_calls
         self._window_s = window_s
         self._clock = clock
         self._calls: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()  # the API server asks from several threads at once
 
     def allow(self, user_id: str) -> bool:
-        now = self._clock()
-        calls = self._calls[user_id]
-        while calls and now - calls[0] > self._window_s:
-            calls.popleft()
-        if len(calls) >= self._max_calls:
-            return False
-        calls.append(now)
-        return True
+        with self._lock:
+            now = self._clock()
+            calls = self._calls[user_id]
+            while calls and now - calls[0] > self._window_s:
+                calls.popleft()
+            if len(calls) >= self._max_calls:
+                return False
+            calls.append(now)
+            return True

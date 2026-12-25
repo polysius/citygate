@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from citygate.agent.agent import Agent
 from citygate.agent.answer import DocHit
 from citygate.agent.benchmark import load_questions
+from citygate.agent.guardrails import RateLimiter
 from citygate.agent.llm import AnthropicLLM, LLMClient, OfflineLLM
 from citygate.core.contracts import DocIndex
 from citygate.core.warehouse import Warehouse
@@ -46,7 +47,10 @@ def latest_filings(warehouse: Warehouse) -> IndexedFilings | None:
     return IndexedFilings(DocIndex(chunks=chunks)) if not chunks.empty else None
 
 
-def build_agent(warehouse: Warehouse, *, live: bool = False) -> Agent:
-    """An agent over ``warehouse``. Offline it answers only its benchmark questions; ``live`` asks Claude."""
+def build_agent(warehouse: Warehouse, *, live: bool = False, rate_limiter: RateLimiter | None = None) -> Agent:
+    """An agent over ``warehouse``. Offline it answers only its benchmark questions; ``live`` asks Claude.
+
+    A server builds one agent per request, so it passes the ``rate_limiter`` that outlives them.
+    """
     llm: LLMClient = AnthropicLLM() if live else OfflineLLM(load_questions())
-    return Agent(warehouse, llm, doc_searcher=latest_filings(warehouse))
+    return Agent(warehouse, llm, doc_searcher=latest_filings(warehouse), rate_limiter=rate_limiter)

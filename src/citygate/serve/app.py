@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import duckdb
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from PIL import Image
 
+from citygate.agent.guardrails import RateLimiter
 from citygate.ask import build_agent
 from citygate.console import data
 from citygate.console.data import records
@@ -86,6 +87,7 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
     """Build the API. ``live`` lets POST /ask call Claude; ``searcher`` replaces the defect library search (tests)."""
     app = FastAPI(title="citygate")
     mode = "live" if live else "offline"
+    ask_limiter = RateLimiter()
 
     def read_warehouse() -> Iterator[Warehouse | None]:
         """A read-only warehouse for one request; None before the first run has created the file."""
@@ -185,10 +187,12 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
         return models.LineageResponse(run_id=scope.run_id, artifact_id=artifact_id, upstream=upstream)
 
     @app.post("/ask", response_model=models.AskResponse)
-    def ask(body: models.AskRequest, warehouse: OptionalWarehouse) -> models.AskResponse:
+    def ask(body: models.AskRequest, request: Request, warehouse: OptionalWarehouse) -> models.AskResponse:
         if warehouse is None:
             raise HTTPException(404, NO_RUN_HINT)
-        answer = build_agent(warehouse, live=live).ask(body.question)
+        client_address = request.client.host if request.client else "unknown"
+        agent = build_agent(warehouse, live=live, rate_limiter=ask_limiter)
+        answer = agent.ask(body.question, user_id=client_address)
         return models.AskResponse(
             question=answer.question,
             live=live,
