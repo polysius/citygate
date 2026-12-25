@@ -8,7 +8,7 @@ from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_i
 
 
 def _index(ctx) -> None:
-    ctx.input("lakehouse")  # orders the run after the build and records lineage
+    ctx.input("lakehouse")  # records lineage and fails if the build has not run; exec wires order the run
     documents = ctx.run.warehouse.query("SELECT doc_id, path FROM dim_document ORDER BY doc_id")
     filed = [
         FiledDocument(row.doc_id, ctx.run.settings.resolve(row.path).read_bytes())
