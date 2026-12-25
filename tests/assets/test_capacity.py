@@ -249,6 +249,17 @@ def test_a_turbine_predicted_to_fail_now_is_overhauled_from_the_first_day(assets
     assert first_month_with_loss(result, UNIT) == months[0]
 
 
+@pytest.mark.parametrize("predicted_rul", [0, 1, 3, 4])
+def test_an_overhaul_due_in_the_first_two_weeks_still_lasts_twenty_one_days(
+    assets, months, real_gold, predicted_rul
+):
+    result = compute(assets, months, real_gold, ruls={UNIT: predicted_rul})
+
+    by_month = lost(result, UNIT)
+    total_days = sum(by_month[m] * days_in(months, months.index(m)) for m in by_month.index)
+    assert total_days == pytest.approx(capacity.OVERHAUL_DAYS)
+
+
 # --- floods ----------------------------------------------------------------------------------------------
 
 

@@ -13,7 +13,8 @@ flood           water depth at the site of at least 1.0 m                45 days
 flood           water depth at the site of at least 0.3 m                20 days from the start of the storm month
 inspection:<c>  a finding of defect class <c> with confidence >= 0.5     REPAIR_DAYS[<c>] days from plan start
 reinspection    a finding with confidence below 0.5                      2 days from plan start
-overhaul        predicted end of life falls inside the plan year         21 days, starting 14 days before the end
+overhaul        predicted end of life falls inside the plan year         21 days, starting 14 days before the end,
+                                                                         or with the plan year if that is later
 anomaly_alert   the anomaly detector alerts                              3 days from plan start
 =============== ======================================================== ==================================
 
@@ -172,7 +173,8 @@ def _overhaul_outages(health: AssetHealth, calendar: _Calendar) -> dict[str, lis
         days_left = max(round(unit.predicted_rul_cycles * DAYS_PER_CYCLE), 1)
         end_of_life = calendar.day_of(health.as_of) + days_left
         if 0 <= end_of_life < calendar.n_days:
-            outages[unit.asset_id] = [Outage(REASON_OVERHAUL, end_of_life - OVERHAUL_LEAD_DAYS, OVERHAUL_DAYS)]
+            start = max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # work already overdue still takes all its days
+            outages[unit.asset_id] = [Outage(REASON_OVERHAUL, start, OVERHAUL_DAYS)]
     return outages
 
 
