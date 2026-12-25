@@ -133,7 +133,7 @@ def test_a_missing_real_source_fails_the_build(real_only_dir, warehouse):
     build = build_lakehouse(Settings(data_dir=real_only_dir), warehouse)
     assert not build.passed
     assert _failed_checks(build) == {("gas_monthly", "source_file")}
-    assert "gas_monthly" in alerts(build)[0]
+    assert "gas_monthly" in alerts(build, warehouse)[0]
     assert not warehouse.has_table("fct_sendout_daily")  # needs the missing source
 
 
@@ -330,7 +330,8 @@ def test_a_sensor_file_with_forty_percent_corrupted_rows_is_quarantined(data_dir
     assert "fct_sensor_readings" not in bad.gold_tables
     assert _count(warehouse, "fct_sensor_readings") == good_rows  # the last good gold is untouched
     assert _count(warehouse, "silver_rejects") == len(corrupted)
-    (text,) = alerts(bad)
+    (text,) = alerts(bad, warehouse)
+    assert "fct_sensor_readings" in text and "last good load" in text
     assert text.startswith("QUALITY ALERT: source sensor_readings")
     assert "reject_rate" in text and "40.0%" in text
     failed = warehouse.query('SELECT "check", passed FROM quality_runs WHERE batch_id = ? AND source = ?',
@@ -365,6 +366,15 @@ def test_a_rejected_day_is_a_hole_in_coverage(data_dir, settings, warehouse):
 
     assert _failed_checks(build) == {("weather_daily", "coverage")}
     assert weather.loc[day, "date"] in _check(build, "weather_daily", "coverage")["detail"]
+
+
+def test_the_alert_on_a_first_load_does_not_claim_a_last_good_load(data_dir, settings, warehouse):
+    gas = read_source(data_dir, "gas_monthly")
+    write_source(data_dir, "gas_monthly", gas[gas["month"] != "2003-02-01"])
+
+    (text,) = alerts(build_lakehouse(settings, warehouse), warehouse)
+
+    assert "no gold table" in text and "last good load" not in text
 
 
 def test_a_quarantined_file_stays_quarantined_on_a_rerun(data_dir, settings, warehouse):
