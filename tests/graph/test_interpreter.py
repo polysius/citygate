@@ -351,6 +351,41 @@ def test_a_failing_node_fails_the_run_and_says_which_node(registry, run):
     assert run_status(run) == "failed"
 
 
+def test_reading_an_action_that_has_not_run_fails_and_names_both_nodes(registry, run):
+    scene = Scene(registry)
+    reader = scene.then("test.sink")
+    late = scene.then("test.make")
+    scene.wire(late, "out", reader, "source")
+    with pytest.raises(GraphRunError) as caught:
+        scene.run(run)
+    assert (caught.value.node_id, caught.value.node_type) == (reader, "test.sink")
+    assert f"node {reader} (test.sink)" in str(caught.value)
+    assert f"node {late} (test.make)" in str(caught.value)
+    assert run_status(run) == "failed"
+
+
+def test_reading_an_action_on_the_branch_not_taken_fails(registry, run):
+    scene = Scene(registry)
+    branch = scene.then("flow.branch", condition=False)
+    skipped, reader = scene.add("test.make"), scene.add("test.sink")
+    scene.wire(branch, "true", skipped, "exec")
+    scene.wire(branch, "false", reader, "exec")
+    scene.wire(skipped, "out", reader, "source")
+    with pytest.raises(GraphRunError, match="has not run"):
+        scene.run(run)
+
+
+def test_a_pure_node_cannot_read_an_action_that_has_not_run(registry, run):
+    scene = Scene(registry)
+    log = scene.then("debug.log")
+    index_plus_one = scene.add("math.add", b=1.0)
+    loop = scene.then("flow.for_loop")
+    scene.wire(loop, "index", index_plus_one, "a")
+    scene.wire(index_plus_one, "result", log, "text")
+    with pytest.raises(GraphRunError, match=r"flow\.for_loop.*has not run"):
+        scene.run(run)
+
+
 def test_a_fail_node_ends_the_run_as_failed_with_its_message(registry, run):
     scene = Scene(registry)
     branch = scene.then("flow.branch", condition=False)
