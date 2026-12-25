@@ -15,6 +15,7 @@ from textual.widgets import DataTable, Footer, Header, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from citygate.agent.answer import Answer
+from citygate.agent.guardrails import RateLimiter
 from citygate.ask import build_agent
 from citygate.console import charts, data, theme
 from citygate.core.settings import Settings
@@ -82,6 +83,8 @@ class CitygateConsole(App):
         self.live = live
         self.requested_run_id = run_id
         self.view: data.RunView | None = None
+        # Each question builds a fresh agent, so the limiter must outlive them to count anything.
+        self.rate_limiter = RateLimiter()
 
     # --- layout ---------------------------------------------------------------------------------
 
@@ -253,7 +256,7 @@ class CitygateConsole(App):
     def ask_question(self, question: str) -> None:
         """Run the agent off the UI thread: live mode waits on the network."""
         with Warehouse(self.settings.warehouse_path, read_only=True) as warehouse:
-            answer = build_agent(warehouse, live=self.live).ask(question)
+            answer = build_agent(warehouse, live=self.live, rate_limiter=self.rate_limiter).ask(question)
         self.call_from_thread(self.show_answer, answer)
 
     def show_answer(self, answer: Answer) -> None:
