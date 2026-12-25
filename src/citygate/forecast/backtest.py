@@ -6,7 +6,8 @@ and the day-of-year normal after it (``series.known_weather``). No archive of we
 available, so not even the next day's temperature counts as known; standing actual temperatures in
 for one would score every model on perfect foresight. The normals come from the fold's training
 slice, the one history that precedes all of the fold's origins. MASE uses the 7-day seasonal-naive
-error on the fold's training slice as its scale. Intervals are split-conformal: half-widths from calibration residuals, scored on test days.
+error on the fold's training slice as its scale. Intervals are split-conformal: half-widths from
+calibration residuals, scored on test days.
 
 Two more scores are reported beside it.
 
