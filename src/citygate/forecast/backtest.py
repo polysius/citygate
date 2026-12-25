@@ -1,8 +1,26 @@
 """Rolling-origin backtest of every forecaster at several horizons.
 
 For a horizon ``h`` each test day is forecast from the origin ``h`` days earlier, so every model is
-scored on the same targets. MASE uses the 7-day seasonal-naive error on the fold's training slice as
-its scale. Intervals are split-conformal: half-widths from calibration residuals, scored on test days.
+scored on the same targets, and sees the weather it would have had then: observed up to the origin
+and the day-of-year normal after it (``series.known_weather``). No archive of weather forecasts is
+available, so not even the next day's temperature counts as known; standing actual temperatures in
+for one would score every model on perfect foresight. The normals come from the fold's training
+slice, the one history that precedes all of the fold's origins. MASE uses the 7-day seasonal-naive
+error on the fold's training slice as its scale. Intervals are split-conformal: half-widths from
+calibration residuals, scored on test days.
+
+Two more scores are reported beside it.
+
+``mase_known_weather`` is a diagnostic: the same forecasts handed the actual temperatures of the
+target days. It says how well a model turns weather into demand, never how well it forecasts, so it
+plays no part in choosing the champion. Demand scenarios supply their own weather and do use it.
+
+``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
+utility nominates the month's supply, and compares the sum with the real published monthly total.
+Daily send-out is a monthly total spread over its days by HDD, so a daily score partly measures
+that construction, and an origin inside a month sees send-out already scaled by the rest of the
+month. A month's days sum to the published figure exactly and its eve is a month boundary, so this
+score depends on neither.
 """
 
 from __future__ import annotations
@@ -15,7 +33,8 @@ import pandas as pd
 
 from citygate.forecast.conformal import conformal_halfwidths
 from citygate.forecast.metrics import interval_coverage, mase, mase_scale
-from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster
+from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster, predict_path
+from citygate.forecast.series import known_weather
 from citygate.forecast.splits import Fold, generate_folds
 
 HORIZONS = (1, 7, 30)
@@ -31,6 +50,7 @@ ModelFactory = Callable[[], Forecaster]
 class BacktestResult:
     scores: pd.DataFrame  # BACKTEST_COLUMNS of the Forecast artifact
     predictions: pd.DataFrame  # one row per model, horizon and test day
+    months: pd.DataFrame  # one row per model and month forecast from its eve
     folds: list[Fold]
 
 
@@ -51,23 +71,50 @@ def calibration_halfwidths(
 
 
 def _score_fold(
-    factory: ModelFactory, fold: Fold, sendout: pd.Series, hdd: pd.Series, horizons: Sequence[int],
-) -> list[dict]:
-    train = sendout.iloc[: fold.fit_end + 1]
-    model = factory().fit(train, hdd.reindex(train.index))
-    scale = mase_scale(train.to_numpy(), SEASONAL_PERIOD_DAYS)
+    model: Forecaster, fold: Fold, sendout: pd.Series, hdd: pd.Series, outlook: pd.Series, horizons: Sequence[int],
+) -> list[pd.DataFrame]:
+    """The fitted model's test-day forecasts, one frame per horizon."""
+    scale = mase_scale(sendout.iloc[: fold.fit_end + 1].to_numpy(), SEASONAL_PERIOD_DAYS)
     calibration = sendout.index[fold.calibration_start : fold.train_end + 1]
-    widths = calibration_halfwidths(model, sendout, hdd, calibration, horizons, (LEVEL,))[LEVEL]
+    widths = calibration_halfwidths(model, sendout, outlook, calibration, horizons, (LEVEL,))[LEVEL]
     targets = sendout.index[fold.test_start : fold.test_end]
-    rows = []
+    frames = []
     for horizon in horizons:
-        point = model.predict_batch(sendout, hdd, targets - pd.Timedelta(days=horizon), horizon)
-        rows.append({
+        origins = targets - pd.Timedelta(days=horizon)
+        point = model.predict_batch(sendout, outlook, origins, horizon)
+        frames.append(pd.DataFrame({
             "model": model.name, "horizon_days": horizon, "fold": fold.fold_id, "target_date": targets,
             "actual": sendout.reindex(targets).to_numpy(), "point": point,
+            "point_known_weather": model.predict_batch(sendout, hdd, origins, horizon),
+            "lower_80": point * (1 - widths[horizon]), "upper_80": point * (1 + widths[horizon]),
             "relative_halfwidth_80": widths[horizon], "scale": scale,
+        }))
+    return frames
+
+
+def _months_starting_in_test(fold: Fold, sendout: pd.Series) -> list[pd.DatetimeIndex]:
+    """The days of every whole month that starts inside the fold's test window.
+
+    A month may run on past the window: the model never saw those days either.
+    """
+    targets = sendout.index[fold.test_start : fold.test_end]
+    months = []
+    for start in targets[targets.is_month_start]:
+        days = pd.date_range(start, start + pd.offsets.MonthEnd(0))
+        if days[-1] <= sendout.index[-1]:
+            months.append(days)
+    return months
+
+
+def _score_months(model: Forecaster, fold: Fold, sendout: pd.Series, outlook: pd.Series) -> pd.DataFrame:
+    rows = []
+    for days in _months_starting_in_test(fold, sendout):
+        eve = days[0] - pd.Timedelta(days=1)
+        rows.append({
+            "model": model.name, "month": days[0], "actual": float(sendout[days].sum()),
+            "point": float(predict_path(model, sendout, outlook, eve, len(days)).sum()),
         })
-    return rows
+    return pd.DataFrame(rows)
 
 
 def run_backtest(
@@ -75,35 +122,44 @@ def run_backtest(
     horizons: Sequence[int] = HORIZONS, n_folds: int = N_FOLDS, test_days: int = TEST_DAYS,
     calibration_days: int = CALIBRATION_DAYS,
 ) -> BacktestResult:
+    """``hdd`` is observed weather covering ``sendout``; the backtest hides what each origin could not know."""
     folds = generate_folds(
         len(sendout), n_folds, test_days // n_folds, purge_size=max(horizons), calibration_size=calibration_days
     )
-    frames, fold_scores = [], []
+    predictions, months = [], []
     for factory in factories:
         for fold in folds:
-            for row in _score_fold(factory, fold, sendout, hdd, horizons):
-                frame = pd.DataFrame(row)
-                frame["lower_80"] = frame["point"] * (1 - frame["relative_halfwidth_80"])
-                frame["upper_80"] = frame["point"] * (1 + frame["relative_halfwidth_80"])
-                frames.append(frame)
-                fold_scores.append({
-                    "model": row["model"], "horizon_days": row["horizon_days"],
-                    "mase": mase(frame["actual"].to_numpy(), frame["point"].to_numpy(), row["scale"]),
-                })
-    predictions = pd.concat(frames, ignore_index=True)
-    return BacktestResult(_summarise(predictions, pd.DataFrame(fold_scores)), predictions, folds)
+            train = sendout.iloc[: fold.fit_end + 1]
+            model = factory().fit(train, hdd.reindex(train.index))
+            # Models read weather only at target days, all of which follow the training slice.
+            outlook = known_weather(hdd[: train.index[-1]], sendout.index[-1])
+            predictions += _score_fold(model, fold, sendout, hdd, outlook, horizons)
+            months.append(_score_months(model, fold, sendout, outlook))
+    predictions = pd.concat(predictions, ignore_index=True)
+    months = pd.concat(months, ignore_index=True)
+    return BacktestResult(_summarise(predictions, months), predictions, months, folds)
 
 
-def _summarise(predictions: pd.DataFrame, fold_scores: pd.DataFrame) -> pd.DataFrame:
-    """One row per model and horizon: mean MASE over folds and pooled 80 percent coverage."""
+def _mean_fold_mase(rows: pd.DataFrame, column: str) -> float:
+    folds = rows.groupby("fold")
+    return float(np.mean([
+        mase(fold["actual"].to_numpy(), fold[column].to_numpy(), fold["scale"].iloc[0]) for _, fold in folds
+    ]))
+
+
+def _summarise(predictions: pd.DataFrame, months: pd.DataFrame) -> pd.DataFrame:
+    """One row per model and horizon; the month-ahead score is per model, so it repeats across horizons."""
+    month_error = (months["point"] - months["actual"]).abs() / months["actual"]
+    month_ahead_mape = month_error.groupby(months["model"]).mean()
     rows = []
     for (model, horizon), group in predictions.groupby(["model", "horizon_days"], sort=False):
-        mases = fold_scores[(fold_scores["model"] == model) & (fold_scores["horizon_days"] == horizon)]["mase"]
         rows.append({
-            "model": model, "horizon_days": horizon, "mase": float(mases.mean()),
+            "model": model, "horizon_days": horizon, "mase": _mean_fold_mase(group, "point"),
             "coverage_80": interval_coverage(
                 group["actual"].to_numpy(), group["lower_80"].to_numpy(), group["upper_80"].to_numpy()
             ),
-            "folds": len(mases),
+            "folds": group["fold"].nunique(),
+            "mase_known_weather": _mean_fold_mase(group, "point_known_weather"),
+            "month_ahead_mape": float(month_ahead_mape[model]),
         })
     return pd.DataFrame(rows)
