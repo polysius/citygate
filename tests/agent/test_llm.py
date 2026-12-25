@@ -191,6 +191,38 @@ def test_a_near_paraphrase_still_finds_its_benchmark_question(offline):
     assert "Matched benchmark question q21" in reply.rationale
 
 
+# A bag-of-words similarity score cannot tell these from the stored question they resemble.
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which plan month has the lowest nomination?",
+        "What was the coldest day in 2023?",
+        "What was the total commercial send-out in January 2025?",
+        "Which supply strategy has the highest expected cost?",
+        "Which month of the plan does not have the highest nomination?",
+        "How many compressor units are in alert?",
+    ],
+)
+def test_a_question_that_means_something_else_is_declined(offline, question):
+    reply = draft(offline, question)
+    assert reply.sql == ""
+    assert "No stored question matches" in reply.rationale
+
+
+@pytest.mark.parametrize(
+    ("question", "stored_id"),
+    [
+        ("which month of the plan has the BIGGEST nomination", "q21"),
+        ("Please tell me the coldest day in 2024.", "q02"),
+        ("In 2024, what was the coldest day?", "q02"),
+        ("Which compressor unit is in alert?", "q26"),
+        ("What was the total residential sendout in January 2025?", "q01"),
+    ],
+)
+def test_a_reworded_question_with_the_same_meaning_still_matches(offline, question, stored_id):
+    assert f"Matched benchmark question {stored_id}" in draft(offline, question).rationale
+
+
 def test_the_offline_client_cannot_repair(offline):
     request = SqlRequest(
         question=load_questions()[0].question, system="", user="", previous_sql="SELECT 1", error="boom"
