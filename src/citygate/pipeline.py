@@ -96,8 +96,8 @@ def build_decision_cycle(registry: NodeRegistry) -> Graph:
     graph.connect(registry, lakehouse, "then", gate, "exec")
     graph.connect(registry, lakehouse, "passed", gate, "condition")
 
-    failed = graph.add_node("debug.log", 4 * COLUMN_WIDTH, 200)
-    graph.set_input(registry, failed, "text", "Quality gate failed: the plan was not run. See quality_runs.")
+    failed = graph.add_node("flow.fail", 4 * COLUMN_WIDTH, 200)
+    graph.set_input(registry, failed, "message", "Quality gate failed: the plan was not run. See quality_runs.")
     graph.connect(registry, gate, "false", failed, "exec")
 
     ids: dict[str, int] = {}

@@ -351,6 +351,17 @@ def test_a_failing_node_fails_the_run_and_says_which_node(registry, run):
     assert run_status(run) == "failed"
 
 
+def test_a_fail_node_ends_the_run_as_failed_with_its_message(registry, run):
+    scene = Scene(registry)
+    branch = scene.then("flow.branch", condition=False)
+    failing = scene.add("flow.fail", message="the gate stayed shut")
+    scene.wire(branch, "false", failing, "exec")
+    with pytest.raises(GraphRunError, match="the gate stayed shut") as caught:
+        scene.run(run)
+    assert (caught.value.node_id, caught.value.node_type) == (failing, "flow.fail")
+    assert run_status(run) == "failed"
+
+
 def test_a_failure_inside_a_branch_names_the_innermost_node(registry, run):
     scene = Scene(registry)
     branch = scene.then("flow.branch", condition=True)

@@ -381,7 +381,7 @@ class Interpreter:
     def _stop(self, reason: str, node: Node) -> None:
         if not self.stopped:
             self.stopped = True
-            self._stop_reason = reason
+            self._stop_reason = f"node {node.id} ({node.type}): {reason}"
             self._stop_node = node
 
 

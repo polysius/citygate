@@ -58,12 +58,20 @@ def _action(
 # --- Events and flow ---------------------------------------------------------------------------
 
 
+class RunFailed(Exception):
+    """Raised by ``flow.fail``: the graph itself decided that this run did not succeed."""
+
+
 def _noop(ctx: NodeContext) -> None:
     return None
 
 
 def _branch(ctx: NodeContext) -> None:
     ctx.execute("true" if ctx.input("condition") else "false")
+
+
+def _fail(ctx: NodeContext) -> None:
+    raise RunFailed(str(ctx.input("message")))
 
 
 def _sequence(ctx: NodeContext) -> None:
@@ -91,6 +99,10 @@ def _flow_nodes() -> list[NodeDescription]:
             "flow.branch", "Branch", "Flow", "Goes on from True or from False, depending on the condition.",
             (pin("condition", "bool"),), (exec_out("true"), exec_out("false")), _branch,
             continues_automatically=False,
+        ),
+        _action(
+            "flow.fail", "Fail run", "Flow", "Ends the run as failed, with the message saying why.",
+            (pin("message", "string", "The run failed."),), (), _fail,
         ),
         _action(
             "flow.sequence", "Sequence", "Flow", "Runs what follows each output, one after the other, from the first.",
