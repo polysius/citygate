@@ -11,14 +11,10 @@ import re
 import pandas as pd
 
 from citygate.core.contracts import Citation, SupplyTerms
+from citygate.docs.chunking import CELL_SEPARATOR
 from citygate.docs.terms import FILED_TERM_WORDING, RESOURCES_SECTION, SUPPLY_PLAN_DOC_ID
 
-CELL_SEPARATOR = " | "  # how chunking.table_to_text joins the cells of a table row
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
-
-# Units that change the number. Every other unit is descriptive: the value already is in the
-# unit SupplyTerms uses.
-UNIT_SCALE = {"%": 0.01, "percent": 0.01, "bcf": 1_000.0}
 
 
 class SupplyTermsError(ValueError):
@@ -33,14 +29,18 @@ TERM_BY_LABEL = {_normalize(label): term for term, (label, _) in FILED_TERM_WORD
 
 
 def parse_value(term: str, cell: str, unit: str) -> float:
-    """A number as filed ("32,500", "$0.15", "30%") in the unit SupplyTerms uses."""
-    number = cell.replace(",", "").replace("$", "").replace("%", "").strip()
+    """A number as filed, such as "32,500".
+
+    The unit must be the one SupplyTerms uses. A value restated in another unit is rejected,
+    because reading it unconverted would silently change the plan.
+    """
+    _, expected_unit = FILED_TERM_WORDING[term]
+    if unit != expected_unit:
+        raise SupplyTermsError(f"supply term {term!r} is filed in {unit!r}, not {expected_unit!r}")
+    number = cell.replace(",", "")
     if not NUMBER_RE.fullmatch(number):
         raise SupplyTermsError(f"supply term {term!r} has unparseable value {cell!r}")
-    scale = UNIT_SCALE.get(unit.strip().lower(), 1.0)
-    if "%" in cell:
-        scale = UNIT_SCALE["%"]
-    return float(number) * scale
+    return float(number)
 
 
 def read_supply_terms(chunks: pd.DataFrame) -> SupplyTerms:

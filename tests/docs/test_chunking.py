@@ -1,19 +1,9 @@
-from citygate.docs.chunking import chunk_by_section, chunk_fixed
+from citygate.docs.chunking import chunk_by_section
 from citygate.docs.parser import Block
 
 
 def text(page: int, section: str, content: str) -> Block:
     return Block("text", page, section, text=content)
-
-
-def test_fixed_chunks_run_across_section_boundaries():
-    blocks = [text(1, "Item 1", "Business overview."), text(2, "Item 1A", "Risk overview.")]
-
-    chunks = chunk_fixed("DOC", blocks)
-
-    assert len(chunks) == 1
-    assert chunks[0].text == "Business overview.\nRisk overview."
-    assert (chunks[0].first_page, chunks[0].last_page) == (1, 2)
 
 
 def test_section_chunks_stop_at_each_section_boundary():
@@ -41,12 +31,6 @@ def test_section_chunks_keep_a_table_apart_from_the_text_around_it():
     ]
 
 
-def test_fixed_chunks_include_tables_as_text():
-    blocks = [text(3, "Item 8", "Statement"), Block("table", 3, "Item 8", rows=[["Sales", "1"]])]
-
-    assert chunk_fixed("DOC", blocks)[0].text == "Statement\nSales | 1"
-
-
 def test_chunks_stay_within_the_target_and_keep_the_page_span():
     blocks = [text(page, "Item 7", "word " * 30) for page in (4, 5, 6)]  # 150 characters each
 
@@ -59,7 +43,7 @@ def test_chunks_stay_within_the_target_and_keep_the_page_span():
 def test_an_oversized_block_is_split_without_cutting_words():
     block = text(7, "Item 7", " ".join(f"word{n}" for n in range(100)))
 
-    chunks = chunk_fixed("DOC", [block], target=100)
+    chunks = chunk_by_section("DOC", [block], target=100)
 
     assert len(chunks) > 1
     assert all(len(c.text) <= 100 for c in chunks)
@@ -68,17 +52,15 @@ def test_an_oversized_block_is_split_without_cutting_words():
 
 
 def test_a_long_unbroken_string_is_still_cut_to_the_target():
-    chunks = chunk_fixed("DOC", [text(1, "Item 1", "x" * 250)], target=100)
+    chunks = chunk_by_section("DOC", [text(1, "Item 1", "x" * 250)], target=100)
 
     assert [len(c.text) for c in chunks] == [100, 100, 50]
 
 
-def test_chunk_ids_are_numbered_per_document_and_spans_can_be_queried():
+def test_chunk_ids_are_numbered_per_document():
     chunks = chunk_by_section("DOC", [text(1, "A", "one"), text(2, "B", "two")])
 
     assert [c.chunk_id for c in chunks] == ["DOC#0", "DOC#1"]
-    assert chunks[0].spans_page(1)
-    assert not chunks[0].spans_page(2)
 
 
 def test_a_long_table_is_cut_between_rows():
@@ -92,4 +74,4 @@ def test_a_long_table_is_cut_between_rows():
 
 
 def test_empty_blocks_make_no_chunks():
-    assert chunk_fixed("DOC", [text(1, "A", "   ")]) == []
+    assert chunk_by_section("DOC", [text(1, "A", "   ")]) == []

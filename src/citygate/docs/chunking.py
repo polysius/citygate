@@ -1,22 +1,15 @@
 """Split parsed filings into chunks for retrieval.
 
-Two strategies share one size target, so a comparison between them is fair:
-
-- `fixed`: walks the blocks in document order and cuts a chunk whenever the target size is
-  reached. It ignores sections and treats tables like any other text.
-- `section`: never lets a chunk cross an Item or Part boundary, and keeps each table in chunks of
-  its own.
-
-A chunk remembers the pages it spans, so an answer built from it can cite a page.
+A chunk never crosses an Item or Part boundary, and each table is kept in chunks of its own. A
+chunk remembers the pages it spans, so an answer built from it can cite a page.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 
-from citygate.docs.context import table_to_text
 from citygate.docs.parser import Block
 
 TARGET_CHARACTERS = 1_500
+CELL_SEPARATOR = " | "  # between the cells of a table row in a chunk's text
 
 
 @dataclass(frozen=True)
@@ -27,9 +20,6 @@ class Chunk:
     first_page: int
     last_page: int
     text: str
-
-    def spans_page(self, page: int) -> bool:
-        return self.first_page <= page <= self.last_page
 
 
 @dataclass
@@ -42,33 +32,26 @@ class Piece:
     is_table: bool
 
 
-def block_text(block: Block) -> str:
-    return table_to_text(block) if block.kind == "table" else block.text
-
-
-def chunk_fixed(document: str, blocks: list[Block], target: int = TARGET_CHARACTERS) -> list[Chunk]:
-    pieces = _pieces(blocks, target)
-    return _pack(document, pieces, target, starts_new_chunk=lambda previous, piece: False)
+def table_to_text(block: Block) -> str:
+    """Join cells with the separator and keep empty cells, so values stay under their headers."""
+    return "\n".join(CELL_SEPARATOR.join(row).rstrip(" |") for row in block.rows)
 
 
 def chunk_by_section(
     document: str, blocks: list[Block], target: int = TARGET_CHARACTERS
 ) -> list[Chunk]:
-    def starts_new_chunk(previous: Piece, piece: Piece) -> bool:
-        return (
-            piece.section != previous.section or piece.is_table or previous.is_table
-        )  # a table is never joined to the text next to it
-
-    return _pack(document, _pieces(blocks, target), target, starts_new_chunk)
+    return _pack(document, _pieces(blocks, target), target)
 
 
-STRATEGIES = {"fixed": chunk_fixed, "section": chunk_by_section}
+def _starts_new_chunk(previous: Piece, piece: Piece) -> bool:
+    """A new section starts a new chunk, and a table is never joined to the text next to it."""
+    return piece.section != previous.section or piece.is_table or previous.is_table
 
 
 def _pieces(blocks: list[Block], target: int) -> list[Piece]:
     pieces = []
     for block in blocks:
-        text = block_text(block).strip()
+        text = (table_to_text(block) if block.kind == "table" else block.text).strip()
         for part in _split(text, target):
             pieces.append(Piece(part, block.page, block.section, block.kind == "table"))
     return pieces
@@ -92,17 +75,12 @@ def _split(text: str, target: int) -> list[str]:
     return [*parts, text] if text else parts
 
 
-def _pack(
-    document: str,
-    pieces: list[Piece],
-    target: int,
-    starts_new_chunk: Callable[[Piece, Piece], bool],
-) -> list[Chunk]:
+def _pack(document: str, pieces: list[Piece], target: int) -> list[Chunk]:
     groups: list[list[Piece]] = []
     size = 0
     for piece in pieces:
         too_big = size + len(piece.text) > target
-        if not groups or too_big or starts_new_chunk(groups[-1][-1], piece):
+        if not groups or too_big or _starts_new_chunk(groups[-1][-1], piece):
             groups.append([])
             size = 0
         groups[-1].append(piece)

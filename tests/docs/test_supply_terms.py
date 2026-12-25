@@ -33,7 +33,7 @@ def test_every_citation_points_at_the_page_that_holds_the_table(settings, filed_
     terms = read_supply_terms(filed_index.chunks)
 
     plan = parse_filing((settings.resolve(PLAN_PATH)).read_bytes())
-    table_page = plan.of_kind("table")[0].page
+    table_page = next(block.page for block in plan if block.kind == "table")
     assert table_page >= 3
     assert {c.page for c in terms.citations.values()} == {table_page}
     assert all(c.doc_id == "gas-supply-plan" for c in terms.citations.values())
@@ -67,19 +67,15 @@ def test_an_unparseable_value_raises_an_error_naming_the_term(settings):
         read_supply_terms(index_filings(settings).chunks)
 
 
-def test_units_that_change_the_number_are_applied(settings):
+def test_a_value_restated_in_another_unit_is_rejected(settings):
     generate(settings)
+    edit_plan(
+        settings,
+        lambda html: html.replace("<td>28,300</td><td>MMcf</td>", "<td>28.3</td><td>Bcf</td>"),
+    )
 
-    def restate(html: str) -> str:
-        html = html.replace("<td>28,300</td><td>MMcf</td>", "<td>28.3</td><td>Bcf</td>")
-        return html.replace("<td>0.3</td>", "<td>30%</td>")
-
-    edit_plan(settings, restate)
-
-    terms = read_supply_terms(index_filings(settings).chunks)
-
-    assert terms["storage_capacity_mmcf"] == pytest.approx(28_300.0)
-    assert terms["pipeline_min_take_fraction"] == pytest.approx(0.3)
+    with pytest.raises(SupplyTermsError, match=r"storage_capacity_mmcf.*'Bcf', not 'MMcf'"):
+        read_supply_terms(index_filings(settings).chunks)
 
 
 def test_a_table_outside_the_contracted_resources_section_is_ignored(settings):

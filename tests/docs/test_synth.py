@@ -8,8 +8,8 @@ from citygate.docs.synth import REPAIR_INTERVAL_DAYS, generate
 from citygate.world.fleet import FILED_SUPPLY_TERMS
 
 
-def read_html(settings, doc_id: str) -> str:
-    return (settings.synthetic_dir / "docs" / "files" / f"{doc_id}.html").read_text(encoding="utf-8")
+def read_html(settings, doc_id: str) -> bytes:
+    return (settings.synthetic_dir / "docs" / "files" / f"{doc_id}.html").read_bytes()
 
 
 def test_the_documents_table_has_the_catalog_columns_and_four_filings(settings):
@@ -35,12 +35,12 @@ def test_generating_twice_writes_the_same_bytes(tmp_path):
 def test_the_supply_terms_table_is_on_a_page_of_its_own_after_the_opening_pages(settings):
     generate(settings)
 
-    document = parse_filing(read_html(settings, "gas-supply-plan"))
+    blocks = parse_filing(read_html(settings, "gas-supply-plan"))
 
-    table = document.of_kind("table")[0]
+    table = next(b for b in blocks if b.kind == "table")
     assert table.page == 4
-    assert {b.page for b in document.blocks if b.page == table.page and b.kind != "table"} == {4}
-    assert [b.text for b in document.blocks if b.page == 4 and b.kind == "heading"] == [
+    assert {b.page for b in blocks if b.page == table.page and b.kind != "table"} == {4}
+    assert [b.text for b in blocks if b.page == 4 and b.kind == "heading"] == [
         "Item 3. Contracted resources"
     ]
     assert len(table.rows) == len(FILED_SUPPLY_TERMS) + 1  # the header row
@@ -49,7 +49,7 @@ def test_the_supply_terms_table_is_on_a_page_of_its_own_after_the_opening_pages(
 def test_the_plan_flags_the_estuary_plant_as_low_ground(settings):
     generate(settings)
 
-    text = " ".join(b.text for b in parse_filing(read_html(settings, "gas-supply-plan")).blocks)
+    text = " ".join(b.text for b in parse_filing(read_html(settings, "gas-supply-plan")))
 
     assert "(LNG-A) sits on low ground near the coast" in text
 
@@ -57,7 +57,7 @@ def test_the_plan_flags_the_estuary_plant_as_low_ground(settings):
 def test_the_inspection_standard_states_each_repair_interval_in_prose(settings):
     generate(settings)
 
-    text = " ".join(b.text for b in parse_filing(read_html(settings, "inspection-standard")).blocks)
+    text = " ".join(b.text for b in parse_filing(read_html(settings, "inspection-standard")))
 
     assert set(REPAIR_INTERVAL_DAYS) == set(DEFECT_CLASSES)
     assert REPAIR_INTERVAL_DAYS == {
