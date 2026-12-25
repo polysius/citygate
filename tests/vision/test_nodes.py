@@ -28,7 +28,7 @@ def test_the_node_has_the_pins_the_graph_expects(description):
     assert description.outputs[1].type == "InspectionFindings"
 
 
-def test_findings_cover_every_photo_and_report_both_embedders(description, vision_run):
+def test_findings_cover_every_photo_and_report_the_default_and_both_baselines(description, vision_run):
     findings = inspect(description, vision_run)
 
     assert isinstance(findings, InspectionFindings)
@@ -36,8 +36,11 @@ def test_findings_cover_every_photo_and_report_both_embedders(description, visio
     assert sorted(findings.frame["image_id"]) == sorted(inspections["image_id"])
     assert set(findings.frame["predicted_class"]) <= set(DEFECT_CLASSES)
     assert findings.frame["confidence"].between(0, 1).all()
-    assert findings.metrics["embedder"].tolist() == ["handcrafted", "raw_pixel"]
-    assert findings.metrics["recall_at_1"].iloc[0] > findings.metrics["recall_at_1"].iloc[1]
+    assert findings.metrics["embedder"].tolist() == ["handcrafted", "raw_pixel", "colour_histogram"]
+    recall = findings.metrics.set_index("embedder")["recall_at_1"]
+    # The colour histogram is the fair comparison: it knows nothing about the photos and still does far
+    # better than raw pixels.
+    assert recall["handcrafted"] > recall["colour_histogram"] > recall["raw_pixel"] + 0.2
     assert "art_inspection_findings" in vision_run.warehouse.tables()
 
 
