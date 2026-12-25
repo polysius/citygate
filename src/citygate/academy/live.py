@@ -112,20 +112,30 @@ def peak_nomination_month(warehouse: Warehouse) -> ChoiceExercise | None:
     )
 
 
+OUT_OF_SAMPLE_SUFFIX = "_out_of_sample"  # how the supply plan names its held-out scores
+
+
 @generator("cheapest_strategy")
 def cheapest_strategy(warehouse: Warehouse) -> ChoiceExercise | None:
     strategies = latest_run_rows(warehouse, "art_plan_strategies")
     if strategies is None:
         return None
+    # The optimised plan beats any fixed plan on the weather years it was fitted to, so ask about the
+    # years it was not fitted to whenever the run scored them. Older runs have in-sample rows only.
+    held_out = strategies["strategy"].str.endswith(OUT_OF_SAMPLE_SUFFIX)
+    if held_out.any():
+        strategies = strategies[held_out]
+        strategies = strategies.assign(strategy=strategies["strategy"].str.removesuffix(OUT_OF_SAMPLE_SUFFIX))
+        prompt = "Scored on weather years it was not fitted to, which supply strategy has the lowest expected cost?"
+    else:
+        prompt = "Which supply strategy has the lowest expected cost over the weather scenarios?"
     ranked = strategies.dropna(subset=["expected_cost_musd"]).sort_values(["expected_cost_musd", "strategy"])
     if not _single_leader(ranked["expected_cost_musd"]):
         return None
     names = list(ranked["strategy"])
     cost = ranked.iloc[0]["expected_cost_musd"]
     return _question(
-        "cheapest_strategy",
-        "Which supply strategy has the lowest expected cost over the weather scenarios?",
-        names[0], names[1:],
+        "cheapest_strategy", prompt, names[0], names[1:],
         f"{names[0]} costs {cost:,.1f} $M in expectation, less than each other strategy compared.",
     )
 
