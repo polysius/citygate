@@ -6,7 +6,7 @@ Assumptions, all of them:
    over their top 3 recommended offers, times ``uptake_scale`` (a what-if knob, 1.0 = as modelled).
 2. The customer sample is scaled to the population by the latest residential customer count in
    ``dim_customer_counts`` divided by the sample's residential customer count.
-3. Enrolments arrive evenly over the first six plan months.
+3. Enrolments arrive evenly over the twelve plan months, the period ``enroll_probability`` covers.
 4. An enrolment saves its offer's ``annual_therm_savings`` per year from its enrolment month on. The month
    of enrolment counts in full.
 5. A year's savings are spread over the twelve plan months in proportion to normal-year heating degree
@@ -28,7 +28,6 @@ from citygate.recsys.domain import RESIDENTIAL
 
 THERMS_PER_MMCF = 10_370.0
 TOP_OFFERS = 3
-ENROLMENT_MONTHS = 6
 
 
 def normal_year_hdd(weather: pd.DataFrame) -> np.ndarray:
@@ -68,8 +67,7 @@ def demand_reduction(
     by_category: pd.DataFrame, population_scale: float, months: tuple[date, ...], weights: np.ndarray
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Monthly reduction in MMcf, and detail rows (month, offer_category, expected_enrollments, reduction_mmcf)."""
-    arrivals = np.zeros(MONTHS_PER_PLAN)
-    arrivals[:ENROLMENT_MONTHS] = 1.0 / ENROLMENT_MONTHS
+    arrivals = np.full(MONTHS_PER_PLAN, 1.0 / MONTHS_PER_PLAN)
     in_force = np.cumsum(arrivals)  # share of a category's enrolments active in each month
     rows = []
     for category in by_category.itertuples():
