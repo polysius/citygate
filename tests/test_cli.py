@@ -6,6 +6,7 @@ import pytest
 
 from citygate import cli
 from citygate.core.settings import Settings
+from citygate.core.warehouse import Warehouse
 
 REAL_DIR = Settings.from_env().real_dir
 
@@ -31,3 +32,17 @@ def test_commands_that_read_a_run_ask_for_one_first(fresh_data, capsys, argv):
 def test_a_bad_what_if_variable_is_a_usage_error(fresh_data, capsys, assignment, message):
     assert cli.main(["run", "--set", assignment]) == 2
     assert message in capsys.readouterr().out
+
+
+def test_a_run_stopped_by_the_quality_gate_fails(fresh_data, capsys):
+    monthly = fresh_data / "real" / "ma_gas_monthly.csv"
+    lines = monthly.read_text().splitlines(keepends=True)
+    monthly.write_text("".join(line for line in lines if not line.startswith("2015-03")))
+
+    assert cli.main(["run"]) == 1
+
+    output = " ".join(capsys.readouterr().out.split())  # the console wraps long lines
+    assert "QUALITY ALERT: source gas_monthly" in output
+    assert "Quality gate failed" in output
+    with Warehouse(Settings.from_env().warehouse_path, read_only=True) as warehouse:
+        assert warehouse.query("SELECT status FROM runs")["status"].tolist() == ["failed"]

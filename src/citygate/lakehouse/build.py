@@ -237,11 +237,12 @@ def build_lakehouse(
     )
 
 
-def alerts(build: LakehouseBuild) -> list[str]:
+def alerts(build: LakehouseBuild, warehouse: Warehouse) -> list[str]:
     """One formatted alert for each source that failed a check in ``build``, for the run log."""
     texts = []
     for source, rows in build.checks.groupby("source", sort=False):
         results = [CheckResult(r.check, bool(r.passed), r.detail) for r in rows.itertuples()]
         if not all(r.passed for r in results):
-            texts.append(format_alert(str(source), build.batch_id, results))
+            kept = [s.table for s in GOLD_SPECS if source in s.inputs and warehouse.has_table(s.table)]
+            texts.append(format_alert(str(source), build.batch_id, results, kept_gold=kept))
     return texts

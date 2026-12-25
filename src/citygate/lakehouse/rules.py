@@ -3,7 +3,8 @@
 Ported from lakehouse-pipeline's silver/rules.py: typed columns, reject rules that each carry a
 reason, and code-to-label maps. One ``SourceRules`` per catalog source. A row is rejected with the
 first reason that applies: a required column that is empty or not of its type, then the source's own
-rules in order, then a repeated key.
+rules in order, then a repeated key. Only rows that pass the other rules compete for a key, and the
+first of them wins.
 
 Conditions are DuckDB SQL over the typed silver column names and are true when the row is bad.
 """
@@ -49,7 +50,7 @@ class SourceRules:
     source: str
     types: dict[str, str]  # column -> key of SQL_TYPES, in catalog order
     required: tuple[str, ...]
-    key: tuple[str, ...] = ()  # columns that identify a row; a repeat is rejected
+    key: tuple[str, ...] = ()  # columns that identify a row; a repeat of a valid row is rejected
     reject_rules: tuple[RejectRule, ...] = ()
     path_columns: tuple[str, ...] = ()  # columns whose file must exist under the data directory
     period_column: str | None = None  # the date or year column of a time series

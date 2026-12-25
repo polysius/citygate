@@ -99,13 +99,20 @@ def test_alert_names_every_failed_check_and_the_quarantine():
         CheckResult("coverage", False, "2 daily periods missing"),
         CheckResult("reject_rate", False, "400 of 1,000 rows rejected"),
     ]
-    text = format_alert("weather_daily", "b1", checks)
+    text = format_alert("weather_daily", "b1", checks, kept_gold=["fct_weather_daily"])
     assert "weather_daily" in text and "b1" in text
     assert "failed 2 of 3 checks" in text
     assert "FAILED coverage: 2 daily periods missing" in text
     assert "FAILED reject_rate" in text
     assert "row_count" not in text
     assert "quarantined" in text
+    assert "fct_weather_daily" in text and "last good load" in text
+
+
+def test_alert_for_a_source_with_no_gold_does_not_claim_a_last_good_load():
+    text = format_alert("weather_daily", "b1", [CheckResult("coverage", False, "gap")], kept_gold=[])
+    assert "quarantined" in text
+    assert "no gold table" in text and "last good load" not in text
 
 
 @pytest.mark.parametrize("rules", list(RULES.values()), ids=list(RULES))

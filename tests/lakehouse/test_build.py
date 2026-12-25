@@ -133,7 +133,7 @@ def test_a_missing_real_source_fails_the_build(real_only_dir, warehouse):
     build = build_lakehouse(Settings(data_dir=real_only_dir), warehouse)
     assert not build.passed
     assert _failed_checks(build) == {("gas_monthly", "source_file")}
-    assert "gas_monthly" in alerts(build)[0]
+    assert "gas_monthly" in alerts(build, warehouse)[0]
     assert not warehouse.has_table("fct_sendout_daily")  # needs the missing source
 
 
@@ -216,11 +216,13 @@ def test_an_unreadable_file_leaves_the_earlier_bronze_alone(settings, data_dir, 
 
 
 def test_planted_bad_rows_land_in_rejects_with_a_reason_and_not_in_gold(data_dir, settings, warehouse):
+    # The time-series rows are planted past the end of each series, so they leave no hole in it.
     weather = read_source(data_dir, "weather_daily")
-    weather.loc[100, ["tmax_f", "tmin_f"]] = ["40", "60"]  # tmin above tmax
+    bad_day = "2090-01-01"
+    weather.loc[len(weather)] = {**weather.iloc[-1], "date": bad_day, "tmax_f": "40", "tmin_f": "60"}
     write_source(data_dir, "weather_daily", weather)
     gas = read_source(data_dir, "gas_monthly")
-    gas.loc[10, "residential_mmcf"] = "-5"
+    gas.loc[len(gas)] = {**gas.iloc[-1], "month": "2090-01-01", "residential_mmcf": "-5"}
     write_source(data_dir, "gas_monthly", gas)
     interactions = read_source(data_dir, "interactions")
     interactions.loc[7, "event"] = "teleport"
@@ -235,10 +237,9 @@ def test_planted_bad_rows_land_in_rejects_with_a_reason_and_not_in_gold(data_dir
         "interactions": "unknown_event",
         "weather_daily": "tmin_above_tmax",
     }
-    bad_day = weather.loc[100, "date"]
     assert bad_day in rejects.loc[rejects["source"] == "weather_daily", "row_json"].iloc[0]
     assert warehouse.query(f"SELECT count(*) AS n FROM fct_weather_daily WHERE date = '{bad_day}'")["n"].iloc[0] == 0
-    assert _count(warehouse, "fct_gas_monthly") == 451
+    assert _count(warehouse, "fct_gas_monthly") == len(gas) - 1
     assert warehouse.query("SELECT count(*) AS n FROM fct_interactions WHERE event = 'teleport'")["n"].iloc[0] == 0
     assert _count(warehouse, "fct_interactions") == 299
 
@@ -281,6 +282,34 @@ def test_a_repeated_key_is_rejected_once(data_dir, settings, warehouse):
     assert _count(warehouse, "silver_offers") == 5
 
 
+def test_a_correction_that_follows_an_invalid_row_is_kept(data_dir, settings, warehouse):
+    weather = read_source(data_dir, "weather_daily")
+    day = weather.index[len(weather) // 2]
+    correction = weather.loc[day].copy()
+    weather.loc[day, "tmax_f"] = "900"
+    weather.loc[len(weather)] = correction  # the same day, filed again and right this time
+    write_source(data_dir, "weather_daily", weather)
+
+    build = build_lakehouse(settings, warehouse, sources=["weather_daily"])
+
+    assert build.passed, build.checks[~build.checks["passed"]]
+    rejects = warehouse.query("SELECT reason FROM silver_rejects")
+    assert rejects["reason"].tolist() == ["temperature_out_of_range"]
+    stored = warehouse.query(f"SELECT tmax_f FROM fct_weather_daily WHERE date = '{correction['date']}'")
+    assert stored["tmax_f"].tolist() == [float(correction["tmax_f"])]
+
+
+def test_the_first_valid_row_of_a_key_wins(data_dir, settings, warehouse):
+    offers = read_source(data_dir, "offers")
+    later = offers.iloc[[0]].assign(title="Filed later")
+    write_source(data_dir, "offers", pd.concat([offers, later], ignore_index=True))
+
+    build_lakehouse(settings, warehouse, sources=["offers"])
+
+    stored = warehouse.query("SELECT title FROM silver_offers WHERE offer_id = 'O0'")
+    assert stored["title"].tolist() == ["Offer 0"]
+
+
 # --- Quarantine --------------------------------------------------------------------------------------
 
 
@@ -301,7 +330,8 @@ def test_a_sensor_file_with_forty_percent_corrupted_rows_is_quarantined(data_dir
     assert "fct_sensor_readings" not in bad.gold_tables
     assert _count(warehouse, "fct_sensor_readings") == good_rows  # the last good gold is untouched
     assert _count(warehouse, "silver_rejects") == len(corrupted)
-    (text,) = alerts(bad)
+    (text,) = alerts(bad, warehouse)
+    assert "fct_sensor_readings" in text and "last good load" in text
     assert text.startswith("QUALITY ALERT: source sensor_readings")
     assert "reject_rate" in text and "40.0%" in text
     failed = warehouse.query('SELECT "check", passed FROM quality_runs WHERE batch_id = ? AND source = ?',
@@ -324,6 +354,27 @@ def test_a_missing_month_fails_coverage_and_holds_back_everything_derived_from_g
     assert_frame_equal(warehouse.query("SELECT * FROM fct_sendout_daily"), sendout_before)
     assert {"fct_gas_monthly", "fct_sendout_daily", "metric_monthly_sendout"}.isdisjoint(bad.gold_tables)
     assert "fct_weather_daily" in bad.gold_tables  # an unrelated source is unaffected
+
+
+def test_a_rejected_day_is_a_hole_in_coverage(data_dir, settings, warehouse):
+    weather = read_source(data_dir, "weather_daily")
+    day = weather.index[len(weather) // 2]
+    weather.loc[day, "tmax_f"] = "900"  # one bad row is well under the reject-rate limit
+    write_source(data_dir, "weather_daily", weather)
+
+    build = build_lakehouse(settings, warehouse, sources=["weather_daily"])
+
+    assert _failed_checks(build) == {("weather_daily", "coverage")}
+    assert weather.loc[day, "date"] in _check(build, "weather_daily", "coverage")["detail"]
+
+
+def test_the_alert_on_a_first_load_does_not_claim_a_last_good_load(data_dir, settings, warehouse):
+    gas = read_source(data_dir, "gas_monthly")
+    write_source(data_dir, "gas_monthly", gas[gas["month"] != "2003-02-01"])
+
+    (text,) = alerts(build_lakehouse(settings, warehouse), warehouse)
+
+    assert "no gold table" in text and "last good load" not in text
 
 
 def test_a_quarantined_file_stays_quarantined_on_a_rerun(data_dir, settings, warehouse):

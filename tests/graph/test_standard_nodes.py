@@ -4,7 +4,7 @@ from citygate.graph import palette, register_standard_nodes
 from citygate.graph.model import NodeKind, NodeRegistry
 
 EXPECTED = {
-    "event.start", "flow.branch", "flow.sequence", "flow.for_loop",
+    "event.start", "flow.branch", "flow.sequence", "flow.for_loop", "flow.fail",
     "math.add", "math.subtract", "math.multiply", "math.divide",
     "compare.less", "compare.equal", "logic.and", "logic.or", "logic.not",
     "variable.get", "variable.set", "text.format", "text.concat", "debug.log",
