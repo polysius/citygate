@@ -2,6 +2,12 @@
 
 Everything here is a pure function of artifacts and frames. The node adapter in nodes.py
 reads the warehouse and calls these.
+
+The optimised plan is fitted to the same weather years it is costed on, so it cannot lose to a
+fixed plan there. The out-of-sample rows test it fairly: the weather years are dealt into folds,
+both strategies are planned without one fold and costed on it, and every year is held out once.
+ASSUMPTION: only the commitments are refitted. Prices, capacities and the demand model that
+turned weather years into scenarios are the same in every fold.
 """
 
 from datetime import date
@@ -12,6 +18,7 @@ import pandas as pd
 from citygate.core.contracts import MONTHS_PER_PLAN, Capacity, DemandAdjustment, ScenarioSet, SupplyPlan, SupplyTerms
 from citygate.decision.optimisation import (
     Commitments,
+    Outcome,
     SolvedPlan,
     SupplyAssumptions,
     rule_of_thumb_commitments,
@@ -21,6 +28,11 @@ from citygate.decision.optimisation import (
 PRICE_YEARS = 3
 OPTIMISED = "optimised"
 RULE_OF_THUMB = "rule_of_thumb"
+OPTIMISED_OUT_OF_SAMPLE = "optimised_out_of_sample"
+RULE_OF_THUMB_OUT_OF_SAMPLE = "rule_of_thumb_out_of_sample"
+
+# Each fold costs one more mixed integer solve, so this trades run time for training years.
+HOLDOUT_FOLDS = 10
 
 # The filing states fees, the peaking price multiple, the standby fee, the penalty and the resale
 # fraction. It does not state these operating limits, so they keep forecast-to-decision's defaults.
@@ -52,11 +64,13 @@ def adjusted_demand(scenarios: ScenarioSet, adjustment: DemandAdjustment) -> np.
 
 
 def assumptions_from_terms(terms: SupplyTerms, capacity: Capacity) -> SupplyAssumptions:
-    """The filed contract sizes scaled by each month's available share; filed prices and fees as stated."""
+    """The filed contract sizes, the share of them available each month, and the filed prices and fees."""
     return SupplyAssumptions(
         pipeline_capacity=terms["pipeline_capacity_mmcf"] * capacity.pipeline,
         storage_capacity=terms["storage_capacity_mmcf"] * capacity.storage,
         peaking_capacity=terms["peaking_capacity_mmcf"] * capacity.peaking,
+        contracted_pipeline_capacity=terms["pipeline_capacity_mmcf"],
+        contracted_storage_capacity=terms["storage_capacity_mmcf"],
         pipeline_min_take_fraction=terms["pipeline_min_take_fraction"],
         storage_start_fraction=_OPERATING_LIMITS.storage_start_fraction,
         storage_injection_limit_fraction=_OPERATING_LIMITS.storage_injection_limit_fraction,
@@ -81,6 +95,37 @@ def rule_of_thumb_for(
     return Commitments(rule.nominations, rule.peaking_active & peaking_available)
 
 
+def held_out_outcomes(
+    demand: np.ndarray,
+    months: tuple[date, ...],
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    time_limit_seconds: float | None = None,
+) -> dict[str, list[Outcome]]:
+    """Each strategy's outcome in every weather year, under commitments made without that year.
+
+    The folds share `time_limit_seconds`. Returns nothing when there is only one year.
+    """
+    n_years = len(demand)
+    folds = min(HOLDOUT_FOLDS, n_years)
+    if folds < 2:
+        return {}
+    fold_time_limit = None if time_limit_seconds is None else time_limit_seconds / folds
+    outcomes = {OPTIMISED_OUT_OF_SAMPLE: [], RULE_OF_THUMB_OUT_OF_SAMPLE: []}
+    for fold in range(folds):
+        held_out = np.arange(n_years) % folds == fold
+        training = demand[~held_out]
+        optimised = solve_supply_plan(training, prices, assumptions, time_limit_seconds=fold_time_limit)
+        fitted = {
+            OPTIMISED_OUT_OF_SAMPLE: optimised.commitments,
+            RULE_OF_THUMB_OUT_OF_SAMPLE: rule_of_thumb_for(training, months, assumptions),
+        }
+        for name, commitments in fitted.items():
+            scored = solve_supply_plan(demand[held_out], prices, assumptions, fixed=commitments)
+            outcomes[name].extend(scored.outcomes)
+    return outcomes
+
+
 def build_supply_plan(
     scenarios: ScenarioSet,
     demand: np.ndarray,
@@ -88,8 +133,12 @@ def build_supply_plan(
     assumptions: SupplyAssumptions,
     optimised: SolvedPlan,
     rule: SolvedPlan,
+    held_out: dict[str, list[Outcome]],
 ) -> SupplyPlan:
-    """Fill every SupplyPlan column from the optimised plan and the rule of thumb on the same scenarios."""
+    """Fill every SupplyPlan column from the optimised plan and the rule of thumb on the same scenarios.
+
+    `held_out` adds one row per strategy to the comparison, in the order given.
+    """
     n_months = len(scenarios.months)
     by_month = pd.DataFrame({
         "month": list(scenarios.months),
@@ -114,13 +163,14 @@ def build_supply_plan(
         }
         for s, (year, o) in enumerate(zip(scenarios.weather_years, optimised.outcomes, strict=True))
     ])
+    compared = {OPTIMISED: optimised.outcomes, RULE_OF_THUMB: rule.outcomes, **held_out}
     strategies = pd.DataFrame([
         {
             "strategy": name,
-            "expected_cost_musd": solved.expected_cost_musd,
-            "served_fraction": float(np.mean([o.served_fraction for o in solved.outcomes])),
+            "expected_cost_musd": float(np.mean([o.total_cost_musd for o in scored])),
+            "served_fraction": float(np.mean([o.served_fraction for o in scored])),
         }
-        for name, solved in ((OPTIMISED, optimised), (RULE_OF_THUMB, rule))
+        for name, scored in compared.items()
     ])
     return SupplyPlan(
         months=scenarios.months,
@@ -140,7 +190,7 @@ def plan_supply(
     gas_monthly: pd.DataFrame,
     time_limit_seconds: float | None = None,
 ) -> SupplyPlan:
-    """The expected-cost supply plan, and the rule of thumb scored on the same scenarios."""
+    """The expected-cost supply plan, compared with the rule of thumb in and out of sample."""
     demand = adjusted_demand(scenarios, adjustment)
     prices = citygate_prices_for_plan(gas_monthly, scenarios.months)
     assumptions = assumptions_from_terms(terms, capacity)
@@ -148,4 +198,5 @@ def plan_supply(
     optimised = solve_supply_plan(demand, prices, assumptions, time_limit_seconds=time_limit_seconds)
     rule_commitments = rule_of_thumb_for(demand, scenarios.months, assumptions)
     rule = solve_supply_plan(demand, prices, assumptions, fixed=rule_commitments)
-    return build_supply_plan(scenarios, demand, prices, assumptions, optimised, rule)
+    held_out = held_out_outcomes(demand, scenarios.months, prices, assumptions, time_limit_seconds)
+    return build_supply_plan(scenarios, demand, prices, assumptions, optimised, rule, held_out)

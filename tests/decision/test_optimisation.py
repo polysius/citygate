@@ -202,7 +202,9 @@ def test_assumptions_scale_with_expected_demand():
 
 def test_pipeline_capacity_can_differ_by_month():
     demand = np.array([100.0, 100.0, 100.0, 100.0])
-    assumptions = make_assumptions(pipeline_capacity=np.array([100.0, 40.0, 100.0, 100.0]))
+    assumptions = make_assumptions(
+        pipeline_capacity=np.array([100.0, 40.0, 100.0, 100.0]), contracted_pipeline_capacity=100.0
+    )
 
     plan = solve_supply_plan(demand, PRICES, assumptions)
 
@@ -210,15 +212,24 @@ def test_pipeline_capacity_can_differ_by_month():
     assert plan.outcomes[0].unserved_mmcf == pytest.approx(60)
 
 
-def test_take_or_pay_minimum_scales_with_the_months_pipeline_capacity():
+def test_take_or_pay_is_billed_on_contracted_capacity_even_when_it_cannot_be_received():
     demand = np.zeros(4)
     assumptions = make_assumptions(
-        pipeline_capacity=np.array([100.0, 50.0, 100.0, 100.0]), pipeline_min_take_fraction=0.3
+        pipeline_capacity=np.array([100.0, 10.0, 100.0, 100.0]),
+        contracted_pipeline_capacity=100.0,
+        pipeline_min_take_fraction=0.3,
+        surplus_resale_fraction=0.0,
     )
 
     plan = solve_supply_plan(demand, PRICES, assumptions)
 
-    np.testing.assert_allclose(plan.commitments.nominations, [30.0, 15.0, 30.0, 30.0])
+    assert plan.commitments.nominations[1] <= 10.0 + 1e-6
+    assert plan.expected_cost_musd == pytest.approx(4 * 30 * 10 / 1000)
+
+
+def test_monthly_capacity_without_the_contracted_size_is_rejected():
+    with pytest.raises(ValueError, match="contracted_pipeline_capacity"):
+        make_assumptions(pipeline_capacity=np.array([100.0, 40.0, 100.0, 100.0]))
 
 
 def test_a_month_without_peaking_availability_has_no_peaking_volume():
@@ -236,7 +247,9 @@ def test_a_month_without_peaking_availability_has_no_peaking_volume():
 def test_storage_that_shrinks_mid_year_stays_feasible_even_when_it_goes_to_zero():
     demand = np.array([50.0, 50.0, 50.0, 50.0])
     assumptions = make_assumptions(
-        storage_capacity=np.array([100.0, 0.0, 100.0, 100.0]), storage_start_fraction=0.8
+        storage_capacity=np.array([100.0, 0.0, 100.0, 100.0]),
+        contracted_storage_capacity=100.0,
+        storage_start_fraction=0.8,
     )
 
     plan = solve_supply_plan(demand, PRICES, assumptions)

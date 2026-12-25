@@ -7,7 +7,8 @@ from citygate.decision.planning import plan_supply
 from citygate.decision.variance import explain_last_gas_year, monthly_table
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
 
-# The solver stops here and the plan reports how far from optimal it may be.
+# The solver stops here and the plan reports how far from optimal it may be. The held-out folds
+# that score the plan out of sample share a second allowance of the same size.
 PLAN_TIME_LIMIT_SECONDS = 25.0
 
 
