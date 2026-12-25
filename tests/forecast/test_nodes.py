@@ -13,6 +13,7 @@ from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.forecast.drift import hdd_drift_psi, psi
+from citygate.forecast.train import build_forecast
 from citygate.graph.testing import run_node
 
 TIME_BUDGET_SECONDS = 60
@@ -56,11 +57,12 @@ def test_forecast_intervals_nest_around_the_point(trained):
     assert (p["point"] > 0).all()
 
 
-def test_the_forecast_follows_the_known_september_weather(trained, weather):
-    """A cooler day within the horizon forecasts higher demand: the champion reads the weather it is given."""
-    points = trained.forecast.points.set_index(pd.to_datetime(trained.forecast.points["target_date"]))
-    hdd = weather["hdd65"].reindex(points.index)
-    assert np.corrcoef(hdd, points["point"])[0, 1] > 0.5
+def test_the_forecast_uses_no_weather_from_after_the_as_of_day(trained, sendout, weather):
+    """The gold weather runs past the as-of day; a forecast made that day cannot have seen it."""
+    seen_then = weather["hdd65"][: sendout[:"2026-08-31"].index[-1]]
+    assert weather.index[-1] > seen_then.index[-1] == pd.Timestamp("2026-08-31")
+    without_the_future = build_forecast(sendout[:"2026-08-31"], seen_then)
+    pd.testing.assert_frame_equal(trained.forecast.points, without_the_future.points)
 
 
 def test_drift_psi_flags_a_summer_with_no_heating_days(trained, weather):
