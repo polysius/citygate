@@ -52,11 +52,13 @@ def adjusted_demand(scenarios: ScenarioSet, adjustment: DemandAdjustment) -> np.
 
 
 def assumptions_from_terms(terms: SupplyTerms, capacity: Capacity) -> SupplyAssumptions:
-    """The filed contract sizes scaled by each month's available share; filed prices and fees as stated."""
+    """The filed contract sizes, the share of them available each month, and the filed prices and fees."""
     return SupplyAssumptions(
         pipeline_capacity=terms["pipeline_capacity_mmcf"] * capacity.pipeline,
         storage_capacity=terms["storage_capacity_mmcf"] * capacity.storage,
         peaking_capacity=terms["peaking_capacity_mmcf"] * capacity.peaking,
+        contracted_pipeline_capacity=terms["pipeline_capacity_mmcf"],
+        contracted_storage_capacity=terms["storage_capacity_mmcf"],
         pipeline_min_take_fraction=terms["pipeline_min_take_fraction"],
         storage_start_fraction=_OPERATING_LIMITS.storage_start_fraction,
         storage_injection_limit_fraction=_OPERATING_LIMITS.storage_injection_limit_fraction,

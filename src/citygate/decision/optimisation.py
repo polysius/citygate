@@ -20,8 +20,15 @@ unserved. `solve_supply_plan` handles both cases:
 Volumes are in MMcf per month, prices in dollars per Mcf, costs in millions of
 dollars. Every assumption lives in `SupplyAssumptions`.
 
-Change from the source: the three capacities may be a single number or one number
-per month, so equipment outages and derates can differ by month.
+Changes from the source: the three capacities may be a single number or one number
+per month, so equipment outages and derates can differ by month. Losing capacity
+never lowers the cost of the best plan:
+
+* Take-or-pay is owed on the contracted pipeline capacity. In a month when an
+  outage leaves less than the minimum take available, the utility receives what
+  it can and still pays for the minimum.
+* Storage gas that no longer fits in a derated month, and cannot be withdrawn
+  within that month's rate limit, is written off at no value.
 """
 
 from dataclasses import dataclass
@@ -49,14 +56,18 @@ DEFAULT_RELATIVE_GAP = 1e-6
 class SupplyAssumptions:
     """Physical limits and prices. None of these come from the data sources.
 
-    The three capacities are one number for every month or an array with one number per month.
+    The three capacities are what is available: one number for every month or an array with one
+    number per month. The contracted sizes are what was signed for, outages or not. They may be
+    left out when the capacity is a single number, which is then also the contracted size.
     """
 
     pipeline_capacity: float | np.ndarray  # MMcf per month
     storage_capacity: float | np.ndarray  # MMcf of working gas
     peaking_capacity: float | np.ndarray  # MMcf per month when contracted
-    pipeline_min_take_fraction: float = 0.3  # take-or-pay share of the month's capacity
-    storage_start_fraction: float = 0.8  # share full on the first day of the plan year
+    contracted_pipeline_capacity: float | None = None  # MMcf per month
+    contracted_storage_capacity: float | None = None  # MMcf of working gas
+    pipeline_min_take_fraction: float = 0.3  # take-or-pay share of the contracted capacity
+    storage_start_fraction: float = 0.8  # share of contracted storage full as the plan year starts
     storage_injection_limit_fraction: float = 0.25  # of capacity per month
     storage_withdrawal_limit_fraction: float = 0.35  # of capacity per month
     storage_injection_fee: float = 0.15  # $/Mcf
@@ -70,13 +81,35 @@ class SupplyAssumptions:
     # leftover gas earns nothing.
     require_cyclic_storage: bool = False
 
+    def __post_init__(self) -> None:
+        for name, available, contracted in (
+            ("pipeline", self.pipeline_capacity, self.contracted_pipeline_capacity),
+            ("storage", self.storage_capacity, self.contracted_storage_capacity),
+        ):
+            if contracted is None and np.ndim(available) > 0:
+                raise ValueError(f"Monthly {name} capacity needs contracted_{name}_capacity")
+
     def monthly(self, capacity: float | np.ndarray, n_months: int) -> np.ndarray:
         """One value per month, whether the capacity was given as a number or as an array."""
         return np.broadcast_to(np.asarray(capacity, dtype=float), (n_months,))
 
-    def pipeline_min_take(self, n_months: int) -> np.ndarray:
-        """The take-or-pay minimum shrinks with the pipeline capacity available that month."""
-        return self.monthly(self.pipeline_capacity, n_months) * self.pipeline_min_take_fraction
+    def take_or_pay_mmcf(self) -> float:
+        """The pipeline volume paid for every month, whether or not it can be received."""
+        contracted = self.contracted_pipeline_capacity
+        if contracted is None:
+            contracted = self.pipeline_capacity
+        return float(contracted) * self.pipeline_min_take_fraction
+
+    def min_nomination(self, n_months: int) -> np.ndarray:
+        """The take-or-pay volume, or all that is available in a month that cannot carry it."""
+        available = self.monthly(self.pipeline_capacity, n_months)
+        return np.minimum(available, self.take_or_pay_mmcf())
+
+    def start_inventory_mmcf(self) -> float:
+        contracted = self.contracted_storage_capacity
+        if contracted is None:
+            contracted = self.storage_capacity
+        return float(contracted) * self.storage_start_fraction
 
 
 def assumptions_from_scenarios(demand_scenarios: np.ndarray) -> SupplyAssumptions:
@@ -98,7 +131,7 @@ def assumptions_from_scenarios(demand_scenarios: np.ndarray) -> SupplyAssumption
 class Commitments:
     """The decisions made before the weather is known."""
 
-    nominations: np.ndarray  # MMcf per month
+    nominations: np.ndarray  # MMcf per month to be received; take-or-pay may bill more
     peaking_active: np.ndarray  # True for each contracted month
 
 
@@ -152,18 +185,12 @@ def _add_recourse(
     months = range(n_months)
     storage = a.monthly(a.storage_capacity, n_months)
     peaking_capacity = a.monthly(a.peaking_capacity, n_months)
-    start_inventory = a.storage_start_fraction * storage[0]
+    start_inventory = a.start_inventory_mmcf()
     terminal_value = prices.mean()  # leftover gas is worth the average price
-
-    # Storage that shrinks from one month to the next pushes the gas above the new
-    # limit out of the ground, so that much extra can be withdrawn without a rate limit.
-    # Without this a derated month could leave the problem infeasible.
-    forced_out = np.maximum(0.0, np.concatenate(([0.0], storage[:-1] - storage[1:])))
 
     v = _RecourseVariables(
         withdraw=[
-            solver.NumVar(0, a.storage_withdrawal_limit_fraction * storage[t] + forced_out[t], "")
-            for t in months
+            solver.NumVar(0, a.storage_withdrawal_limit_fraction * storage[t], "") for t in months
         ],
         inject=[
             solver.NumVar(0, a.storage_injection_limit_fraction * storage[t], "") for t in months
@@ -173,6 +200,9 @@ def _add_recourse(
         unserved=[solver.NumVar(0, float(demand[t]), "") for t in months],
         surplus=[solver.NumVar(0, solver.infinity(), "") for _ in months],
     )
+    # Gas lost because it no longer fits. Allowing it in every month, derated or not, is what
+    # makes every plan that works with less storage also work with more.
+    written_off = [solver.NumVar(0, solver.infinity(), "") for _ in months]
 
     for t in months:
         # Gas delivered to customers: what is bought and withdrawn, less what
@@ -183,7 +213,7 @@ def _add_recourse(
             == float(demand[t])
         )
         previous = start_inventory if t == 0 else v.inventory[t - 1]
-        solver.Add(v.inventory[t] == previous + v.inject[t] - v.withdraw[t])
+        solver.Add(v.inventory[t] == previous + v.inject[t] - v.withdraw[t] - written_off[t])
         solver.Add(v.peaking[t] <= peaking_capacity[t] * peaking_active[t])
 
     final_inventory = v.inventory[n_months - 1]
@@ -223,25 +253,29 @@ def solve_supply_plan(
     n_months = demand_scenarios.shape[1]
     months = range(n_months)
     pipeline_capacity = assumptions.monthly(assumptions.pipeline_capacity, n_months)
-    pipeline_min_take = assumptions.pipeline_min_take(n_months)
+    min_nomination = assumptions.min_nomination(n_months)
+    take_or_pay = assumptions.take_or_pay_mmcf()
 
     solver = pywraplp.Solver.CreateSolver("SCIP")
     if time_limit_seconds is not None:
         solver.SetTimeLimit(int(time_limit_seconds * 1000))
     if fixed is None:
         nominations = [
-            solver.NumVar(float(pipeline_min_take[t]), float(pipeline_capacity[t]), "")
+            solver.NumVar(float(min_nomination[t]), float(pipeline_capacity[t]), "")
             for t in months
         ]
         peaking_active = [solver.BoolVar("") for _ in months]
     else:
-        _require_feasible_commitments(fixed, pipeline_min_take, pipeline_capacity)
+        _require_feasible_commitments(fixed, min_nomination, pipeline_capacity)
         # Fixed commitments are constants, which leaves a plain linear program.
         nominations = [float(volume) for volume in fixed.nominations]
         peaking_active = [int(active) for active in fixed.peaking_active]
 
+    # Where less than the take-or-pay volume is available, the nomination is all of it and the
+    # rest of the volume is billed without being received.
+    paid_not_received = np.maximum(take_or_pay - pipeline_capacity, 0.0)
     first_stage_cost = (
-        sum(prices[t] * nominations[t] for t in months) * MMCF_PRICE_TO_MUSD
+        sum(prices[t] * (nominations[t] + paid_not_received[t]) for t in months) * MMCF_PRICE_TO_MUSD
         + assumptions.peaking_standby_fee_musd * sum(peaking_active)
     )
 
@@ -268,7 +302,7 @@ def solve_supply_plan(
     else:
         chosen = fixed
     first_stage = (
-        float(np.dot(prices, chosen.nominations)) * MMCF_PRICE_TO_MUSD
+        float(np.dot(prices, chosen.nominations + paid_not_received)) * MMCF_PRICE_TO_MUSD
         + assumptions.peaking_standby_fee_musd * int(chosen.peaking_active.sum())
     )
     outcomes = [
@@ -285,16 +319,16 @@ def _relative_gap(solver: pywraplp.Solver) -> float:
 
 
 def _require_feasible_commitments(
-    commitments: Commitments, pipeline_min_take: np.ndarray, pipeline_capacity: np.ndarray
+    commitments: Commitments, min_nomination: np.ndarray, pipeline_capacity: np.ndarray
 ) -> None:
     """Fixed nominations must respect each month's minimum take and capacity."""
     tolerance = 1e-6
-    below_minimum = commitments.nominations < pipeline_min_take - tolerance
+    below_minimum = commitments.nominations < min_nomination - tolerance
     above_capacity = commitments.nominations > pipeline_capacity + tolerance
     if below_minimum.any() or above_capacity.any():
         raise ValueError(
             "Nominations must lie between the pipeline minimum take "
-            f"({pipeline_min_take.min():.0f} to {pipeline_min_take.max():.0f}) and capacity "
+            f"({min_nomination.min():.0f} to {min_nomination.max():.0f}) and capacity "
             f"({pipeline_capacity.min():.0f} to {pipeline_capacity.max():.0f}) MMcf"
         )
 
@@ -329,7 +363,7 @@ def rule_of_thumb_commitments(
     n_months = len(forecast)
     nominations = np.clip(
         forecast * (1 + reserve_fraction),
-        assumptions.pipeline_min_take(n_months),
+        assumptions.min_nomination(n_months),
         assumptions.monthly(assumptions.pipeline_capacity, n_months),
     )
     return Commitments(
