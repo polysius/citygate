@@ -13,22 +13,23 @@ flood           water depth at the site of at least 1.0 m                45 days
 flood           water depth at the site of at least 0.3 m                20 days from the start of the storm month
 inspection:<c>  a finding of defect class <c> with confidence >= 0.5     REPAIR_DAYS[<c>] days from plan start
 reinspection    a finding with confidence below 0.5                      2 days from plan start
-overhaul        predicted end of life falls inside the plan year, and    21 days, starting 14 days before the end
-                the prediction is below the healthy band (see below)
+overhaul        predicted end of life falls inside the plan year         21 days, starting 14 days before the end,
+                                                                         or with the plan year if that is later
 anomaly_alert   the anomaly detector alerts                              3 days from plan start
 =============== ======================================================== ==================================
 
 Assumptions
 -----------
-- One operating cycle is one day, so a predicted RUL of N cycles ends N days after the health ``as_of`` date.
+- One operating cycle is DAYS_PER_CYCLE (four) days (see data.py), so a predicted RUL of N cycles ends 4N days
+  after the health ``as_of`` date.
 - An asset with several findings is repaired by parallel crews, so it is down for the longest of them.
 - Days are charged to one reason only, in the order of the table (flood first), so an asset down for two
   reasons on the same day is not counted twice and the detail rows add up to the asset's loss.
 - An overhaul is planned only when the predicted end of life falls inside the plan year, even when the
   planned start would.
 - The RUL model is trained on targets capped at RUL_CAP cycles (the usual C-MAPSS treatment: wear cannot
-  be dated while a turbine is still healthy). A prediction within 10 percent of the cap therefore means
-  "no datable wear yet", not "fails on day RUL_CAP", and such a unit gets no overhaul from this rule.
+  be dated while a turbine is still healthy). A prediction near the cap therefore means "no datable wear yet".
+  The cap is 500 days, past the end of the plan year, so such a unit gets no overhaul.
 """
 
 from __future__ import annotations
@@ -40,13 +41,11 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from citygate.assets.preprocess import RUL_CAP
+from citygate.assets.data import DAYS_PER_CYCLE
 from citygate.core.contracts import RESOURCES, AssetHealth, Capacity, FloodImpact, InspectionFindings
 
 OVERHAUL_DAYS = 21
 OVERHAUL_LEAD_DAYS = 14
-# Predictions at or above this many cycles sit in the model's healthy band and schedule no overhaul.
-HEALTHY_BAND_CYCLES = 0.9 * RUL_CAP
 ANOMALY_ALERT_DAYS = 3
 REINSPECTION_DAYS = 2
 MIN_FINDING_CONFIDENCE = 0.5
@@ -170,12 +169,12 @@ def _finding_outage(predicted_class: str, confidence: float) -> Outage:
 def _overhaul_outages(health: AssetHealth, calendar: _Calendar) -> dict[str, list[Outage]]:
     outages: dict[str, list[Outage]] = {}
     for unit in health.frame.itertuples():
-        if unit.predicted_rul_cycles >= HEALTHY_BAND_CYCLES:
-            continue
         # A turbine predicted to be at its end of life already is overhauled from the first day.
-        end_of_life = calendar.day_of(health.as_of) + max(round(unit.predicted_rul_cycles), 1)
+        days_left = max(round(unit.predicted_rul_cycles * DAYS_PER_CYCLE), 1)
+        end_of_life = calendar.day_of(health.as_of) + days_left
         if 0 <= end_of_life < calendar.n_days:
-            outages[unit.asset_id] = [Outage(REASON_OVERHAUL, end_of_life - OVERHAUL_LEAD_DAYS, OVERHAUL_DAYS)]
+            start = max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # work already overdue still takes all its days
+            outages[unit.asset_id] = [Outage(REASON_OVERHAUL, start, OVERHAUL_DAYS)]
     return outages
 
 

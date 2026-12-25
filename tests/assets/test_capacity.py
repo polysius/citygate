@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import date
 
 import numpy as np
@@ -6,6 +7,9 @@ import pytest
 
 from citygate.assets import capacity, nodes
 from citygate.assets.capacity import build_capacity
+from citygate.assets.data import DAYS_PER_CYCLE
+from citygate.assets.health import predict_health
+from citygate.assets.preprocess import RUL_CAP
 from citygate.core.contracts import (
     DEFECT_CLASSES,
     RESOURCES,
@@ -37,8 +41,7 @@ def assets():
 
 
 def days_in(months, index):
-    following = months[index + 1] if index + 1 < len(months) else date(months[-1].year + 1, 1, 1)
-    return (following - months[index]).days
+    return monthrange(months[index].year, months[index].month)[1]
 
 
 def make_health(real_gold, ruls=None, alerts=()):
@@ -175,8 +178,8 @@ def first_month_with_loss(result: Capacity, asset_id: str) -> date:
 
 
 def test_an_overhaul_lasts_twenty_one_days_split_across_the_months_it_touches(assets, months, real_gold):
-    # Predicted end of life 40 days after as_of (the day before the plan year): the overhaul starts on day 25
-    # of the plan year and runs to day 45, so it touches the first and second months.
+    # 40 cycles is 160 days after as_of (the day before the plan year): the overhaul starts on day 145 of the
+    # plan year and runs to day 165, so it straddles January and February.
     result = compute(assets, months, real_gold, ruls={UNIT: 40})
 
     by_month = lost(result, UNIT)
@@ -188,7 +191,7 @@ def test_an_overhaul_lasts_twenty_one_days_split_across_the_months_it_touches(as
 
 def test_a_shorter_predicted_remaining_life_moves_the_overhaul_derate_to_an_earlier_month(assets, months, real_gold):
     # Both predictions sit below the model's healthy band, so both schedule an overhaul.
-    later = compute(assets, months, real_gold, ruls={UNIT: 100})
+    later = compute(assets, months, real_gold, ruls={UNIT: 80})
     sooner = compute(assets, months, real_gold, ruls={UNIT: 40})
 
     assert first_month_with_loss(sooner, UNIT) < first_month_with_loss(later, UNIT)
@@ -196,6 +199,33 @@ def test_a_shorter_predicted_remaining_life_moves_the_overhaul_derate_to_an_earl
     dip_sooner = int(np.argmin(sooner.pipeline))
     dip_later = int(np.argmin(later.pipeline))
     assert dip_sooner < dip_later
+
+
+def test_an_overhaul_can_land_in_every_month_of_the_plan_year(assets, months, real_gold):
+    reached = set()
+    for rul in range(RUL_CAP):
+        reached.update(lost(compute(assets, months, real_gold, ruls={UNIT: rul}), UNIT).index)
+
+    assert reached == set(months)
+
+
+def test_the_overhauled_units_are_the_ones_that_truly_fail_inside_the_plan_year(
+    assets, months, real_gold, trained, current, written_fleet
+):
+    _, truth = written_fleet
+    plan_days = sum(days_in(months, m) for m in range(len(months)))
+    health = make_health(real_gold)
+    health = AssetHealth(as_of=health.as_of, frame=predict_health(trained, current), metrics=health.metrics)
+
+    result = build_capacity(assets, months, health, make_findings(), make_flood())
+
+    overhauled = set(result.detail.loc[result.detail["reason"] == "overhaul", "asset_id"])
+    true_end_of_life = truth.set_index("unit_id")["true_rul_cycles"] * DAYS_PER_CYCLE
+    # A prediction can be off by a couple of months, so units failing close to the year's end may go either way.
+    margin = 60
+    assert set(true_end_of_life[true_end_of_life <= plan_days - margin].index) <= overhauled
+    assert overhauled <= set(true_end_of_life[true_end_of_life <= plan_days + margin].index)
+    assert 0 < len(overhauled) < len(truth)
 
 
 def test_an_end_of_life_beyond_the_plan_year_plans_no_overhaul(assets, months, real_gold):
@@ -217,6 +247,17 @@ def test_a_turbine_predicted_to_fail_now_is_overhauled_from_the_first_day(assets
     result = compute(assets, months, real_gold, ruls={UNIT: 0.0})
 
     assert first_month_with_loss(result, UNIT) == months[0]
+
+
+@pytest.mark.parametrize("predicted_rul", [0, 1, 3, 4])
+def test_an_overhaul_due_in_the_first_two_weeks_still_lasts_twenty_one_days(
+    assets, months, real_gold, predicted_rul
+):
+    result = compute(assets, months, real_gold, ruls={UNIT: predicted_rul})
+
+    by_month = lost(result, UNIT)
+    total_days = sum(by_month[m] * days_in(months, months.index(m)) for m in by_month.index)
+    assert total_days == pytest.approx(capacity.OVERHAUL_DAYS)
 
 
 # --- floods ----------------------------------------------------------------------------------------------

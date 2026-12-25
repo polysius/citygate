@@ -1,4 +1,10 @@
-"""Column layout of the turbine telemetry (the NASA C-MAPSS layout) and unit-level splits."""
+"""Column layout of the turbine telemetry (the NASA C-MAPSS layout), its time scale and unit-level splits.
+
+Time scale: one operating cycle is one dispatch run of a compressor turbine, taken to last four days.
+C-MAPSS counts life in cycles and says nothing about calendar time, so this mapping is the twin's own
+assumption. With it the RUL cap of 125 cycles is 500 days, so the model can date the end of life of any
+turbine that fails inside the plan year.
+"""
 
 from __future__ import annotations
 
@@ -14,8 +20,8 @@ CYCLE_COLUMN = "cycle"
 # The synthetic turbines run at six operating conditions, like C-MAPSS subsets FD002 and FD004.
 N_OPERATING_CONDITIONS = 6
 
-# One operating cycle is one day of service. Capacity planning relies on this (see capacity.py).
-CYCLES_PER_DAY = 1
+# Calendar days that one operating cycle stands for. Capacity planning dates failures with it.
+DAYS_PER_CYCLE = 4
 
 
 def split_units(units: np.ndarray, val_fraction: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
