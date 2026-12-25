@@ -115,9 +115,10 @@ def _measure(warehouse: Warehouse, rules: SourceRules) -> BatchStats:
     row = counts.iloc[0]
     periods: tuple = ()
     if rules.period_column:
+        # Only rows that reach silver cover a period: a rejected row leaves a hole for every reader.
         column = rules.period_column
         found = warehouse.connection.execute(
-            f'SELECT DISTINCT "{column}" FROM _classified WHERE "{column}" IS NOT NULL'
+            f'SELECT DISTINCT "{column}" FROM _classified WHERE _reason IS NULL'
         ).fetchall()
         periods = tuple(row[0] for row in found)
     return BatchStats(

@@ -216,11 +216,13 @@ def test_an_unreadable_file_leaves_the_earlier_bronze_alone(settings, data_dir, 
 
 
 def test_planted_bad_rows_land_in_rejects_with_a_reason_and_not_in_gold(data_dir, settings, warehouse):
+    # The time-series rows are planted past the end of each series, so they leave no hole in it.
     weather = read_source(data_dir, "weather_daily")
-    weather.loc[100, ["tmax_f", "tmin_f"]] = ["40", "60"]  # tmin above tmax
+    bad_day = "2090-01-01"
+    weather.loc[len(weather)] = {**weather.iloc[-1], "date": bad_day, "tmax_f": "40", "tmin_f": "60"}
     write_source(data_dir, "weather_daily", weather)
     gas = read_source(data_dir, "gas_monthly")
-    gas.loc[10, "residential_mmcf"] = "-5"
+    gas.loc[len(gas)] = {**gas.iloc[-1], "month": "2090-01-01", "residential_mmcf": "-5"}
     write_source(data_dir, "gas_monthly", gas)
     interactions = read_source(data_dir, "interactions")
     interactions.loc[7, "event"] = "teleport"
@@ -235,10 +237,9 @@ def test_planted_bad_rows_land_in_rejects_with_a_reason_and_not_in_gold(data_dir
         "interactions": "unknown_event",
         "weather_daily": "tmin_above_tmax",
     }
-    bad_day = weather.loc[100, "date"]
     assert bad_day in rejects.loc[rejects["source"] == "weather_daily", "row_json"].iloc[0]
     assert warehouse.query(f"SELECT count(*) AS n FROM fct_weather_daily WHERE date = '{bad_day}'")["n"].iloc[0] == 0
-    assert _count(warehouse, "fct_gas_monthly") == 451
+    assert _count(warehouse, "fct_gas_monthly") == len(gas) - 1
     assert warehouse.query("SELECT count(*) AS n FROM fct_interactions WHERE event = 'teleport'")["n"].iloc[0] == 0
     assert _count(warehouse, "fct_interactions") == 299
 
@@ -324,6 +325,18 @@ def test_a_missing_month_fails_coverage_and_holds_back_everything_derived_from_g
     assert_frame_equal(warehouse.query("SELECT * FROM fct_sendout_daily"), sendout_before)
     assert {"fct_gas_monthly", "fct_sendout_daily", "metric_monthly_sendout"}.isdisjoint(bad.gold_tables)
     assert "fct_weather_daily" in bad.gold_tables  # an unrelated source is unaffected
+
+
+def test_a_rejected_day_is_a_hole_in_coverage(data_dir, settings, warehouse):
+    weather = read_source(data_dir, "weather_daily")
+    day = weather.index[len(weather) // 2]
+    weather.loc[day, "tmax_f"] = "900"  # one bad row is well under the reject-rate limit
+    write_source(data_dir, "weather_daily", weather)
+
+    build = build_lakehouse(settings, warehouse, sources=["weather_daily"])
+
+    assert _failed_checks(build) == {("weather_daily", "coverage")}
+    assert weather.loc[day, "date"] in _check(build, "weather_daily", "coverage")["detail"]
 
 
 def test_a_quarantined_file_stays_quarantined_on_a_rerun(data_dir, settings, warehouse):
