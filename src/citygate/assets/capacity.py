@@ -9,8 +9,8 @@ Rules
 =============== ======================================================== ==================================
 reason          trigger                                                  outage
 =============== ======================================================== ==================================
-flood           water depth at the site of at least 1.0 m                45 days from the start of the storm month
-flood           water depth at the site of at least 0.3 m                20 days from the start of the storm month
+flood           water depth at the site of at least 0.3 m                FLOOD_DEPTH_DAMAGE days, from the start
+                                                                         of the storm month
 inspection:<c>  a finding of defect class <c> with confidence >= 0.5     REPAIR_DAYS[<c>] days from plan start
 reinspection    a finding with confidence below 0.5                      2 days from plan start
 overhaul        predicted end of life falls inside the plan year         21 days, starting 14 days before the end,
@@ -50,8 +50,11 @@ ANOMALY_ALERT_DAYS = 3
 REINSPECTION_DAYS = 2
 MIN_FINDING_CONFIDENCE = 0.5
 REPAIR_DAYS = {"clean": 0, "coating_loss": 3, "pitting": 7, "corrosion": 14, "hotspot": 10, "crack": 30}
-# (minimum depth in metres, days out), deepest first: the first row a site's depth reaches applies.
-FLOOD_OUTAGE_DAYS = ((1.0, 45), (0.3, 20))
+# ASSUMPTION: a depth-damage curve for a supply plant, (depth in metres, days out), read by linear
+# interpolation. Below the first depth the plant keeps running; past the last, restoration time levels off.
+# Deeper water floods more equipment and takes longer to restore, so a 3 m surge must cost more than a
+# 2 m one; a step rule made every surge past a metre look alike.
+FLOOD_DEPTH_DAMAGE = ((0.3, 20), (1.0, 45), (2.0, 90), (3.0, 120))
 
 REASON_FLOOD = "flood"
 REASON_REINSPECTION = "reinspection"
@@ -184,9 +187,16 @@ def _flood_outages(flood: FloodImpact, calendar: _Calendar) -> dict[str, list[Ou
     storm_day = calendar.day_of(flood.storm_month)
     outages: dict[str, list[Outage]] = {}
     for site in flood.frame.itertuples():
-        for minimum_depth, days in FLOOD_OUTAGE_DAYS:
-            if site.max_depth_m >= minimum_depth:
-                outages[site.asset_id] = [Outage(REASON_FLOOD, storm_day, days)]
-                break
+        days = flood_outage_days(site.max_depth_m)
+        if days:
+            outages[site.asset_id] = [Outage(REASON_FLOOD, storm_day, days)]
     return outages
+
+
+def flood_outage_days(depth_m: float) -> int:
+    """Days a site stays out after a flood ``depth_m`` deep, from the depth-damage curve."""
+    depths, days = zip(*FLOOD_DEPTH_DAMAGE, strict=True)
+    if depth_m < depths[0]:
+        return 0
+    return round(float(np.interp(depth_m, depths, days)))
 
