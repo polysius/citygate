@@ -5,10 +5,11 @@ import pytest
 from citygate.assets import health, nodes, synth
 from citygate.assets.baselines import GRADIENT_BOOSTING, LINEAR
 from citygate.assets.faults import FAULT_TYPES, inject_fault
-from citygate.assets.preprocess import RUL_CAP
+from citygate.assets.preprocess import RUL_CAP, add_capped_rul
+from citygate.assets.windows import make_training_windows
 from citygate.core.contracts import AssetHealth
 from citygate.core.plan import as_of
-from citygate.core.settings import Settings
+from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.world.fleet import compressor_unit_ids
@@ -52,15 +53,29 @@ def test_the_unit_nearest_failure_is_predicted_nearest_failure(trained, current,
     assert result.loc[result["predicted_rul_cycles"].idxmin(), "asset_id"] == soonest
 
 
-def test_the_alert_threshold_holds_the_stated_false_alarm_rate_on_held_out_healthy_windows(trained):
-    scores = trained.detector.score(trained.held_out_healthy_windows)
+@pytest.fixture(scope="module")
+def unseen_healthy_windows(trained) -> np.ndarray:
+    """Healthy windows of turbines that neither trained the models nor set the alert threshold."""
+    model = synth.SensorModel.draw(np.random.default_rng([DEFAULT_SEED, 0]))  # the written fleet's sensors
+    rng = np.random.default_rng([DEFAULT_SEED, 99])
+    life = int(synth.HISTORY_LIFE_MEAN)
+    fleet = pd.concat(
+        [synth.simulate_turbine(model, rng, life, life, f"N{n:03d}", "history") for n in range(100)]
+    )
+    labelled = add_capped_rul(trained.normaliser.transform(fleet))
+    windows, rul, _ = make_training_windows(labelled, trained.sensors, health.WINDOW_LENGTH)
+    return windows[rul >= RUL_CAP]
 
-    assert (scores > trained.alert_threshold).mean() == pytest.approx(health.FALSE_ALARM_RATE, abs=0.005)
+
+def test_the_alert_threshold_holds_the_stated_false_alarm_rate_on_unseen_turbines(trained, unseen_healthy_windows):
+    scores = trained.detector.score(unseen_healthy_windows)
+
+    assert (scores > trained.alert_threshold).mean() == pytest.approx(health.FALSE_ALARM_RATE, abs=0.015)
 
 
 @pytest.mark.parametrize("fault_type", FAULT_TYPES)
-def test_injected_faults_are_flagged_above_the_false_alarm_rate(trained, fault_type):
-    healthy = trained.held_out_healthy_windows
+def test_injected_faults_are_flagged_above_the_false_alarm_rate(trained, unseen_healthy_windows, fault_type):
+    healthy = unseen_healthy_windows
     faulted = inject_fault(healthy, fault_type, np.random.default_rng(1))
 
     flagged = (trained.detector.score(faulted) > trained.alert_threshold).mean()
@@ -71,9 +86,9 @@ def test_injected_faults_are_flagged_above_the_false_alarm_rate(trained, fault_t
     assert trained.detector.score(faulted).mean() > trained.detector.score(healthy).mean()
 
 
-def test_spikes_and_drifts_are_flagged_at_well_over_the_false_alarm_rate(trained):
+def test_spikes_and_drifts_are_flagged_at_well_over_the_false_alarm_rate(trained, unseen_healthy_windows):
     for fault_type in ("spike", "drift"):
-        faulted = inject_fault(trained.held_out_healthy_windows, fault_type, np.random.default_rng(1))
+        faulted = inject_fault(unseen_healthy_windows, fault_type, np.random.default_rng(1))
 
         flagged = (trained.detector.score(faulted) > trained.alert_threshold).mean()
 

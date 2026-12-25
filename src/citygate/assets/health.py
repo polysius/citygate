@@ -3,8 +3,10 @@
 The pipeline is sensor-edge-ai's: normalise per operating condition, cut windows, summarise them
 into features, fit a linear baseline and gradient boosting on a capped RUL target, and fit an
 isolation forest on healthy windows. Honest evaluation is kept: turbines are split by unit, so no
-turbine is in both training and evaluation, and every scaler, sensor choice and threshold is fitted
-on the training units only.
+turbine is in both training and evaluation. The scaler, the sensor choice and the models are fitted on
+the training units only. The alert threshold is the one thing fitted on the held-out units: it is a
+quantile of the scores of their healthy windows, which the forest was not grown on. The false-alarm
+rate holds on those windows by construction, so it has to be checked on other turbines.
 """
 
 from __future__ import annotations
@@ -47,7 +49,6 @@ class TrainedHealth:
     detector: IsolationForestDetector
     alert_threshold: float
     metrics: pd.DataFrame
-    held_out_healthy_windows: np.ndarray  # for checking the detector against injected faults
 
 
 def train_health(history: pd.DataFrame, seed: int) -> TrainedHealth:
@@ -75,7 +76,7 @@ def train_health(history: pd.DataFrame, seed: int) -> TrainedHealth:
     held_out_healthy = held_windows[held_rul >= RUL_CAP]
     threshold = float(np.quantile(detector.score(held_out_healthy), 1.0 - FALSE_ALARM_RATE))
 
-    return TrainedHealth(normaliser, sensors, rul_models, detector, threshold, metrics, held_out_healthy)
+    return TrainedHealth(normaliser, sensors, rul_models, detector, threshold, metrics)
 
 
 def predict_health(trained: TrainedHealth, current: pd.DataFrame) -> pd.DataFrame:
