@@ -68,6 +68,8 @@ def make_forecast() -> Forecast:
         "mase": [0.62, 0.81, 1.0, 1.0],
         "coverage_80": [0.79, 0.83, 0.74, 0.77],
         "folds": [5, 5, 5, 5],
+        "mase_known_weather": [0.44, 0.55, 1.0, 1.0],
+        "month_ahead_mape": [0.063, 0.063, 0.118, 0.118],
     })
     points = pd.DataFrame({
         "target_date": [date(2026, 11, 1)], "step": [1], "point": [10.0], "lower_80": [8.0], "upper_80": [12.0],

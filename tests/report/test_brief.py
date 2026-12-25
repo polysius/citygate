@@ -260,6 +260,18 @@ def test_forecast_section_reports_champion_mase_coverage_drift_and_spread(render
     assert "3 weather-year scenarios" in text and "weather year 2021" in text
 
 
+def test_forecast_section_shows_the_honest_error_and_labels_the_known_weather_one_a_diagnostic(rendered):
+    _, _, soup = rendered
+    table = soup.find(id="forecast").find_next("table")
+    headers = [th.get_text() for th in table.select("th")]
+    first_row = [reading_text(td) for td in table.select_one("tbody tr").find_all("td")]
+    assert first_row[headers.index("Champion MASE")] == "0.620"
+    assert first_row[headers.index("Champion MASE given actual weather (diagnostic)")] == "0.440"
+    text = section_text(soup, "forecast")
+    assert "weather known on the day it is made" in text
+    assert "month ahead" in text and "6.3%" in text and "11.8%" in text
+
+
 def test_model_quality_is_labelled_synthetic(rendered):
     _, _, soup = rendered
     text = section_text(soup, "quality")

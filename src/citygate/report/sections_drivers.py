@@ -263,6 +263,30 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     )
 
 
+# Scores a backtest may carry beyond the contract's columns.
+KNOWN_WEATHER_MASE = "mase_known_weather"
+MONTH_AHEAD_MAPE = "month_ahead_mape"
+
+
+def _month_ahead(book: ClaimBook, scope: Scope, backtest: pd.DataFrame, champion: str, naive: str | None) -> str:
+    """The error against published monthly totals. It is one score per model, repeated on each horizon row."""
+    if MONTH_AHEAD_MAPE not in backtest:
+        return ""
+
+    def cite(model: str) -> str:
+        value = float(backtest.loc[backtest["model"] == model, MONTH_AHEAD_MAPE].mean())
+        return book.cite_artifact(
+            scope, percent(value), text=f"{model}: mean month-ahead percentage error: {value:.4f}", value=value,
+            sql=scope.select(f"avg({MONTH_AHEAD_MAPE})", "art_forecast_backtest", f"model = {sql_literal(model)}"),
+        )
+
+    against = f", against {cite(naive)} for the seasonal naive forecast" if naive not in (None, champion) else ""
+    return (
+        "<p>Forecasting each month ahead and comparing with the published EIA monthly total, the champion is "
+        f"off by {cite(champion)} on average{against}.</p>"
+    )
+
+
 def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     forecast = arts.forecast
     scope = Scope(ctx.run_id, forecast)
@@ -288,12 +312,17 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
                 gap = float(naive_value["mase"].mean() - champion_value["mase"].mean())
                 beats = tag("Y" if gap > 0 else "P" if gap == 0 else "N")
         coverage = _backtest_cell(book, scope, backtest, forecast.champion, horizon, "coverage_80", as_percent=True)
-        rows.append([str(horizon), champion_mase, naive_mase, beats, coverage])
+        row = [str(horizon), champion_mase, naive_mase, beats, coverage]
+        if KNOWN_WEATHER_MASE in backtest:
+            row.append(_backtest_cell(
+                book, scope, backtest, forecast.champion, horizon, KNOWN_WEATHER_MASE, as_percent=False,
+            ))
+        rows.append(row)
+    headers = ["Horizon (days)", "Champion MASE", "Seasonal naive MASE", "Beats naive", "Coverage of the 80% interval"]
+    if KNOWN_WEATHER_MASE in backtest:
+        headers.append("Champion MASE given actual weather (diagnostic)")
     backtest_html = (
-        table(
-            ["Horizon (days)", "Champion MASE", "Seasonal naive MASE", "Beats naive", "Coverage of the 80% interval"],
-            rows, numeric=frozenset({0, 1, 2, 4}), centered=frozenset({3}),
-        )
+        table(headers, rows, numeric=frozenset({0, 1, 2, 4, 5}), centered=frozenset({3}))
         if rows else "<p>The backtest holds no rows for the champion.</p>"
     )
     psi = float(forecast.drift_psi)
@@ -306,8 +335,11 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     return f"""<h2 id="forecast">Forecast</h2>
 <p>The champion model is {champion_cited}, chosen by backtest: a more complex model takes over only when it cuts
 the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error scaled by the
-seasonal naive forecast, so a value below the naive row means the model beats repeating last season.</p>
+seasonal naive forecast, so a value below the naive row means the model beats repeating last season. Each
+forecast is scored using only the weather known on the day it is made. A score given the actual weather of the
+target days is a diagnostic and plays no part in choosing the champion.</p>
 {backtest_html}
+{_month_ahead(book, scope, backtest, forecast.champion, naive)}
 <p>Drift between the training window and recent send-out, as a population stability index: {psi_cited}.</p>
 {analysis(f"The drift is {band} by the usual bands for this index.")}
 <h4>Spread of the demand scenarios</h4>
