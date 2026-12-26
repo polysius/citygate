@@ -93,6 +93,7 @@ def test_plan_lists_the_month_chosen_for_each_overhaul(client):
     }]
     older = client.get("/plan", params={"run_id": OLD}).json()["maintenance"]
     assert older[0]["chosen_month"] == "2027-01-01"
+    assert older[0]["kept_usual_date"] is None  # written before the plan recorded it
 
 
 def test_capacity_sums_derates_by_asset_and_reason(client):

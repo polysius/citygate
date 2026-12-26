@@ -47,9 +47,9 @@ DERATES_SQL = """
 SELECT asset_id, resource, reason, sum(lost_fraction) AS lost
 FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason ORDER BY asset_id, lost DESC"""
 
-MAINTENANCE_SQL = """
-SELECT asset_id, earliest_month, latest_month, rule_month, chosen_month, kept_usual_date
-FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"""
+# Runs written before overhaul start dates have no kept_usual_date, so columns are picked after reading.
+MAINTENANCE_SQL = "SELECT * FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"
+MAINTENANCE_COLUMNS = ["asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "kept_usual_date"]
 
 REDUCTION_SQL = "SELECT sum(reduction_mmcf) AS total FROM art_demand_adjustment WHERE run_id = ?"
 
@@ -172,7 +172,13 @@ def derates(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
 
 
 def maintenance_schedule(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
-    return _read(warehouse, "art_maintenance_schedule", MAINTENANCE_SQL, run_id)
+    found = _read(warehouse, "art_maintenance_schedule", MAINTENANCE_SQL, run_id)
+    return found if found.empty else found.reindex(columns=MAINTENANCE_COLUMNS)
+
+
+def kept_usual_date_label(kept: object) -> str:
+    """yes, no, or blank for a run written before the plan recorded it."""
+    return "" if pd.isna(kept) else "yes" if kept else "no"
 
 
 def program_reduction_mmcf(warehouse: Warehouse, run_id: str) -> float | None:

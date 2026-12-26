@@ -186,7 +186,7 @@ class CitygateConsole(App):
                 (
                     r.asset_id,
                     *(str(m)[:7] for m in (r.earliest_month, r.latest_month, r.rule_month, r.chosen_month)),
-                    "yes" if r.kept_usual_date else "no",  # a job started earlier in its usual month moved too
+                    data.kept_usual_date_label(r.kept_usual_date),  # a job started earlier in its month moved too
                 )
                 for r in view.maintenance.itertuples()
             ],

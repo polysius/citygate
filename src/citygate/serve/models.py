@@ -61,7 +61,9 @@ class Overhaul(BaseModel):
     latest_month: str
     rule_month: str  # where the planner's usual date falls
     chosen_month: str
-    kept_usual_date: bool  # false also when the plan starts the job earlier inside its usual month
+    # False also when the plan starts the job earlier inside its usual month; None for runs written before
+    # the plan recorded it.
+    kept_usual_date: bool | None
 
 
 class PlanResponse(BaseModel):

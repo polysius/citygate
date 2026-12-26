@@ -90,3 +90,14 @@ def test_strategies_of_a_run_from_before_flood_risk_read_with_no_premium():
         strategies = data.strategies(warehouse, "r")
         assert data.flood_risk_premium_musd(strategies) is None
         assert data.surge_states(warehouse, "r").empty
+
+
+def test_an_overhaul_schedule_written_before_kept_usual_date_still_loads(tmp_path):
+    with Warehouse(tmp_path / "old.duckdb") as warehouse:
+        warehouse.replace("art_maintenance_schedule", pd.DataFrame({
+            "run_id": ["r"], "asset_id": ["CS-A"], "earliest_month": ["2027-01-01"], "latest_month": ["2027-02-01"],
+            "rule_month": ["2027-02-01"], "chosen_month": ["2027-01-01"], "share": [0.1],
+        }))
+        schedule = data.maintenance_schedule(warehouse, "r")
+    assert list(schedule["asset_id"]) == ["CS-A"]
+    assert schedule["kept_usual_date"].isna().all()

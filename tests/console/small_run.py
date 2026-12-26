@@ -107,7 +107,7 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "chosen_month": [MONTHS[scale - 1]],  # the two runs choose different months
                 "share": [0.2],
                 "rule_start_date": [MONTHS[2] + pd.Timedelta(days=20)],
-                "kept_usual_date": [False],
+                "kept_usual_date": [None if scale == 1 else False],  # the older run predates the column
             }
         ),
         "art_plan_strategies": pd.DataFrame(
