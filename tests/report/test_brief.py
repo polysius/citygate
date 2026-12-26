@@ -15,7 +15,7 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.report import BriefContext, default_source_provenance, render_brief
 from citygate.report.nodes import ARTIFACT_PINS, register
-from tests.report.builders import make_artifacts, make_capacity, make_findings, make_forecast, make_plan
+from tests.report.builders import MONTHS, make_artifacts, make_capacity, make_findings, make_forecast, make_plan
 from tests.report.claim_checks import assert_claims_hold
 from tests.report.conftest import save_all
 
@@ -67,8 +67,8 @@ def test_sections_come_in_the_stated_order(rendered):
     _, _, soup = rendered
     anchors = [h["id"] for h in soup.find_all("h2")]
     assert anchors == [
-        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "forecast", "candidates", "variance",
-        "quality", "evidence", "method",
+        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "flood", "forecast", "candidates",
+        "variance", "quality", "evidence", "method",
     ]
 
 
@@ -126,21 +126,23 @@ def claim_method(claims, starting: str) -> set[str]:
 @pytest.mark.parametrize(
     "starting", ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan"],
 )
-def test_in_sample_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
+def test_every_strategy_figure_is_recomputed_from_its_weather_year_outcomes(rendered, starting):
     _, claims, _ = rendered
-    in_sample = claims[claims["text"].str.startswith(starting) & claims["text"].str.contains("in sample")]
-    assert set(in_sample["method"]) == {"recomputes"}
-    for claim in in_sample.itertuples():
-        assert "art_plan_outcomes" in claim.sql
+    figures = claims[claims["text"].str.startswith(starting.replace("optimised plan", ""))]
+    assert figures["text"].str.contains("rule of thumb").any()
+    assert figures["text"].str.contains("out of sample").any()
+    assert set(figures["method"]) == {"recomputes"}
+    assert all("art_plan_strategy_outcomes" in sql for sql in figures["sql"])
 
 
-def test_a_saving_against_a_stored_cost_is_not_counted_as_recomputed(rendered):
-    """Only the optimised plan stores its weather years, so the other side of each gap is a stored figure."""
+def test_every_saving_is_recomputed_from_both_strategies_weather_years(rendered):
     _, claims, _ = rendered
-    assert claim_method(claims, "Saving ") == {"reads"}
+    savings = claims[claims["text"].str.startswith("Saving ")]
+    assert set(savings["method"]) == {"recomputes"}
+    assert not savings["sql"].str.contains("FROM art_plan_strategies").any()
 
 
-@pytest.mark.parametrize("title", ["earliest month", "latest month", "usual month"])
+@pytest.mark.parametrize("title", ["earliest month", "latest month", "usual date"])
 def test_overhaul_windows_are_recomputed_from_the_maintenance_jobs(rendered, title):
     _, claims, _ = rendered
     windows = claims[claims["text"].str.contains(f"{title} of the overhaul")]
@@ -159,8 +161,8 @@ def test_the_usual_month_query_follows_the_job_not_the_schedule(run, brief_conte
     built = make_artifacts(capacity=capacity)
     save_all(run, built)
     _, claims = render_brief(built, brief_context)
-    sql = claims.loc[claims["text"].str.startswith("CS-A-2: usual month"), "sql"].iloc[0]
-    assert run.warehouse.query(sql)["value"].iloc[0] == "2026-11"
+    sql = claims.loc[claims["text"].str.startswith("CS-A-2: usual date"), "sql"].iloc[0]
+    assert run.warehouse.query(sql)["value"].iloc[0] == "2026-11-01"
 
 
 def test_the_reader_is_told_up_front_how_many_claims_are_recomputed(rendered):
@@ -251,7 +253,7 @@ def test_requirement_matrix_marks_each_cell(rendered):
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
     cells = [[td.select_one("span.tag").get_text() if td.select_one("span.tag") else None
               for td in row.find_all("td")[1:]] for row in rows]
-    assert cells == [["Y", "P"], ["P", "unknown"], ["Y", "Y"]]
+    assert cells == [["Y", "P"], ["P", "N"], ["Y", "Y"]]
     assert set(claims["verdict"]) >= {"Y", "P"}
 
 
@@ -266,7 +268,8 @@ def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context
 
 def test_one_badly_served_weather_year_fails_the_worst_year_requirement(brief_context):
     plan = make_plan()
-    plan.outcomes.loc[2, "served_fraction"] = 0.90
+    coldest = plan.strategy_outcomes.query("strategy == 'optimised' and weather_year == 2021").index
+    plan.strategy_outcomes.loc[coldest, "served_fraction"] = 0.90
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     card = soup.find(id="strategy-optimised")
     assert card.select_one("h3 .tag").get_text() == "N"
@@ -324,12 +327,12 @@ def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):
     assert "crack repair" not in section_text(clean, "changes")
 
 
-def test_each_overhaul_is_listed_with_its_window_usual_month_and_chosen_month(rendered):
+def test_each_overhaul_is_listed_with_its_window_usual_date_and_chosen_month(rendered):
     _, _, soup = rendered
     rows = soup.find(id="maintenance").find_next("table").select("tbody tr")
     assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
-        ["CS-A-2", "Nov 2026", "Mar 2027", "Mar 2027", "Nov 2026"],
-        ["CS-C-1", "Nov 2026", "Jun 2027", "Jun 2027", "Jun 2027"],
+        ["CS-A-2", "Nov 2026", "Mar 2027", "6 Mar 2027", "Nov 2026", "no"],
+        ["CS-C-1", "Nov 2026", "Jun 2027", "4 Jun 2027", "Jun 2027", "yes"],
     ]
     assert "1 of 2 overhauls" in section_text(soup, "maintenance")
 
@@ -342,6 +345,73 @@ def test_the_value_of_choosing_the_months_is_headlined_out_of_sample_with_in_sam
     assert "$1.25M less" in head and "$3.00M" not in head
     text = section_text(soup, "maintenance")
     assert "In sample" in text and "$3.00M less" in text
+
+
+def test_a_move_inside_the_usual_month_is_counted_as_a_move(run, brief_context):
+    """December-only window, usual start 26 December: the chosen month is the usual one, the date is not."""
+    december = MONTHS[1]
+    plan = make_plan()
+    plan.maintenance.loc[1, ["earliest_month", "latest_month", "rule_month", "chosen_month"]] = [december] * 4
+    plan.maintenance.loc[1, ["rule_start_date", "kept_usual_date"]] = [date(2026, 12, 26), False]
+    built = make_artifacts(plan=plan)
+    save_all(run, built)
+
+    html, claims = render_brief(built, brief_context)
+
+    assert "2 of 2 overhauls" in section_text(parse(html), "maintenance")
+    moved = claims[claims["text"].str.startswith("Overhauls moved off their usual dates")]
+    assert run.warehouse.query(moved["sql"].iloc[0])["value"].iloc[0] == 2
+
+
+def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_case(rendered):
+    _, claims, soup = rendered
+    text = section_text(soup, "flood")
+    assert "$0.40M" in text
+    rows = soup.find(id="flood").find_next("table").select("tbody tr")
+    assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
+        ["No surge", "90.0%", "97.3%"],
+        ["3 m surge", "10.0%", "92.3%"],
+    ]
+    assert "assumptions of the twin, not measured" in text
+    assert "averages over these surge states" in text
+    assert "92.3% of demand, in weather year 2021 with a 3 m surge" in text
+    worst = claims[claims["text"].str.startswith("Lowest served fraction in any weather year and surge state")]
+    assert set(worst["method"]) == {"recomputes"}
+
+
+def test_flood_risk_that_moves_no_commitment_is_reported_from_the_stored_commitments(rendered):
+    _, claims, soup = rendered
+    text = section_text(soup, "flood")
+    assert "0 commitments" in text and "no storm" in text
+    count = claims[claims["text"].str.startswith("Commitments of the optimised plan that flood risk changed")]
+    assert set(count["method"]) == {"recomputes"}
+
+
+def test_the_commitments_flood_risk_moved_are_named(run, brief_context):
+    plan = make_plan()
+    plan.by_month.loc[2, "peaking_active_without_flood"] = False
+    plan.by_month.loc[3, "nomination_without_flood_mmcf"] += 50.0
+    plan.maintenance.loc[0, "chosen_month_without_flood"] = MONTHS[1]
+    built = make_artifacts(plan=plan)
+    save_all(run, built)
+
+    html, claims = render_brief(built, brief_context)
+
+    text = section_text(parse(html), "flood")
+    assert "3 commitments" in text
+    assert "pipeline nominations in Feb 2027" in text
+    assert "peaking contracts in Jan 2027" in text
+    assert "timing of the CS-A-2 overhaul" in text
+    assert_claims_hold(run.warehouse, claims[claims["text"].str.contains("flood risk changed")])
+
+
+def test_the_flood_claims_hold_in_a_run_with_no_movable_overhaul(run, brief_context):
+    built = make_artifacts(plan=make_plan(movable=False))
+    save_all(run, built)
+
+    _, claims = render_brief(built, brief_context)
+
+    assert_claims_hold(run.warehouse, claims[claims["text"].str.contains("flood risk changed")])
 
 
 def test_choosing_the_months_that_costs_more_out_of_sample_is_reported_as_more(brief_context):
@@ -385,7 +455,8 @@ def test_forecast_section_shows_the_honest_error_and_labels_the_known_weather_on
     assert first_row[headers.index("Champion MASE")] == "0.620"
     assert first_row[headers.index("Champion MASE given actual weather (diagnostic)")] == "0.440"
     text = section_text(soup, "forecast")
-    assert "weather known on the day it is made" in text
+    assert "send-out only through the last month end" in " ".join(text.split())
+    assert "weather known up to that day" in " ".join(text.split())
     assert "month ahead" in text and "6.3%" in text and "11.8%" in text
 
 

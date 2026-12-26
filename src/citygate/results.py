@@ -26,19 +26,23 @@ from citygate.decision.planning import (
     OPTIMISED_FIXED_MAINTENANCE,
     OUT_OF_SAMPLE_SUFFIX,
     RULE_OF_THUMB,
+    MovedCommitments,
+    commitments_moved_by_flood,
 )
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
+from citygate.report.sections_flood import SAME_SERVICE, surge_label
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
     "art_plan_strategies", "art_supply_plan", "art_maintenance_schedule", "art_capacity", "art_capacity_derates",
     "art_demand_scenarios", "art_demand_adjustment", "art_forecast_backtest", "art_forecast_points",
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
-    "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
+    "art_recsys_metrics", "art_revenue_variance", "art_brief_claims", "art_plan_strategy_outcomes",
+    "art_plan_surge_outcomes", "art_capacity_surge_states",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -111,10 +115,16 @@ held-out columns are the fair test: each weather year is costed under commitment
 
 Synthetic turbines and contract terms, with real prices and demand.
 
-The plan chooses the month of each turbine overhaul that still has slack, inside a window that ends at the
-usual date.
+The plan chooses when to do each turbine overhaul that still has slack: inside one month of a window that ends
+at the usual date, or on the usual dates.
 
 {maintenance}
+
+## Flood risk
+
+Real demand and weather, with a synthetic coast, assets and storm surge probabilities.
+
+{flood}
 
 ## What-if runs
 
@@ -126,10 +136,12 @@ Each run changes one graph variable and reruns the whole decision cycle. Expecte
 
 Real data: daily send-out is real monthly EIA deliveries spread over days by real Boston heating degree days.
 
-The backtest has {folds} rolling-origin folds. Each forecast sees only the weather known on the day it is made.
-MASE is scaled by the seasonal naive forecast, so a value below 1 beats repeating last week. The score given
-the actual weather of the target days is a diagnostic and plays no part in choosing the champion. The month
-ahead error forecasts each calendar month whole and compares it with the published EIA total.
+The backtest has {folds} rolling-origin folds. Each forecast sees send-out only through the last month end on or
+before the day it is made, and weather known up to that day. MASE divides each error by the error, on the training
+data, of repeating the value of one week before. The seasonal naive forecast repeats the latest known week, which
+can be weeks old, so compare a model with its row rather than with 1. The score given the actual weather of the
+target days is a diagnostic and plays no part in choosing the champion. The month ahead error forecasts each
+calendar month whole and compares it with the published EIA total.
 
 Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
 MASE by at least {min_improvement} and its 80% intervals cover at least {min_coverage} of backtest days.
@@ -253,6 +265,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
         maintenance=_maintenance_section(baseline),
+        flood=_flood_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
         min_improvement=f"{MIN_RELATIVE_IMPROVEMENT:.0%}",
         min_coverage=f"{MIN_INTERVAL_COVERAGE:.0%}",
@@ -290,6 +303,11 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
 
 def _month(value: date | pd.Timestamp) -> str:
     return pd.Timestamp(value).strftime("%B %Y")
+
+
+def _day(value: date | pd.Timestamp) -> str:
+    stamp = pd.Timestamp(value)
+    return f"{stamp.day} {stamp:%B %Y}"
 
 
 def _join(words: Sequence[str]) -> str:
@@ -383,20 +401,20 @@ def _maintenance_section(tables: Tables) -> str:
     rows = [
         [
             job.asset_id, f"{_month(job.earliest_month)} to {_month(job.latest_month)}",
-            _month(job.rule_month), _month(job.chosen_month),
+            _day(job.rule_start_date), _month(job.chosen_month), "yes" if job.kept_usual_date else "no",
         ]
         for job in schedule.sort_values("asset_id").itertuples()
     ]
-    table = _table(["Turbine", "Window", "Usual month", "Chosen month"], rows)
+    table = _table(["Turbine", "Window", "Usual date", "Chosen month", "On the usual dates"], rows)
 
-    moved = int((pd.to_datetime(schedule["chosen_month"]) != pd.to_datetime(schedule["rule_month"])).sum())
+    moved = int((~schedule["kept_usual_date"].astype(bool)).sum())
     fitted = _cost(tables, OPTIMISED_FIXED_MAINTENANCE) - _cost(tables, OPTIMISED)
     held_out = (
         _cost(tables, OPTIMISED_FIXED_MAINTENANCE + OUT_OF_SAMPLE_SUFFIX)
         - _cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX)
     )
     return (
-        f"{table}\n\nThe plan moves {moved} of {len(schedule)} overhauls off the usual month. "
+        f"{table}\n\nThe plan moves {moved} of {len(schedule)} overhauls off the usual dates. "
         f"{_maintenance_worth(fitted, held_out)}"
     )
 
@@ -412,6 +430,87 @@ def _maintenance_worth(fitted: float, held_out: float) -> str:
         f"Against the same plan with usual dates, choosing the months changes expected cost by "
         f"{_change_or_none(-fitted)} in sample and {_change_or_none(-held_out)} on held-out weather years."
     )
+
+
+# --- Flood risk --------------------------------------------------------------------------------
+
+
+def _flood_section(tables: Tables) -> str:
+    premium = float(_strategies(tables).loc[OPTIMISED, "flood_risk_premium_musd"])
+    surges = tables["art_plan_surge_outcomes"]
+    return "\n\n".join([
+        f"Weighing storm surges adds ${premium:,.2f}M to the expected cost of the optimised plan on the fitted years.",
+        _surge_table(surges, tables["art_capacity_surge_states"]),
+        f"{_probability_note(surges)} {_worst_case_sentences(tables)}",
+        _moved_by_flood_sentence(commitments_moved_by_flood(
+            tables["art_supply_plan"], tables["art_maintenance_schedule"]
+        )),
+    ])
+
+
+def _capacity_lost(states: pd.DataFrame) -> str:
+    """The largest share of each resource a surge takes away in any month."""
+    lost = {resource: float(states[f"{resource}_lost"].max()) for resource in RESOURCES}
+    taken = [f"{share:.0%} of {resource}" for resource, share in lost.items() if share > SHARE_TOLERANCE]
+    return _join(taken) or "none"
+
+
+def _surge_table(surges: pd.DataFrame, states: pd.DataFrame) -> str:
+    rows = [
+        [
+            surge_label(float(surge_m)),
+            f"{outcomes['probability'].iloc[0]:.0%}",
+            _capacity_lost(states[states["surge_m"] == surge_m]),
+            f"{outcomes['served_fraction'].min():.2%}",
+        ]
+        for surge_m, outcomes in surges.groupby("surge_m")
+    ]
+    header = ["Storm surge", "Probability", "Capacity lost", "Lowest share of demand served in any weather year"]
+    return _table(header, rows)
+
+
+def _probability_note(surges: pd.DataFrame) -> str:
+    if surges["surge_m"].nunique() == 1 and surges["surge_m"].iloc[0] > 0:
+        return "This run set that storm as certain to happen."
+    return "The probabilities are assumptions of the twin, not measured."
+
+
+def _worst_case_sentences(tables: Tables) -> str:
+    """The lowest service of any weather year, both averaged over the surges and under the worst of them."""
+    surges = tables["art_plan_surge_outcomes"]
+    years = tables["art_plan_strategy_outcomes"]
+    lowest_average = years.loc[years["strategy"] == OPTIMISED, "served_fraction"].min()
+    lowest = surges["served_fraction"].min()
+    sentence = (
+        "Figures per weather year are averages over the surge states, and the lowest of those averages for the "
+        f"optimised plan is {lowest_average:.2%}. "
+    )
+    if lowest >= 1 - SAME_SERVICE:
+        return sentence + "Every weather year is served in full under every surge state."
+
+    worst = surges[surges["served_fraction"] <= lowest + SAME_SERVICE]
+    in_years = _join([str(int(year)) for year in sorted(worst["weather_year"].unique())])
+    heights = sorted(float(surge) for surge in worst["surge_m"].unique())
+    if len(heights) == surges["surge_m"].nunique() > 1:
+        where = "under every surge state alike"
+    else:
+        where = "with " + _join(["no surge" if height == 0 else f"a {surge_label(height)}" for height in heights])
+    return sentence + f"The lowest single case serves {lowest:.2%} of demand, in weather year {in_years} {where}."
+
+
+def _moved_by_flood_sentence(moved: MovedCommitments) -> str:
+    if not moved.count:
+        return (
+            "Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking "
+            "contracts and overhaul timing are those of the plan fitted with no storm possible."
+        )
+    parts = []
+    if moved.nomination_months:
+        parts.append(f"pipeline nominations in {_join([_month(m) for m in moved.nomination_months])}")
+    if moved.peaking_months:
+        parts.append(f"peaking contracts in {_join([_month(m) for m in moved.peaking_months])}")
+    parts += [f"the timing of the {asset_id} overhaul" for asset_id in moved.overhauls]
+    return f"Flood risk changed these commitments of the optimised plan: {'; '.join(parts)}."
 
 
 # --- What-if runs ------------------------------------------------------------------------------
@@ -494,8 +593,9 @@ def _nomination_changes(baseline: Tables, variant: Tables) -> list[str]:
 
 
 def _overhaul_changes(baseline: Tables, variant: Tables) -> list[str]:
-    before = baseline["art_maintenance_schedule"].set_index("asset_id")["chosen_month"]
-    after = variant["art_maintenance_schedule"].set_index("asset_id")["chosen_month"]
+    before_schedule = baseline["art_maintenance_schedule"].set_index("asset_id")
+    after_schedule = variant["art_maintenance_schedule"].set_index("asset_id")
+    before, after = before_schedule["chosen_month"], after_schedule["chosen_month"]
     changes = []
     for asset_id in sorted(set(before.index) | set(after.index)):
         if asset_id not in after.index:
@@ -506,6 +606,11 @@ def _overhaul_changes(baseline: Tables, variant: Tables) -> list[str]:
             changes.append(
                 f"the {asset_id} overhaul moves from {_month(before[asset_id])} to {_month(after[asset_id])}"
             )
+        elif before_schedule.loc[asset_id, "kept_usual_date"] != after_schedule.loc[asset_id, "kept_usual_date"]:
+            if after_schedule.loc[asset_id, "kept_usual_date"]:
+                changes.append(f"the {asset_id} overhaul returns to its usual dates in {_month(after[asset_id])}")
+            else:
+                changes.append(f"the {asset_id} overhaul leaves its usual dates, staying in {_month(after[asset_id])}")
     return changes
 
 

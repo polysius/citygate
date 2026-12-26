@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date
 
 import numpy as np
@@ -19,6 +20,7 @@ from citygate.core.contracts import (
     ScenarioSet,
     SupplyPlan,
     SupplyTerms,
+    SurgeCapacity,
     VarianceReport,
     plan_months,
 )
@@ -30,12 +32,40 @@ WEATHER_YEARS = (2019, 2020, 2021)
 
 
 def make_schedule() -> pd.DataFrame:
-    """One overhaul brought forward from its usual month and one kept there."""
+    """One overhaul brought forward from its usual month and one kept on its usual date."""
     nov, mar, jun = MONTHS[0], MONTHS[4], MONTHS[7]
     return pd.DataFrame(
-        [("CS-A-2", nov, mar, mar, nov, 0.2), ("CS-C-1", nov, jun, jun, jun, 0.1)],
+        [
+            ("CS-A-2", nov, mar, mar, nov, 0.2, date(2027, 3, 6), False, nov, False),
+            ("CS-C-1", nov, jun, jun, jun, 0.1, date(2027, 6, 4), True, jun, True),
+        ],
         columns=list(SupplyPlan.MAINTENANCE_COLUMNS),
     )
+
+
+def make_strategy_outcomes(strategies: pd.DataFrame) -> pd.DataFrame:
+    """Three weather years per strategy whose means are the strategy's summary row."""
+    return pd.DataFrame([
+        {
+            "strategy": row.strategy,
+            "weather_year": year,
+            "total_cost_musd": row.expected_cost_musd + cost_swing,
+            "unserved_mmcf": unserved,
+            "served_fraction": row.served_fraction + served_swing,
+        }
+        for row in strategies.itertuples()
+        for year, cost_swing, served_swing, unserved in zip(
+            WEATHER_YEARS, (-8.0, 0.0, 8.0), (0.009, 0.009, -0.018), (0.0, 0.0, 12.0), strict=True
+        )
+    ])
+
+
+def make_surge_outcomes(outcomes: pd.DataFrame) -> pd.DataFrame:
+    """No surge nine times in ten; a 3 m surge costs a little more and serves less in the coldest year."""
+    calm = outcomes.assign(surge_m=0.0, probability=0.9)
+    flooded = outcomes.assign(surge_m=3.0, probability=0.1, total_cost_musd=outcomes["total_cost_musd"] + 1.0)
+    flooded.loc[2, "served_fraction"] -= 0.05
+    return pd.concat([calm, flooded], ignore_index=True)
 
 
 def make_maintenance_jobs() -> pd.DataFrame:
@@ -60,6 +90,8 @@ def make_plan(
         "peaking_cap_mmcf": np.full(12, 270.0),
         "storage_cap_mmcf": np.full(12, 2000.0),
         "citygate_price": np.linspace(4.0, 6.0, 12),
+        "nomination_without_flood_mmcf": np.linspace(2000.0, 3000.0, 12),
+        "peaking_active_without_flood": [False, False, True, True, True, False] + [False] * 6,
     })
     outcomes = pd.DataFrame({
         "scenario": [0, 1, 2],
@@ -92,8 +124,11 @@ def make_plan(
         strategies = pd.concat(
             [strategies, pd.DataFrame(fixed, columns=list(SupplyPlan.STRATEGY_COLUMNS))], ignore_index=True,
         )
+    strategies["expected_cost_without_flood_risk_musd"] = strategies["expected_cost_musd"] - 0.4
+    strategies["flood_risk_premium_musd"] = 0.4
     return SupplyPlan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
+        strategy_outcomes=make_strategy_outcomes(strategies), surge_outcomes=make_surge_outcomes(outcomes),
         expected_cost_musd=optimised_cost, served_fraction=served,
         **({"maintenance": make_schedule()} if movable else {}),
     )
@@ -135,10 +170,17 @@ def make_capacity(*, crack_on: str | None = None) -> Capacity:
             {"asset_id": crack_on, "resource": "pipeline", "month": m, "lost_fraction": 0.2, "reason": "crack repair"}
             for m in MONTHS[2:5]
         ]
-    return Capacity(
+    dry = Capacity(
         months=MONTHS, pipeline=np.full(12, 0.9), peaking=np.ones(12), storage=np.ones(12), detail=pd.DataFrame(rows),
         maintenance=make_maintenance_jobs(),
     )
+    flooded_peaking = np.ones(12)
+    flooded_peaking[2] = 0.6
+    surge_states = (
+        SurgeCapacity(0.0, 0.9, dry),
+        SurgeCapacity(3.0, 0.1, dataclasses.replace(dry, peaking=flooded_peaking)),
+    )
+    return dataclasses.replace(dry, surge_states=surge_states, without_flood=dry)
 
 
 def make_adjustment() -> DemandAdjustment:

@@ -20,7 +20,8 @@ def _strategies(optimised=(100.0, 110.0), rule=(130.0, 131.0), fixed=(104.0, 116
     ):
         rows.append((name, in_sample, 0.999))
         rows.append((name + "_out_of_sample", held_out, 0.998))
-    return pd.DataFrame(rows, columns=["strategy", "expected_cost_musd", "served_fraction"])
+    frame = pd.DataFrame(rows, columns=["strategy", "expected_cost_musd", "served_fraction"])
+    return frame.assign(flood_risk_premium_musd=0.41)
 
 
 def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
@@ -29,17 +30,47 @@ def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
         "nomination_mmcf": [nomination] * 12,
         "peaking_active": [month in peaking_months for month in range(12)],
         "mean_demand_mmcf": [900.0] * 12,
+        "nomination_without_flood_mmcf": [nomination] * 12,
+        "peaking_active_without_flood": [month in peaking_months for month in range(12)],
     })
 
 
-def _schedule(chosen="2026-11-01"):
+def _schedule(chosen="2026-11-01", *, kept=False, usual_start=date(2027, 3, 4)):
     return pd.DataFrame({
         "asset_id": ["CS-C-4"],
         "earliest_month": [date(2026, 9, 1)],
         "latest_month": [date(2027, 3, 1)],
         "rule_month": [date(2027, 3, 1)],
         "chosen_month": [date.fromisoformat(chosen)],
+        "rule_start_date": [usual_start],
+        "kept_usual_date": [kept],
+        "chosen_month_without_flood": [date.fromisoformat(chosen)],
+        "kept_usual_date_without_flood": [kept],
     })
+
+
+def _strategy_outcomes(strategies):
+    """Two weather years per strategy around its expected cost and service."""
+    return pd.DataFrame([
+        (row.strategy, year, row.expected_cost_musd + swing, 0.0, row.served_fraction - abs(swing) / 1000)
+        for row in strategies.itertuples()
+        for year, swing in ((2014, -2.0), (2015, 2.0))
+    ], columns=["strategy", "weather_year", "total_cost_musd", "unserved_mmcf", "served_fraction"])
+
+
+def _surge_outcomes():
+    return pd.DataFrame(
+        [(2014, 0.0, 0.9, 1.0), (2015, 0.0, 0.9, 0.99), (2014, 3.0, 0.1, 0.98), (2015, 3.0, 0.1, 0.91)],
+        columns=["weather_year", "surge_m", "probability", "served_fraction"],
+    )
+
+
+def _surge_states():
+    return pd.DataFrame(
+        [(0.0, 0.9, month, 0.0, 0.0, 0.0) for month in MONTHS]
+        + [(3.0, 0.1, month, 0.0, 0.25 if month == MONTHS[JANUARY] else 0.0, 0.0) for month in MONTHS],
+        columns=["surge_m", "probability", "month", "pipeline_lost", "peaking_lost", "storage_lost"],
+    )
 
 
 def _capacity(january_peaking=1.0):
@@ -63,6 +94,9 @@ def _scenarios(shift=0.0):
 def _tables(**replaced):
     tables = {
         "art_plan_strategies": _strategies(),
+        "art_plan_strategy_outcomes": _strategy_outcomes(_strategies()),
+        "art_plan_surge_outcomes": _surge_outcomes(),
+        "art_capacity_surge_states": _surge_states(),
         "art_supply_plan": _supply_plan(),
         "art_maintenance_schedule": _schedule(),
         "art_capacity": _capacity(),
@@ -157,14 +191,64 @@ def test_the_peaking_sentence_names_the_contracted_months(months, sentence):
 def test_the_maintenance_schedule_shows_the_move_and_what_it_is_worth():
     text = _flat(_render())
 
-    assert "| CS-C-4 | September 2026 to March 2027 | March 2027 | November 2026 |" in text
-    assert "moves 1 of 1 overhauls off the usual month" in text
+    assert "| CS-C-4 | September 2026 to March 2027 | 4 March 2027 | November 2026 | no |" in text
+    assert "moves 1 of 1 overhauls off the usual dates" in text
     assert "saves $4.0M in sample and $6.0M on held-out weather years" in text
+
+
+def test_a_move_inside_the_usual_month_is_counted_as_a_move():
+    december = date(2026, 12, 1)
+    schedule = _schedule(chosen="2026-12-01", usual_start=date(2026, 12, 26)).assign(
+        earliest_month=december, latest_month=december, rule_month=december,
+    )
+
+    text = _flat(_render(_tables(art_maintenance_schedule=schedule)))
+
+    assert "| CS-C-4 | December 2026 to December 2026 | 26 December 2026 | December 2026 | no |" in text
+    assert "moves 1 of 1 overhauls off the usual dates" in text
+
+
+def test_a_what_if_that_moves_an_overhaul_inside_its_month_says_so():
+    kept = _tables(art_maintenance_schedule=_schedule(chosen="2027-03-01", kept=True))
+    moved = _tables(art_maintenance_schedule=_schedule(chosen="2027-03-01"))
+
+    assert results.what_moved(kept, moved) == [
+        "the CS-C-4 overhaul leaves its usual dates, staying in March 2027"
+    ]
+    assert results.what_moved(moved, kept) == ["the CS-C-4 overhaul returns to its usual dates in March 2027"]
+
+
+def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_case():
+    text = _flat(_render())
+
+    assert "adds $0.41M to the expected cost of the optimised plan" in text
+    assert "| No surge | 90% | none | 99.00% |" in text
+    assert "| 3 m surge | 10% | 25% of peaking | 91.00% |" in text
+    assert "assumptions of the twin, not measured" in text
+    assert "averages over the surge states" in text
+    assert "91.00% of demand, in weather year 2015 with a 3 m surge" in text
+    assert "Flood risk changed none of the optimised plan's commitments" in text
+
+
+def test_the_flood_section_names_the_commitments_flood_risk_moved():
+    plan = _supply_plan()
+    plan.loc[JANUARY, "peaking_active_without_flood"] = False
+    plan.loc[FEBRUARY, "nomination_without_flood_mmcf"] += 50.0
+    schedule = _schedule().assign(chosen_month_without_flood=date(2026, 10, 1))
+
+    text = _flat(_render(_tables(art_supply_plan=plan, art_maintenance_schedule=schedule)))
+
+    assert (
+        "Flood risk changed these commitments of the optimised plan: pipeline nominations in February 2027; "
+        "peaking contracts in January 2027; the timing of the CS-C-4 overhaul."
+    ) in text
 
 
 def test_the_forecast_section_names_the_champion_and_both_kinds_of_error():
     text = _flat(_render())
 
+    assert "send-out only through the last month end on or before the day it is made" in text
+    assert "repeats the latest known week" in text
     assert "The champion is HDD regression." in text
     assert "lowers the mean MASE by at least 5%" in text
     assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% |" in text

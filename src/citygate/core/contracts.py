@@ -451,27 +451,40 @@ class SupplyPlan(Artifact):
 
     ``by_month.pipeline_cap_mmcf`` is what the pipeline can deliver once the chosen overhauls are taken off.
     ``maintenance`` states each job's chosen month beside its window and the month the planner's usual date
-    falls in, all as first-of-month dates.
+    falls in, all as first-of-month dates. A job can be moved without leaving its usual month, so
+    ``kept_usual_date`` says whether it works the days the usual date would (``rule_start_date``).
+
+    The ``..._without_flood`` columns of ``by_month`` and ``maintenance`` are what the same plan would have
+    committed to had no storm been possible, so a reader can see which commitments flood risk moved.
+
+    ``strategy_outcomes`` holds every strategy in every weather year, the probability-weighted mean over the
+    surge states; ``strategies`` summarises it. A held-out strategy is costed in the year it was held out.
     """
 
     KIND: ClassVar[str] = "SupplyPlan"
     MONTH_COLUMNS: ClassVar[tuple[str, ...]] = (
         "month", "nomination_mmcf", "peaking_active", "mean_demand_mmcf",
         "pipeline_cap_mmcf", "peaking_cap_mmcf", "storage_cap_mmcf", "citygate_price",
+        "nomination_without_flood_mmcf", "peaking_active_without_flood",
     )
     OUTCOME_COLUMNS: ClassVar[tuple[str, ...]] = (
         "scenario", "weather_year", "total_cost_musd", "unserved_mmcf", "served_fraction",
         "peaking_mmcf", "storage_withdrawn_mmcf", "surplus_resold_mmcf",
     )
     STRATEGY_COLUMNS: ClassVar[tuple[str, ...]] = ("strategy", "expected_cost_musd", "served_fraction")
+    STRATEGY_OUTCOME_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "strategy", "weather_year", "total_cost_musd", "unserved_mmcf", "served_fraction",
+    )
     MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "share",
+        "rule_start_date", "kept_usual_date", "chosen_month_without_flood", "kept_usual_date_without_flood",
     )
 
     months: tuple[date, ...]
     by_month: pd.DataFrame
     outcomes: pd.DataFrame
     strategies: pd.DataFrame
+    strategy_outcomes: pd.DataFrame
     expected_cost_musd: float
     served_fraction: float
     maintenance: pd.DataFrame = field(
@@ -485,6 +498,7 @@ class SupplyPlan(Artifact):
         _require_columns(self.outcomes, self.OUTCOME_COLUMNS, "SupplyPlan.outcomes")
         _require_columns(self.strategies, self.STRATEGY_COLUMNS, "SupplyPlan.strategies")
         _require_columns(self.maintenance, self.MAINTENANCE_COLUMNS, "SupplyPlan.maintenance")
+        _require_columns(self.strategy_outcomes, self.STRATEGY_OUTCOME_COLUMNS, "SupplyPlan.strategy_outcomes")
 
     @property
     def nominations_mmcf(self) -> np.ndarray:
@@ -495,6 +509,7 @@ class SupplyPlan(Artifact):
             "art_supply_plan": self.by_month,
             "art_plan_outcomes": self.outcomes,
             "art_plan_strategies": self.strategies,
+            "art_plan_strategy_outcomes": self.strategy_outcomes,
             "art_maintenance_schedule": self.maintenance,
         }
         if not self.surge_outcomes.empty:
