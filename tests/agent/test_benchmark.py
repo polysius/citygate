@@ -27,8 +27,8 @@ def offline_agent(warehouse):
     return Agent(warehouse, OfflineLLM(QUESTIONS))
 
 
-def test_the_benchmark_has_about_twenty_five_unique_questions():
-    assert 25 <= len(QUESTIONS) <= 30
+def test_the_benchmark_has_about_thirty_unique_questions():
+    assert 25 <= len(QUESTIONS) <= 35
     assert len({q.id for q in QUESTIONS}) == len({q.question for q in QUESTIONS}) == len(QUESTIONS)
 
 
@@ -59,6 +59,10 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
     assert gold("q23") == (("thermostat",),)
     assert gold("q29") == (("CS-C-2", MONTHS[3]), ("CS-N-1", MONTHS[1]))  # each overhaul's chosen month
     assert gold("q30") == ((0.40,),)  # the optimised row of the latest run, not the older 0.75
+    assert gold("q31") == ((True,),)  # the worst case, 0.97, is at the lowest ceiling; the older run's is not
+    assert gold("q32") == (("pipeline, peaking",),)  # the limits of the case with the lowest ceiling
+    assert gold("q33") == (("hdd_linear",),)  # the only positive bias in the latest run
+    assert gold("q34") == (("gbm",),)
 
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
@@ -80,7 +84,7 @@ def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):
     report = evaluate(Agent(real_gold, llm), real_gold, QUESTIONS, llm.mode)
 
     assert report["summary"]["questions"] == 16
-    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 31)}
+    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 35)}
     assert report["summary"]["execution_accuracy"] == 1.0
 
 

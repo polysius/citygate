@@ -205,3 +205,38 @@
     SELECT flood_risk_premium_musd FROM art_plan_strategies
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
       AND strategy = 'optimised'
+
+- id: q31
+  difficulty: hard
+  question: Is the optimised plan's worst case limited by capacity?
+  gold_sql: >
+    SELECT lowest_served_fraction < 1 - 1e-5 AND lowest_served_fraction >= (
+        SELECT min(capacity_bound_served_fraction) FROM art_plan_surge_outcomes
+        WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)) - 1e-5 AS limited_by_capacity
+    FROM art_plan_strategies
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+      AND strategy = 'optimised'
+
+- id: q32
+  difficulty: hard
+  question: Which resources limit service in the worst weather year and surge?
+  gold_sql: >
+    SELECT capacity_bound_limits FROM art_plan_surge_outcomes
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+    ORDER BY capacity_bound_served_fraction ASC, weather_year ASC, surge_m ASC LIMIT 1
+
+- id: q33
+  difficulty: medium
+  question: Which forecast model over-forecasts months the most?
+  gold_sql: >
+    SELECT model FROM art_forecast_backtest
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1) AND month_ahead_bias > 0
+    ORDER BY month_ahead_bias DESC, model ASC LIMIT 1
+
+- id: q34
+  difficulty: medium
+  question: Which forecast model has the lowest month-ahead error?
+  gold_sql: >
+    SELECT model FROM art_forecast_backtest
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+    ORDER BY month_ahead_mape ASC, model ASC LIMIT 1

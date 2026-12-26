@@ -18,6 +18,8 @@ from citygate.core.warehouse import Warehouse
 OLD_RUN = "run-old"
 NEW_RUN = "run-new"
 MONTHS = plan_months(date(2026, 11, 1))
+# (month_ahead_mape, month_ahead_bias) of each forecast model; a positive bias over-forecasts.
+MONTH_AHEAD_SCORES = {"seasonal_naive": (0.09, -0.01), "hdd_linear": (0.06, 0.01), "gbm": (0.05, -0.02)}
 
 
 def build_world(warehouse: Warehouse) -> None:
@@ -32,11 +34,15 @@ def build_world(warehouse: Warehouse) -> None:
     )
     add_run(warehouse, OLD_RUN, datetime(2026, 1, 1, tzinfo=UTC), peak_month=2, minimum_served=0.50,
             cheapest="naive", alerts=["CS-S-1"], lost={"CS-S-2": ("pipeline", 0.25, "rul alert")},
-            top_offer="O1", worst_variance_month=0, flood_premium=0.75)
+            top_offer="O1", worst_variance_month=0, flood_premium=0.75,
+            capacity_ceiling=0.60, capacity_limits="pipeline",
+            month_ahead_scores={"seasonal_naive": (0.04, 0.05), "hdd_linear": (0.07, -0.01), "gbm": (0.08, 0.01)})
     add_run(warehouse, NEW_RUN, datetime(2026, 2, 1, tzinfo=UTC), peak_month=5, minimum_served=0.97,
             cheapest="optimised", alerts=["CS-N-1", "CS-C-2"],
             lost={"CS-N-1": ("pipeline", 0.25, "rul alert"), "LNG-A": ("peaking", 0.60, "flood depth 0.8 m")},
-            top_offer="O3", worst_variance_month=3, flood_premium=0.40)
+            top_offer="O3", worst_variance_month=3, flood_premium=0.40,
+            capacity_ceiling=0.97, capacity_limits="pipeline, peaking",
+            month_ahead_scores={"seasonal_naive": (0.09, -0.03), "hdd_linear": (0.06, 0.02), "gbm": (0.05, -0.01)})
 
 
 def _recsys_gold(warehouse: Warehouse) -> None:
@@ -79,7 +85,8 @@ def _recsys_gold(warehouse: Warehouse) -> None:
 def add_run(
     warehouse: Warehouse, run_id: str, started_at: datetime, *, peak_month: int, minimum_served: float,
     cheapest: str, alerts: list[str], lost: dict[str, tuple[str, float, str]], top_offer: str,
-    worst_variance_month: int, flood_premium: float = 0.25,
+    worst_variance_month: int, flood_premium: float = 0.25, capacity_ceiling: float = 1.0,
+    capacity_limits: str = "", month_ahead_scores: dict[str, tuple[float, float]] = MONTH_AHEAD_SCORES,
 ) -> None:
     """Record a run and the artifact rows it wrote, stamped with ``run_id`` like RunContext.save does."""
     warehouse.execute("INSERT INTO runs VALUES (?, 'test', '{}', ?, NULL, 'ok')", [run_id, started_at])
@@ -112,6 +119,7 @@ def add_run(
         "strategy": ["optimised", "naive"],
         "expected_cost_musd": [100.0 if cheapest == "optimised" else 130.0, 100.0 if cheapest == "naive" else 130.0],
         "served_fraction": [0.99, 0.98],
+        "lowest_served_fraction": [minimum_served, minimum_served - 0.05],
     })
     strategies["flood_risk_premium_musd"] = [flood_premium, 2 * flood_premium]
     strategies["expected_cost_without_flood_risk_musd"] = (
@@ -125,7 +133,16 @@ def add_run(
         "scenario": [0, 0], "weather_year": [2015, 2015], "surge_m": [0.0, 3.0], "probability": [0.9, 0.1],
         "total_cost_musd": [100.0, 110.0], "unserved_mmcf": [0.0, 5.0], "served_fraction": [0.999, minimum_served],
         "peaking_mmcf": [0.0, 10.0],
+        # Only the surge can be short of capacity, so its row holds the lowest ceiling.
+        "capacity_bound_served_fraction": [1.0, capacity_ceiling],
+        "capacity_bound_unserved_mmcf": [0.0, 1000 * (1 - capacity_ceiling)],
+        "capacity_bound_limits": ["", capacity_limits],
     })
+    backtest = pd.DataFrame([
+        {"model": model, "horizon_days": horizon, "month_ahead_mape": mape, "month_ahead_bias": bias}
+        for model, (mape, bias) in month_ahead_scores.items()
+        for horizon in (1, 30)
+    ])
     outcomes = pd.DataFrame({
         "scenario": [0, 1], "weather_year": [2015, 2016], "total_cost_musd": [100.0, 140.0],
         "unserved_mmcf": [0.0, 5.0], "served_fraction": [0.999, minimum_served],
@@ -159,7 +176,7 @@ def add_run(
         "art_recommendations": recommendations,
         "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
         "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
-        "art_plan_surge_outcomes": surge_outcomes,
+        "art_plan_surge_outcomes": surge_outcomes, "art_forecast_backtest": backtest,
     }
     for table, frame in frames.items():
         stamped = frame.copy()
