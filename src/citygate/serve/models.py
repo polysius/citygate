@@ -26,6 +26,21 @@ class Strategy(BaseModel):
     strategy: str
     expected_cost_musd: float | None
     served_fraction: float | None
+    # None on the held-out rows, which are not fitted without flood.
+    expected_cost_without_flood_risk_musd: float | None
+    flood_risk_premium_musd: float | None
+
+
+class SurgeState(BaseModel):
+    """One storm surge the plan weighs. A loss is the share of the resource gone in the worst plan month."""
+
+    surge_m: float
+    probability: float
+    pipeline_lost: float | None
+    peaking_lost: float | None
+    storage_lost: float | None
+    expected_cost_musd: float | None  # of the optimised plan if this surge happens, mean over weather years
+    served_fraction: float | None
 
 
 class PlanMonth(BaseModel):
@@ -55,6 +70,8 @@ class PlanResponse(BaseModel):
     strategies: list[Strategy]
     maintenance: list[Overhaul]  # empty when no overhaul could be moved
     program_reduction_mmcf: float | None
+    flood_risk_premium_musd: float | None  # what flood risk adds to the optimised plan's expected cost
+    surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
 
 
 class CapacityMonth(BaseModel):

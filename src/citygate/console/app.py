@@ -95,6 +95,9 @@ class CitygateConsole(App):
             with TabPane("Plan", id="plan"), VerticalScroll():
                 yield Static("Supply strategies", classes="heading")
                 yield DataTable(id="strategies", cursor_type="row")
+                yield Static("Flood risk: the storm-surge states the plan weighs", classes="heading")
+                yield DataTable(id="surge-states", cursor_type="row")
+                yield Static(id="flood-premium", classes="muted")
                 yield Static("Monthly nomination against capacity", classes="heading")
                 yield Static(id="plan-bars")
                 yield Static("Capacity derates by asset and reason", classes="heading")
@@ -112,7 +115,7 @@ class CitygateConsole(App):
                 yield DataTable(id="health", cursor_type="row")
                 yield Static("Inspection findings", classes="heading")
                 yield DataTable(id="findings", cursor_type="row")
-                yield Static("Flood depths", classes="heading")
+                yield Static("Flood depths of a storm made certain with storm_surge_m", classes="heading")
                 yield DataTable(id="flood", cursor_type="row")
             with TabPane("Ask", id="ask"), VerticalScroll():
                 yield Input(placeholder="Ask about the twin's data, then press Enter", id="question")
@@ -158,12 +161,18 @@ class CitygateConsole(App):
     def _show_plan(self, view: data.RunView) -> None:
         fill_table(
             self.query_one("#strategies", DataTable),
-            ("strategy", "expected cost ($M)", "served"),
+            ("strategy", "expected cost ($M)", "served", "flood risk premium ($M)"),
             [
-                (r.strategy, _number(r.expected_cost_musd), _number(r.served_fraction, ".2%"))
+                (
+                    r.strategy,
+                    _number(r.expected_cost_musd),
+                    _number(r.served_fraction, ".2%"),
+                    _number(r.flood_risk_premium_musd, ".2f"),
+                )
                 for r in view.strategies.itertuples()
             ],
         )
+        self._show_flood_risk(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
         fill_table(
             self.query_one("#derates", DataTable),
@@ -185,6 +194,31 @@ class CitygateConsole(App):
         if view.reduction_mmcf is not None:
             lines.append(f"Efficiency programs remove {view.reduction_mmcf:,.0f} MMcf of residential demand.")
         self.query_one("#reduction", Static).update("\n".join(lines))
+
+    def _show_flood_risk(self, view: data.RunView) -> None:
+        fill_table(
+            self.query_one("#surge-states", DataTable),
+            ("surge (m)", "chance", "pipeline lost", "peaking lost", "storage lost", "plan cost ($M)", "served"),
+            [
+                (
+                    f"{r.surge_m:g}",
+                    _number(r.probability, ".1%"),
+                    _number(r.pipeline_lost, ".0%"),
+                    _number(r.peaking_lost, ".0%"),
+                    _number(r.storage_lost, ".0%"),
+                    _number(r.expected_cost_musd),
+                    _number(r.served_fraction, ".2%"),
+                )
+                for r in view.surge_states.itertuples()
+            ],
+        )
+        premium = data.flood_risk_premium_musd(view.strategies)
+        self.query_one("#flood-premium", Static).update(
+            "This run did not price flood risk."
+            if premium is None
+            else f"Flood risk adds ${premium:,.2f}M to the optimised plan's expected cost. "
+            "Each loss is the share of the resource gone in the worst plan month."
+        )
 
     def _show_forecast(self, view: data.RunView) -> None:
         self.query_one("#forecast-chart", Static).update(charts.forecast_chart(view.forecast))

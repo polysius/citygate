@@ -197,3 +197,11 @@
     SELECT asset_id, chosen_month FROM art_maintenance_schedule
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY asset_id
+
+- id: q30
+  difficulty: medium
+  question: What does flood risk add to the optimised plan's expected cost?
+  gold_sql: >
+    SELECT flood_risk_premium_musd FROM art_plan_strategies
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+      AND strategy = 'optimised'

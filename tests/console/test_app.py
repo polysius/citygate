@@ -37,13 +37,26 @@ async def test_plan_tab_shows_strategies_bars_derates_overhauls_and_reduction(sm
     app = CitygateConsole(small_settings)
     async with app.run_test(size=SIZE):
         assert app.sub_title == f"run {NEW}"
-        assert _cells(app, "#strategies")[0][:2] == ["stochastic", "20.0"]
+        assert _cells(app, "#strategies")[0][:2] == ["optimised", "20.0"]
         bars = _text(app, "#plan-bars")
         assert "2027-02" in bars and "peaking" in bars
         assert ["CS-B", "pipeline", "overhaul", "0.50"] in _cells(app, "#derates")
         assert _cells(app, "#maintenance") == [["CS-B", "2027-01", "2027-03", "2027-03", "2027-02"]]
         assert "2027-02" in _text(app, "#reduction")  # the peaking month
         assert "12 MMcf" in _text(app, "#reduction")
+
+
+@pilot_test
+async def test_plan_tab_shows_the_surge_states_and_the_flood_risk_premium(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=(140, 50)):
+        assert _cells(app, "#strategies")[0][3] == "0.50"
+        assert _cells(app, "#surge-states") == [
+            ["0", "90.0%", "0%", "0%", "0%", "18.0", "100.00%"],
+            ["3", "10.0%", "0%", "60%", "0%", "30.0", "98.00%"],
+        ]
+        premium = str(app.query_one("#flood-premium", Static).render())
+        assert "Flood risk adds $0.50M to the optimised plan's expected cost" in premium
 
 
 @pilot_test

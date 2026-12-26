@@ -154,42 +154,30 @@
           "id": "supply-scenarios",
           "title": "Expected cost over scenarios",
           "teach": [
-            "The plan must be fixed before the winter's weather is known. So each candidate plan is run through every historical weather year, called a scenario, and its cost is recorded for each. The expected cost is the average over the scenarios.",
+            "The plan must be fixed before the winter's weather is known. So each candidate plan is run through every historical weather year and its cost is recorded for each. A storm surge can also flood a supply site, so each weather year is paired with each surge state. One pair is one scenario.",
+            "A surge state is a surge height and the chance of it. The twin assumes no damaging surge at 0.86, 1 m at 0.10, 2 m at 0.03 and 3 m at 0.01. These are assumptions, not measurements. The expected cost is the probability-weighted average over the scenarios: every weather year counts the same, and each surge state counts by its chance.",
             "Gas that cannot be delivered is charged at a heavy penalty, because running short in winter costs far more than any contract fee. A plan that is cheapest in an average year can still be the wrong plan if it fails in a cold one.",
-            "Losing capacity never makes the best plan cheaper. The take-or-pay bill stays, and storage gas that no longer fits in a derated month, and cannot be withdrawn within that month's rate limit, is written off at no value."
+            "Losing capacity never makes the best plan cheaper. The take-or-pay bill stays, and storage gas that no longer fits in a derated month, and cannot be withdrawn within that month's rate limit, is written off at no value.",
+            "The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no storm could happen. It is the most that removing the risk could save in a plan year, under these assumptions.",
+            "A plan can price a risk without changing any decision. On seed 7 the premium is about $0.41M, yet nominations, peaking months and overhaul months stay the same, even when a 3 m surge is certain. Only the coastal plant LNG-A floods, and peaking is still worth contracting with less of it available. That is a finding about the decision, not a failure of the model."
           ],
           "exercises": [
             {
-              "id": "supply-scenarios-q1",
-              "prompt": "Why score a plan under many weather years?",
-              "explain": "Planning under uncertainty means judging a plan by the range of winters it might face.",
+              "id": "supply-scenarios-q9",
+              "prompt": "With flood risk, what is one scenario in the supply plan?",
+              "explain": "The plan is fixed before both are known, so it faces every weather year under every surge state.",
               "concepts": [
+                "flood-risk",
                 "expected-cost"
               ],
               "type": "choice",
               "options": [
-                "Because contracts last many years",
-                "To avoid using a forecast",
-                "To make the optimiser slower",
-                "The weather is unknown when the plan is made"
+                "A historical weather year paired with a storm-surge state",
+                "A weather year in which a flood was recorded",
+                "A surge height with its own separate supply plan",
+                "A month of the plan year with a storm in it"
               ],
-              "answer": 3
-            },
-            {
-              "id": "supply-scenarios-q2",
-              "prompt": "What is the expected cost of a plan?",
-              "explain": "Averaging over scenarios counts each plausible winter once.",
-              "concepts": [
-                "expected-cost"
-              ],
-              "type": "choice",
-              "options": [
-                "Its cost in the average scenario",
-                "Its cheapest contract",
-                "The average of its cost across the weather scenarios",
-                "Its cost in the coldest scenario"
-              ],
-              "answer": 2
+              "answer": 0
             },
             {
               "id": "supply-scenarios-q3",
@@ -209,6 +197,24 @@
               "answer": 3
             },
             {
+              "id": "supply-scenarios-q10",
+              "prompt": "A plan costs 100 with no surge, which has probability 0.9, and 130 with a surge, which has probability 0.1. Without flood risk it would be planned the same way and cost 100. What is the flood risk premium?",
+              "explain": "The expected cost is 0.9 x 100 + 0.1 x 130 = 103, which is 3 above the cost with no flood.",
+              "concepts": [
+                "risk-premium",
+                "expected-cost",
+                "flood-risk"
+              ],
+              "type": "choice",
+              "options": [
+                "30",
+                "3",
+                "103",
+                "13"
+              ],
+              "answer": 1
+            },
+            {
               "id": "supply-scenarios-q4",
               "prompt": "Why is unserved gas penalised so heavily?",
               "explain": "A heavy penalty makes the optimiser buy insurance, such as peaking supply, for the cold years.",
@@ -223,19 +229,6 @@
                 "Unserved gas is not counted in the cost"
               ],
               "answer": 2
-            },
-            {
-              "id": "supply-scenarios-q5",
-              "prompt": "Finish the sentence.",
-              "explain": "Expected cost is the objective the optimiser works on.",
-              "concepts": [
-                "expected-cost"
-              ],
-              "type": "fill",
-              "code": "The plan is chosen to minimise ___ cost over the weather scenarios.",
-              "accepted": [
-                "expected"
-              ]
             },
             {
               "id": "supply-scenarios-q6",
@@ -264,21 +257,31 @@
               ]
             },
             {
-              "id": "supply-scenarios-q8",
-              "prompt": "Storage is derated and some gas in it no longer fits or can be withdrawn that month. What does the plan do with it?",
-              "explain": "The write-off is what keeps a loss of capacity from ever lowering the cost of the plan.",
+              "id": "supply-scenarios-q11",
+              "prompt": "What is the chance that a storm surge takes any supply capacity away?",
+              "explain": "The answer is read from the latest run's surge states.",
               "concepts": [
-                "capacity-derate",
-                "storage"
+                "flood-risk"
+              ],
+              "type": "live",
+              "generator": "surge_capacity_loss_chance"
+            },
+            {
+              "id": "supply-scenarios-q12",
+              "prompt": "Flood risk raises the plan's expected cost, but every nomination, peaking month and overhaul month stays the same. What follows?",
+              "explain": "The premium measures what the risk costs. A decision moves only when the risk changes which choice is cheapest.",
+              "concepts": [
+                "risk-premium",
+                "flood-risk"
               ],
               "type": "choice",
               "options": [
-                "Sells it back at the contract price",
-                "Writes it off at no value",
-                "Moves it into the pipeline minimum",
-                "Counts it as served demand"
+                "The model left the flood out when it chose among the possible decisions",
+                "The premium is a solver error, because a priced risk always changes the plan",
+                "The risk has a cost, and the same decisions are still the cheapest once it counts",
+                "Flooding can never move this plan, whatever contracts and sites it has"
               ],
-              "answer": 1
+              "answer": 2
             }
           ]
         }
