@@ -156,6 +156,12 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
                 models.SiteProtection(**row)
                 for row in records(data.site_protection(scope.warehouse, scope.run_id))
             ],
+            weather_information=[
+                _weather_information(row)
+                for row in records(data.weather_information(scope.warehouse, scope.run_id))
+            ],
+            trended_weather_years=data.requested_weather_trend(scope.warehouse, scope.run_id),
+            trend_f_per_year=data.weather_trend_f_per_year(scope.warehouse, scope.run_id),
             capacity_ceiling=None if ceiling is None else _capacity_ceiling(ceiling),
             capacity_bound_cases=[] if ceiling is None else [_bound_case(row) for row in records(surge_cases)],
         )
@@ -244,9 +250,18 @@ def _strategy(row: dict, ceiling: BoundSummary | None) -> models.Strategy:
     return models.Strategy(**row, worst_case_is_capacity_limit=is_limit)
 
 
-def _resources(limits: str | None) -> list[str]:
-    """The warehouse keeps the resources at their limit as one comma-separated string."""
-    return limits.split(", ") if limits else []
+def _listed(joined: str | None) -> list[str]:
+    """The warehouse keeps a list, such as the resources at their limit, as one comma-separated string."""
+    return joined.split(", ") if joined else []
+
+
+def _weather_information(row: dict) -> models.WeatherInformation:
+    # A missing list stays None, so that "not applicable" does not read as "none committed".
+    commitments = {
+        column: None if row[column] is None else _listed(row[column])
+        for column in ("peaking_months", "overhaul_months")
+    }
+    return models.WeatherInformation(**{**row, **commitments})
 
 
 def _capacity_ceiling(ceiling: BoundSummary) -> models.CapacityCeiling:
@@ -254,12 +269,12 @@ def _capacity_ceiling(ceiling: BoundSummary) -> models.CapacityCeiling:
         service_target=SERVICE_TARGET,
         lowest_served_fraction=ceiling.lowest_served_fraction,
         shortfall_mmcf=ceiling.shortfall_mmcf,
-        limits=_resources(ceiling.limits),
+        limits=_listed(ceiling.limits),
     )
 
 
 def _bound_case(row: dict) -> models.CapacityBoundCase:
-    return models.CapacityBoundCase(**{**row, "capacity_bound_limits": _resources(row["capacity_bound_limits"])})
+    return models.CapacityBoundCase(**{**row, "capacity_bound_limits": _listed(row["capacity_bound_limits"])})
 
 
 def _run(row: dict) -> models.Run:

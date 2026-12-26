@@ -249,3 +249,12 @@
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
       AND asset_id <> 'every site'
     ORDER BY value_musd DESC, asset_id ASC LIMIT 1
+
+- id: q36
+  difficulty: hard
+  question: How much more a year is a plan made for an average winter expected to cost than the optimised plan?
+  gold_sql: >
+    SELECT max(expected_cost_musd) FILTER (WHERE plan = 'mean_weather')
+      - max(expected_cost_musd) FILTER (WHERE plan = 'optimised') AS extra_cost_musd
+    FROM art_weather_information
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)

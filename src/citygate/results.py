@@ -56,7 +56,7 @@ from citygate.report.fmt import joined, served_percent
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, storm_is_certain, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
-from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words
+from citygate.report.sections_plan import SERVICE_TARGET, WEATHER_PLAN_LABELS, at_limit_clause, limits_in_words
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
@@ -87,11 +87,6 @@ STRATEGY_LABELS = {
     OPTIMISED: "Optimised plan",
     OPTIMISED_FIXED_MAINTENANCE: "Optimised plan, usual overhaul dates",
     RULE_OF_THUMB: "Rule of thumb",
-}
-WEATHER_PLAN_LABELS = {
-    OPTIMISED: "Optimised plan",
-    MEAN_WEATHER: "Plan for an average winter",
-    PERFECT_WEATHER: "Perfect weather foresight",
 }
 MODEL_LABELS = {
     "seasonal_naive": "Seasonal naive",

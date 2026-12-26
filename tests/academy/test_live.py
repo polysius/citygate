@@ -77,6 +77,10 @@ def add_run(
     tables["art_site_protection"] = pd.DataFrame({
         "asset_id": ["LNG-A", "every site"], "value_musd": [saving, saving + 1],
     })
+    tables["art_weather_information"] = pd.DataFrame({
+        "plan": ["optimised", "mean_weather", "perfect_weather_foresight"],
+        "expected_cost_musd": [1582.91, 1606.34 if model == "gbm" else 1590.0, 1572.58],
+    })
     for name, frame in tables.items():
         warehouse.append(name, frame.assign(run_id=run_id))
 
@@ -108,6 +112,7 @@ def test_each_generator_answers_from_the_latest_run(world):
         "worst_case_cause": "A capacity limit: even ignoring cost, no commitment could raise the worst case",
         "champion_month_ahead_bias": "It forecasts months too high",
         "protection_lower_bound": "Unserved gas costs the filed penalty only, and repair costs and safety are left out",
+        "average_winter_cost": "$23.4M",
     }
     assert set(expected) == set(GENERATORS)
     for name, answer in expected.items():
@@ -354,3 +359,12 @@ def test_protection_that_saves_nothing_or_was_never_valued_makes_no_question(wor
     assert GENERATORS["protection_lower_bound"](world) is None
     world.execute("DROP TABLE art_site_protection")
     assert GENERATORS["protection_lower_bound"](world) is None
+
+
+def test_the_average_winter_question_needs_the_table_and_a_saving(world):
+    question = GENERATORS["average_winter_cost"](world)
+    assert set(question.options) == {"$23.4M", "$10.3M", "$33.7M"}
+    world.execute("UPDATE art_weather_information SET expected_cost_musd = 1582.91 WHERE plan = 'mean_weather'")
+    assert GENERATORS["average_winter_cost"](world) is None
+    world.execute("DROP TABLE art_weather_information")
+    assert GENERATORS["average_winter_cost"](world) is None

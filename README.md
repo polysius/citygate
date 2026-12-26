@@ -79,7 +79,8 @@ uv run citygate graph palette
   chosen month of each overhaul that can move, each strategy's single worst case and the capacity ceiling.
   It also lists the value of protecting each flooded site, and each strategy's cost and worst case on the latest
   30 weather years. The console's Plan tab shows the protection table, and the 30-year figures when a run used
-  another window or trended years.
+  another window or trended years. Both also compare the optimised plan with a plan for an average winter and
+  with perfect weather foresight, and `GET /plan` says whether the run used trended weather years.
   `GET /forecast` includes each model's month-ahead MAPE and signed bias. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 

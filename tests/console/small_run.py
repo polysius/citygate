@@ -281,8 +281,9 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
             }
         ),
     }
-    if run_id == NEW:  # run-old predates the value of site protection
+    if run_id == NEW:  # run-old predates these two tables
         tables["art_site_protection"] = _site_protection(keys | {"artifact_id": ids["plan"]})
+        tables["art_weather_information"] = _weather_information(keys | {"artifact_id": ids["plan"]})
     return tables
 
 
@@ -298,6 +299,29 @@ def _site_protection(keys: dict[str, str]) -> pd.DataFrame:
             "lowest_served_fraction": [0.99, 0.979996, 0.9882],
         }
     )
+
+
+def _weather_information(keys: dict[str, str]) -> pd.DataFrame:
+    """The three plans, stored out of order. The plan for an average winter contracts no peaking."""
+    return pd.DataFrame(
+        {
+            **keys,
+            "plan": ["perfect_weather_foresight", "mean_weather", "optimised"],
+            "expected_cost_musd": [19.0, 21.5, 20.0],
+            "lowest_served_fraction": [None, 0.95, 0.97],
+            "nominated_mmcf": [None, 1100.0, 1200.0],
+            "peaking_months": [None, "", "2027-02"],
+            "overhaul_months": [None, "CS-B 2027-03", "CS-B 2027-02"],
+        }
+    )
+
+
+def add_trended_scenarios(settings: Settings, run_id: str, trend_f_per_year: float) -> None:
+    """Store the run's scenarios as moved along a warming trend, and the variable that asked for it."""
+    scenarios = pd.DataFrame({"run_id": [run_id], "scenario": [0], "trend_f_per_year": [trend_f_per_year]})
+    with Warehouse(settings.warehouse_path) as warehouse:
+        warehouse.append("art_demand_scenarios", scenarios)
+    set_weather_trend(settings, run_id)
 
 
 def set_weather_year_count(settings: Settings, run_id: str, count: int) -> None:

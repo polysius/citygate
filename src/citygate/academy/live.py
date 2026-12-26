@@ -16,7 +16,7 @@ from citygate.academy.curriculum import ChoiceExercise, Exercise, LiveExercise, 
 from citygate.academy.random import hash_string, seeded_random, shuffled
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import AT_BOUND_TOLERANCE, summarise_capacity_bound
-from citygate.decision.planning import sites_by_value
+from citygate.decision.planning import MEAN_WEATHER, OPTIMISED, PERFECT_WEATHER, sites_by_value
 from citygate.report.fmt import served_percent
 from citygate.report.sections_flood import NO_VALUE_MUSD, storm_is_certain
 from citygate.report.sections_plan import SERVICE_TARGET
@@ -229,6 +229,37 @@ def protection_lower_bound(warehouse: Warehouse) -> ChoiceExercise | None:
         f"The {value} is what the plan saves when solved again with {top['asset_id']} protected. {rests_on} Harm "
         "the plan does not price would add to what protection is worth. The plan also sees each weather year's "
         "demand in advance, which could bias the saving either way.",
+    )
+
+
+@generator("average_winter_cost")
+def average_winter_cost(warehouse: Warehouse) -> ChoiceExercise | None:
+    compared = latest_run_rows(warehouse, "art_weather_information")
+    if compared is None:
+        return None
+    # Rounded first, so the learner's subtraction of the figures shown gives the answer exactly.
+    cost = compared.set_index("plan")["expected_cost_musd"].round(COST_DECIMALS)
+    optimised, average, foresight = (float(cost[name]) for name in (OPTIMISED, MEAN_WEATHER, PERFECT_WEATHER))
+
+    def millions(value: float) -> str:
+        return f"${value:,.{COST_DECIMALS}f}M"
+
+    correct = millions(average - optimised)
+    # With no saving to show, there is nothing to ask about.
+    if average - optimised < 10**-COST_DECIMALS / 2:
+        return None
+    # The tempting mistakes: the value of foresight instead, and measuring from foresight.
+    mistakes = (optimised - foresight, average - foresight)
+    others = [label for label in dict.fromkeys(millions(m) for m in mistakes) if label != correct]
+    return _question(
+        "average_winter_cost",
+        f"In the latest run, the optimised plan is expected to cost {millions(optimised)} a year, a plan made for "
+        f"an average winter {millions(average)}, and planning with each weather year known in advance "
+        f"{millions(foresight)}. What does planning against every weather year save over planning for an average "
+        "winter?",
+        correct, others,
+        f"{millions(average)} less {millions(optimised)} is {correct}. Both plans are costed on the weather years "
+        "the optimised plan was fitted to, which favours it.",
     )
 
 
