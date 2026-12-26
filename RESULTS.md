@@ -90,14 +90,14 @@ calendar month whole and compares it with the published EIA total.
 Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
 MASE by at least 5% and its 80% intervals cover at least 70% of backtest days.
 
-| Model | MASE, 1 day | MASE, 7 days | MASE, 30 days | 80% interval coverage, 7 days | MASE given actual weather, 7 days (diagnostic) | Month-ahead error against EIA totals (MAPE) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Seasonal naive | 1.388 | 1.541 | 2.244 | 0.784 | 1.541 | 25.8% |
-| HDD regression (champion) | 0.914 | 0.914 | 0.914 | 0.731 | 0.412 | 18.4% |
-| LightGBM, weather only | 0.915 | 0.915 | 0.915 | 0.799 | 0.363 | 17.3% |
-| LightGBM, weather and lags | 0.902 | 0.899 | 0.900 | 0.796 | 0.353 | 16.0% |
+| Model | MASE, 1 day | MASE, 7 days | MASE, 30 days | 80% interval coverage, 7 days | MASE given actual weather, 7 days (diagnostic) | Month-ahead error against EIA totals (MAPE) | Month-ahead bias |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Seasonal naive | 1.388 | 1.541 | 2.244 | 0.784 | 1.541 | 25.8% | +3.3% |
+| HDD regression (champion) | 0.914 | 0.914 | 0.914 | 0.731 | 0.412 | 18.4% | +9.3% |
+| LightGBM, weather only | 0.915 | 0.915 | 0.915 | 0.799 | 0.363 | 17.3% | +15.7% |
+| LightGBM, weather and lags | 0.902 | 0.899 | 0.900 | 0.796 | 0.353 | 16.0% | +14.2% |
 
-The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. The population stability index of the latest complete heating season's degree days (October to April) against earlier heating seasons is 0.04, which is small by the usual bands.
+The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. On average the month-ahead forecasts run high for Seasonal naive (by 3.3%), HDD regression (by 9.3%), LightGBM, weather only (by 15.7%) and LightGBM, weather and lags (by 14.2%). The population stability index of the latest complete heating season's degree days (October to April) against earlier heating seasons is 0.04, which is small by the usual bands.
 
 ## Turbine health
 
@@ -140,7 +140,7 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 5 who is never shown one. Over the plan year the offers are expected to cause 13,836 extra
 enrolments, scaled to Massachusetts customer counts. They remove 35 MMcf of residential demand.
 
-Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below the truth.
+Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below the truth. The estimate subtracts the holdout's own enrolment rate, and that rests on 21 enrolments, so this error changes a lot from one seed to the next.
 
 ## Revenue variance
 
@@ -156,5 +156,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 165 claims, each with its SQL and value stored. 90
-recompute their value from lower-level rows and 75 read back a stored row.
+The baseline brief makes 166 claims, each with its SQL and value stored. 90
+recompute their value from lower-level rows and 76 read back a stored row.
