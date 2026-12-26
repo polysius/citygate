@@ -161,7 +161,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_plan_surge_outcomes": (
             "Cost and service of the optimised plan for every storm-surge state and weather scenario: surge_m, "
             "probability of the surge (not of the row), total_cost_musd, unserved_mmcf, served_fraction and "
-            "peaking_mmcf."
+            "peaking_mmcf. capacity_bound_served_fraction and capacity_bound_unserved_mmcf are the best any "
+            "commitment could do in that case, ignoring cost: a plan at the bound is short for lack of capacity. "
+            "capacity_bound_limits names the resources of which more would serve more."
         ),
         "art_plan_strategies": (
             "Expected cost and served fraction of each supply strategy the optimiser compared. "

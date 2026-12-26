@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from citygate.decision.capacity_bound import shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB, RULE_OF_THUMB_OUT_OF_SAMPLE
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_key, month_label, musd, plain, served_percent, table, tag
@@ -354,7 +355,47 @@ def _worst_case_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell
     if lowest is None:
         return Cell("unknown", "the run did not store this strategy's service under each storm surge")
     verdict = _service_verdict(lowest)
-    return Cell(verdict, cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict))
+    detail = cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict)
+    if verdict != "Y":
+        detail += _capacity_limit_note(plan, scope, book, lowest)
+    return Cell(verdict, detail)
+
+
+def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> str:
+    """Says so when no plan could have done better than this strategy's failing worst case."""
+    bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
+    if bound is None or bound.lowest_served_fraction >= SERVICE_TARGET or not bound.is_reached_by(lowest):
+        return ""
+    ceiling = book.cite_artifact(
+        scope, service(bound.lowest_served_fraction), value=bound.lowest_served_fraction, recomputes=True,
+        text=(
+            "Highest served fraction any commitment could reach in the worst weather year and storm surge: "
+            f"{bound.lowest_served_fraction:.4f}"
+        ),
+        sql=scope.select("min(capacity_bound_served_fraction)", SURGE_OUTCOMES_TABLE),
+    )
+    shortfall = book.cite_artifact(
+        scope, f"{bound.shortfall_mmcf:,.0f} MMcf", value=bound.shortfall_mmcf, recomputes=True,
+        text=f"Most gas any case lacks to reach the service target, in MMcf: {bound.shortfall_mmcf:.1f}",
+        sql=scope.select(f"max({shortfall_to_target_sql(SERVICE_TARGET)})", SURGE_OUTCOMES_TABLE),
+    )
+    return (
+        f"<br>This is a capacity limit, not a planning choice: no commitment could serve more than {ceiling} "
+        f"there. Reaching {SERVICE_TARGET:.0%} needs {shortfall} more gas in the months that run short"
+        f"{_limits_clause(bound, scope, book)}."
+    )
+
+
+def _limits_clause(bound, scope: Scope, book: ClaimBook) -> str:
+    if not bound.limits:
+        return ""
+    of_shortest_case = scope.rows("capacity_bound_limits AS value", SURGE_OUTCOMES_TABLE)
+    sql = f"{of_shortest_case}\nORDER BY {shortfall_to_target_sql(SERVICE_TARGET)} DESC\nLIMIT 1"
+    limits = book.cite_artifact(
+        scope, bound.limits, value=bound.limits, sql=sql,
+        text=f"Resources at their limit in that case: {bound.limits}",
+    )
+    return f"; more of any of these would supply it: {limits}"
 
 
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:
