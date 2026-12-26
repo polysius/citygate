@@ -40,6 +40,7 @@ from citygate.decision.planning import (
 from citygate.decision.sensitivity import (
     BASELINE,
     NOMINATION_CHANGE_SHARE,
+    PIPELINE_CAPACITY,
     STEP,
     SYNTHETIC,
     sensitivity_table,
@@ -94,7 +95,8 @@ WHAT_IFS: tuple[dict[str, str], ...] = (
     {"storm_surge_m": "3"},
     PROGRAMS_OFF,
     {"temperature_shift_f": "-3"},
-    # Half the default window: it takes about a quarter off the scenarios' warm bias. Ten years takes off
+    # Half the default window: it takes about a quarter off how far the scenarios run above actual send-out. Ten
+    # years takes off
     # more, but then the plan holds only one weather year per held-out fold.
     {"weather_year_count": "15"},
     {"trend_weather_years": "True"},
@@ -197,7 +199,7 @@ Real demand and weather, with a synthetic coast, assets and storm surge probabil
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
 baseline's weather years, so that a run fitted to a different window or to trended years is compared on the same
-years.
+years. A temperature shift is the exception: it is costed on the shifted years, since those are what it asks about.
 
 {what_if_table}
 
@@ -537,8 +539,11 @@ def _weather_information_section(tables: Tables) -> str:
     ]
     table = _table(["Plan", "Expected cost ($M), fitted years", "Lowest single case served, fitted years"], rows)
     stochastic_value = mean_weather["expected_cost_musd"] - optimised["expected_cost_musd"]
-    information_value = optimised["expected_cost_musd"] - plans.loc[PERFECT_WEATHER, "expected_cost_musd"]
+    foresight_cost = plans.loc[PERFECT_WEATHER, "expected_cost_musd"]
+    information_value = optimised["expected_cost_musd"] - foresight_cost
     saving = "less than $0.1M" if _is_tie(information_value) else f"${information_value:,.1f}M"
+    # Foresight plans each year on its own, so its cost is the same whether a year is fitted or held out.
+    held_out_gap = _cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX) - foresight_cost
     return (
         f"{table}\n\n"
         f"The plan for an average winter is fitted to the mean of the weather years' demand in each month, then "
@@ -550,10 +555,13 @@ def _weather_information_section(tables: Tables) -> str:
         f"{_month_count(optimised['peaking_months'])}. The optimised plan was chosen on these years, which favours "
         f"it in this comparison.\n\n"
         f"Knowing each weather year before committing, with the storm surge still unknown, would save {saving} a "
-        f"year of expected cost on the same years (the expected value of perfect information). No weather forecast "
-        f"could save this plan more, because none can say more about a year than its exact demand. The figure "
-        f"rests on these {_weather_year_count(tables)} years being the possible ones, on the assumed surge "
-        f"probabilities, and on a plan that already sees the whole year's demand when it adjusts storage and peaking."
+        f"year of expected cost on the same years (the expected value of perfect information), and "
+        f"${held_out_gap:,.1f}M against the optimised plan's cost on held-out years. Only within the model do these "
+        f"figures bound what knowing the weather better is worth. They take these {_weather_year_count(tables)} "
+        f"years, and the demand the scenarios give them, as the possible ones, though the scenarios run above "
+        f"actual send-out. They rest on the assumed surge probabilities. And the plan already sees the whole year's "
+        f"demand when it adjusts storage and peaking, so they leave out what a forecast is worth to those "
+        f"adjustments."
     )
 
 
@@ -627,8 +635,9 @@ def _trended_bias_sentences(baseline: Tables, trended_run: Tables) -> str:
         f"that plan year, the mean ran {_above_or_below(measured.bias)} the actual monthly send-out on average, and "
         f"{_above_or_below(measured.winter_bias)} it in December to February. For this plan year, the straight line "
         "through the mean temperature of every complete weather year before it "
-        f"{direction} {abs(per_decade):.2f} F a decade. The trended figures rest on {measured.plan_years} rebuilt "
-        "plan years, which limits how far they can be trusted."
+        f"{direction} {abs(per_decade):.2f} F a decade. Both sets of figures rest on the same {measured.plan_years} "
+        "rebuilt plan years. The trend was tried because of the bias as recorded, on those years, so they do not "
+        "test it out of sample."
     )
 
 
@@ -711,7 +720,12 @@ def _sensitivity_section(tables: Tables) -> str:
         f"A commitment has changed when a month gains or loses peaking, an overhaul changes month or dates, or a "
         f"month's nomination differs by more than {NOMINATION_CHANGE_SHARE:.0%}."
     )
-    findings = f"{_largest_swings_sentence(moved, baseline)} {_target_flip_sentence(moved, baseline)}"
+    findings = " ".join(
+        sentence for sentence in (
+            _largest_swings_sentence(moved, baseline), _both_ways_sentence(moved, baseline),
+            _target_flip_sentence(moved, baseline),
+        ) if sentence
+    )
     return "\n\n".join([lead, _table(header, rows), findings, f"{note}{_gap_note(fits)}"])
 
 
@@ -760,6 +774,26 @@ def _largest_swings_sentence(moved: list, baseline: pd.Series) -> str:
     if synthetic is None:
         return sentence
     return f"{sentence} Among the synthetic inputs it moves most with {described(*synthetic)}."
+
+
+def _both_ways_sentence(moved: list, baseline: pd.Series) -> str:
+    """The inputs whose cost rises whichever way they move, so the unmoved value is near the cheapest."""
+    base_cost = baseline["expected_cost_musd"]
+    both_ways = [
+        name for name, down, up in moved
+        if all(row["expected_cost_musd"] - base_cost >= NO_DIFFERENCE_MUSD for row in (down, up))
+    ]
+    if not both_ways:
+        return ""
+    verb = "raises" if len(both_ways) == 1 else "raise"
+    names = joined([both_ways[0], *(name.lower() for name in both_ways[1:])])
+    sentence = f"{names} {verb} cost whichever way {'it moves' if len(both_ways) == 1 else 'they move'}."
+    if PIPELINE_CAPACITY in both_ways:
+        sentence += (
+            " Less pipeline capacity leaves more demand to storage, peaking or going unserved, and more of it raises "
+            "the take-or-pay bill, which is owed on the contracted capacity whether or not the gas is needed."
+        )
+    return sentence
 
 
 def _target_flip_sentence(moved: list, baseline: pd.Series) -> str:
@@ -1134,8 +1168,8 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
     note = (
         "Here the rows are judged on different years, each on its own, so their costs and worst cases are not "
         "comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so "
-        "the two columns are not on one basis. They say what each plan expects. The window trades warm bias "
-        "against the cold the plan prepares for."
+        "the two columns are not on one basis. They say what each plan expects. A shorter window replays the "
+        "warmer recent years, so its scenarios run closer to actual send-out but prepare the plan for less cold."
     )
     note += _trend_effect_sentence(runs)
     note += "".join(_left_out_sentence(baseline, tables) for tables in runs[1:])
@@ -1198,7 +1232,7 @@ def _plan_backtest_section(backtest: pd.DataFrame) -> str:
         "#### Plans costed on the years that happened",
         intro,
         _realised_table(backtest, costs),
-        _trend_difference_sentence(costs),
+        f"{_trend_difference_sentence(costs)} {_rule_of_thumb_sentence(backtest, costs)}",
         _plan_backtest_limits(backtest, years),
     ])
 
@@ -1236,6 +1270,20 @@ def _trend_difference_sentence(costs: pd.DataFrame) -> str:
         f"as recorded, ran from {_signed_musd(difference.min())} to {_signed_musd(difference.max())}. The largest "
         f"single difference is in the plan year starting {_month(largest)}; without that year the average difference "
         f"is {_signed_musd(difference.drop(largest).mean())}."
+    )
+
+
+def _rule_of_thumb_sentence(backtest: pd.DataFrame, costs: pd.DataFrame) -> str:
+    """How the as-recorded optimised plan did against the rule of thumb in the years that happened."""
+    gap = costs[RULE_OF_THUMB].mean() - costs[OPTIMISED].mean()
+
+    def lowest_served(strategy: str) -> str:
+        return _served(backtest.loc[backtest["strategy"] == strategy, "served_fraction"].min())
+
+    return (
+        f"The as-recorded optimised plan's realised cost was {_cheaper_than(gap, costs[RULE_OF_THUMB].mean())} the "
+        f"rule of thumb's on average, and in its worst year it served {lowest_served(OPTIMISED)} of demand against "
+        f"{lowest_served(RULE_OF_THUMB)}."
     )
 
 
@@ -1447,7 +1495,6 @@ def _turbine_value_section(tables: Tables) -> str:
         "What each model's errors cost the supply plan. Each row plans on that model's remaining lives and costs the "
         "commitments on the true ones, with the inspection findings at the truth in both.",
         _value_table(views, "RMSE (cycles)", rmse),
-        f"On the fitted years, the added cost against the truth is {_added_costs(views, list(rmse))}.",
         "On true capacity the committed nominations and peaking contracts stay, and gas nominated above what the "
         "pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day "
         "or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out "
@@ -1464,8 +1511,8 @@ def _inspection_value_section(tables: Tables) -> str:
     default, *others = recall
     if correct == len(scored) and _added_musd(views.loc[default, "added_cost_musd"]) == _added_musd(0.0):
         result = (
-            f"The default embedder matches the truth on all {len(scored)} asset photos, so its added cost is zero, "
-            f"against {_added_costs(views, others)}."
+            f"The default embedder matches the truth on all {len(scored)} asset photos, so its added cost is zero. "
+            f"The added cost is {_added_costs(views, others)}."
         )
     else:
         result = f"On the fitted years, the added cost against the truth is {_added_costs(views, list(recall))}."
