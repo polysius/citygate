@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "nextId": 25,
+  "nextId": 26,
   "variables": [
     {
       "name": "storm_surge_m",
@@ -40,6 +40,14 @@
       "value": {
         "t": "float",
         "v": 0.0
+      }
+    },
+    {
+      "name": "weather_year_count",
+      "type": "int",
+      "value": {
+        "t": "int",
+        "v": 30
       }
     }
   ],
@@ -220,6 +228,18 @@
     },
     {
       "id": 24,
+      "type": "variable.get",
+      "x": 1300.0,
+      "y": -800,
+      "properties": {
+        "variable": {
+          "t": "string",
+          "v": "weather_year_count"
+        }
+      }
+    },
+    {
+      "id": 25,
       "type": "debug.log",
       "x": 4420.0,
       "y": 0,
@@ -340,6 +360,16 @@
       "to": [
         7,
         3
+      ]
+    },
+    {
+      "from": [
+        24,
+        0
+      ],
+      "to": [
+        7,
+        4
       ]
     },
     {
@@ -808,7 +838,7 @@
         0
       ],
       "to": [
-        24,
+        25,
         0
       ]
     }

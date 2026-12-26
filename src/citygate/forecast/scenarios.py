@@ -20,7 +20,7 @@ from citygate.forecast.models import GradientBoosting, HddRegression, WeatherDri
 from citygate.forecast.series import SECTORS
 from citygate.world.sendout import HDD_BASE_F
 
-MAX_WEATHER_YEARS = 30  # the same count forecast-to-decision uses
+DEFAULT_WEATHER_YEARS = 30  # the same count forecast-to-decision uses
 VALIDATION_MONTHS = 24
 WEATHER_MODELS = {"hdd_regression": HddRegression, "gbm_weather": lambda: GradientBoosting(use_history=False)}
 
@@ -102,33 +102,48 @@ def complete_weather_years(hdd: pd.Series, plan_start: date, count: int) -> list
 
 def build_demand_scenarios(
     by_sector: pd.DataFrame, weather_frame: pd.DataFrame, plan_months: tuple[date, ...], model_name: str,
-    max_weather_years: int = MAX_WEATHER_YEARS, temperature_shift_f: float = 0.0,
+    weather_year_count: int = DEFAULT_WEATHER_YEARS, temperature_shift_f: float = 0.0,
 ) -> DemandScenarios:
     """Demand per scenario and plan month, from send-out and weather before ``plan_months[0]``.
 
+    One scenario per weather year for the latest ``weather_year_count`` complete years, or for all of
+    them when there are fewer.
     ``temperature_shift_f`` is a what-if knob: it is added to every scenario's daily temperatures
     (negative is colder) after they are mapped onto the plan year. The models are not refitted.
     """
     plan_start = plan_months[0]
-    before = by_sector.index < pd.Timestamp(plan_start)
-    history, past_weather = by_sector[before], weather_frame[weather_frame.index < pd.Timestamp(plan_start)]
+    past_weather = weather_frame[weather_frame.index < pd.Timestamp(plan_start)]
     weather = past_weather["hdd65"]
-    models, windows = {}, {}
-    for sector in SECTORS:
-        models[sector] = WEATHER_MODELS[model_name]().fit(history[sector], weather.reindex(history.index))
-        windows[sector] = models[sector].window_years
+    models = fit_sector_models(by_sector, weather, plan_start, model_name)
+    windows = {sector: model.window_years for sector, model in models.items()}
 
     days = plan_days(plan_months)
-    month_of_day = (days.year - plan_months[0].year) * 12 + days.month - plan_months[0].month
-    years = complete_weather_years(weather, plan_start, max_weather_years)
+    years = complete_weather_years(weather, plan_start, weather_year_count)
     demand = {sector: np.zeros((len(years), len(plan_months))) for sector in SECTORS}
     for s, year in enumerate(years):
         mapped = [historical_date(day, year, plan_start) for day in days]
         scenario_weather = _scenario_hdd(past_weather.reindex(mapped), days, temperature_shift_f)
         for sector in SECTORS:
-            daily = _daily_demand(models[sector], days, scenario_weather)
-            demand[sector][s] = np.bincount(month_of_day, weights=daily, minlength=len(plan_months))
+            demand[sector][s] = monthly_demand(models[sector], plan_months, scenario_weather)
     return DemandScenarios(tuple(years), demand["residential"], demand["commercial"], model_name, windows)
+
+
+def fit_sector_models(
+    by_sector: pd.DataFrame, hdd: pd.Series, plan_start: date, model_name: str
+) -> dict[str, WeatherDriven]:
+    """A model of each sector's daily send-out from weather, fitted on the days before ``plan_start``."""
+    history = by_sector[by_sector.index < pd.Timestamp(plan_start)]
+    return {
+        sector: WEATHER_MODELS[model_name]().fit(history[sector], hdd.reindex(history.index)) for sector in SECTORS
+    }
+
+
+def monthly_demand(model: WeatherDriven, plan_months: tuple[date, ...], hdd: pd.Series) -> np.ndarray:
+    """Demand in each plan month under the daily degree days ``hdd``, which must cover the plan year."""
+    days = plan_days(plan_months)
+    month_of_day = (days.year - plan_months[0].year) * 12 + days.month - plan_months[0].month
+    daily = _daily_demand(model, days, hdd.reindex(days))
+    return np.bincount(month_of_day, weights=daily, minlength=len(plan_months))
 
 
 def _scenario_hdd(mapped: pd.DataFrame, days: pd.DatetimeIndex, shift_f: float) -> pd.Series:

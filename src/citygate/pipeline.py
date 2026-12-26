@@ -16,6 +16,7 @@ from typing import Any
 from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
+from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.graph import Graph, GraphRunResult, load_graph, run_graph
 from citygate.graph.model import NodeRegistry
 from citygate.registry import build_registry
@@ -32,6 +33,7 @@ VARIABLES: dict[str, tuple[str, Any, str]] = {
     ),
     "uptake_scale": ("float", 1.0, "multiplier on expected program enrolment; 0 turns the programs off"),
     "temperature_shift_f": ("float", 0.0, "degrees F added to every weather year in the scenarios; negative is colder"),
+    "weather_year_count": ("int", DEFAULT_WEATHER_YEARS, "recent complete weather years the scenarios replay"),
 }
 
 # Each analysis step in Exec order, and the artifact pins it reads from earlier steps:
@@ -80,6 +82,7 @@ VARIABLE_INPUTS: dict[str, tuple[str, str]] = {
     "flood_risk_scale": ("hazard.flood", "flood_risk_scale"),
     "uptake_scale": ("recsys.uptake", "uptake_scale"),
     "temperature_shift_f": ("forecast.scenarios", "temperature_shift_f"),
+    "weather_year_count": ("forecast.scenarios", "weather_year_count"),
 }
 
 COLUMN_WIDTH = 260.0

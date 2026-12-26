@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
 
-`uv run citygate results` wrote every number here from one run of the decision cycle on seed 7 and three
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed 7 and four
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
 real data or on the seeded synthetic world. The numbers the source projects published are in
 [docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
@@ -21,6 +21,8 @@ Real demand, weather and prices, with synthetic capacity derates, program saving
 The plan year runs from September 2026 to August 2027. The optimiser buys against 30 weather-year
 demand scenarios. Total plan-year demand across them ranges from 192,549 to 243,638 MMcf, with a
 mean of 218,429 MMcf.
+
+Rebuilt for the plan years starting September 2015 to September 2025, each from the send-out and weather before it, the mean of the scenarios ran 5.2% above the actual monthly send-out on average, and 5.7% above it in December to February. Given each year's actual weather, the same models ran 0.4% above it, so most of the gap comes from the weather years replayed. The earliest of those plan years had only 26 weather years to replay.
 
 | Strategy | Expected cost ($M), fitted years | Expected cost ($M), held-out years | Demand served, fitted years | Demand served, held-out years |
 | --- | --- | --- | --- | --- |
@@ -75,6 +77,16 @@ Each run changes one graph variable and reruns the whole decision cycle. Expecte
 | `storm_surge_m=3` | 1,593.1 | +10.2 | Peaking availability goes from 100% to 40% in January 2027, February 2027 and March 2027; peaking availability goes from 100% to 92% in April 2027; flooding takes out LNG-A in January 2027, February 2027, March 2027 and April 2027 |
 | `uptake_scale=0` | 1,583.2 | +0.3 | The programs remove 0 MMcf instead of 35 MMcf; pipeline nominations rise by 35 MMcf |
 | `temperature_shift_f=-3` | 1,770.4 | +187.5 | Mean plan-year demand before programs rises by 21,330 MMcf; pipeline nominations rise by 7,899 MMcf; the CS-C-2 overhaul moves from November 2026 to October 2026; the CS-C-4 overhaul moves from November 2026 to October 2026 |
+| `weather_year_count=15` | 1,548.4 | -34.5 | Mean plan-year demand before programs falls by 3,940 MMcf; pipeline nominations fall by 1,173 MMcf |
+
+### The weather window
+
+| Weather years replayed | Expected cost ($M), held-out years | Lowest single case served | Scenario mean against actual months |
+| --- | --- | --- | --- |
+| 30 (baseline) | 1,586.2 | 97.96% | +5.2% |
+| 15 | 1,555.7 | 99.47% | +3.8% |
+
+The weather window trades warm bias against the cold the plan prepares for. Each row is costed and judged on its own weather years, so its cost and worst case say what that plan expects, not how it would fare in the years it leaves out. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
 
 ## Forecasting
 

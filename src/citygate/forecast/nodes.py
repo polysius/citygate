@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from citygate.core.contracts import Forecast, ScenarioSet
 from citygate.core.plan import as_of, plan_year
-from citygate.forecast.scenarios import build_demand_scenarios, select_weather_model, weather_candidates
+from citygate.decision.planning import HOLDOUT_FOLDS
+from citygate.forecast.scenarios import (
+    DEFAULT_WEATHER_YEARS,
+    build_demand_scenarios,
+    select_weather_model,
+    weather_candidates,
+)
 from citygate.forecast.series import sendout_by_sector, total_sendout, weather_daily
 from citygate.forecast.train import build_forecast
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
@@ -30,14 +36,26 @@ def _train(ctx) -> None:
     ))
 
 
+def _weather_year_count(ctx) -> int:
+    count = int(ctx.input("weather_year_count"))
+    if count < HOLDOUT_FOLDS:
+        raise ValueError(
+            f"weather_year_count must be at least {HOLDOUT_FOLDS}, one weather year for each of the plan's "
+            f"held-out folds, got {count}"
+        )
+    return count
+
+
 def _scenarios(ctx) -> None:
+    weather_year_count = _weather_year_count(ctx)
     ctx.input("lakehouse")
     forecast = ctx.input("forecast")
     by_sector, weather = _read_inputs(ctx)
     months = plan_year(ctx.run.warehouse)
     model_name = select_weather_model(by_sector, weather["hdd65"], months[0], weather_candidates(forecast.backtest))
     demand = build_demand_scenarios(
-        by_sector, weather, months, model_name, temperature_shift_f=float(ctx.input("temperature_shift_f"))
+        by_sector, weather, months, model_name, weather_year_count=weather_year_count,
+        temperature_shift_f=float(ctx.input("temperature_shift_f")),
     )
     ctx.set("scenarios", ScenarioSet(
         months=months, weather_years=demand.weather_years,
@@ -61,6 +79,7 @@ def register(registry: NodeRegistry) -> None:
         inputs=(
             exec_in(), pin("forecast", "Forecast"), pin("lakehouse", "LakehouseBuild"),
             pin("temperature_shift_f", "float", 0.0, "degrees F added to every weather year; negative is colder"),
+            pin("weather_year_count", "int", DEFAULT_WEATHER_YEARS, "recent complete weather years to replay"),
         ),
         outputs=(exec_out(), pin("scenarios", "ScenarioSet")),
         run=_scenarios,
