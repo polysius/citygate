@@ -571,9 +571,23 @@ def test_the_flood_section_names_the_site_most_worth_protecting(rendered):
 
     assert "most worth protecting is LNG-A: it saves $0.30M" in text
     assert "worst case of 97.5%, which misses the 98% target of R2" in text
-    assert "leaves out repair costs and safety" in text
+    assert "leaves out repair costs and safety, so on those counts it understates what protection is worth" in text
+    assert "could bias it either way" in text
+    assert "lower bound" not in text
     site = claims[claims["text"].str.startswith("Flooded site whose protection")]
     assert list(site["method"]) == ["recomputes"]
+
+
+def test_the_protection_of_a_site_under_a_certain_storm_rests_on_no_probabilities(run, brief_context):
+    plan = make_plan()
+    certain = plan.surge_outcomes.query("surge_m > 0").assign(probability=1.0)
+    built = make_artifacts(plan=dataclasses.replace(plan, surge_outcomes=certain))
+
+    text = section_text(parse(render_brief(built, brief_context)[0]), "flood")
+
+    assert "The storm is certain in this run." in text
+    assert "assumed surge probabilities" not in text
+    assert "lower bound" not in text
 
 
 def test_flood_risk_that_moves_no_commitment_is_reported_from_the_stored_commitments(rendered):

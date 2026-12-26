@@ -160,7 +160,7 @@
             "Losing capacity never makes the best plan cheaper. The take-or-pay bill stays, and storage gas that no longer fits in a derated month, and cannot be withdrawn within that month's rate limit, is written off at no value.",
             "The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no storm could happen. It is the most that removing the risk could save in a plan year, under these assumptions.",
             "A plan can price a risk without changing any decision. On seed 7 the premium is about $0.4M, yet nominations, peaking months and overhaul months stay the same, even when a 3 m surge is certain. Only the coastal plant LNG-A floods, and peaking is still worth contracting with less of it available. That is a finding about the decision, not a failure of the model.",
-            "The twin also asks what protecting each flooded site is worth. It solves the plan again with that site unable to flood, and the expected cost this saves is the most a year of protection is worth to the plan, under the assumed surge probabilities. It is a lower bound on what protection is worth: unserved gas costs the filed penalty only, and repair costs and safety are left out. On seed 7, protecting LNG-A saves about $0.40M a year and lifts the worst case from 97.96 to 98.82 percent."
+            "The twin also asks what protecting each flooded site is worth. It solves the plan again with that site unable to flood, and the expected cost this saves is the most a year of protection is worth to the plan, under the assumed surge probabilities. Unserved gas costs the filed penalty only, and repair costs and safety are left out, so on those counts it understates what protection is worth. The plan also sees each weather year's demand in advance, which could bias it either way. On seed 7, protecting LNG-A saves about $0.40M a year and lifts the worst case from 97.96 to 98.82 percent."
           ],
           "exercises": [
             {
@@ -270,7 +270,7 @@
             },
             {
               "id": "supply-scenarios-q13",
-              "prompt": "Why is the expected cost that protecting a flooded site saves a lower bound on what the protection is worth?",
+              "prompt": "Why may the expected cost that protecting a flooded site saves understate what the protection is worth?",
               "explain": "The answer is read from the latest run's site protection table.",
               "concepts": [
                 "flood-risk",

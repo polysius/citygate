@@ -338,6 +338,17 @@ def test_the_protection_question_quotes_the_latest_runs_saving(world):
     assert right_answer(question).startswith("Unserved gas costs the filed penalty only")
 
 
+def test_the_protection_question_under_a_certain_storm_mentions_no_probabilities(world):
+    world.execute("DELETE FROM art_capacity_surge_states WHERE surge_m < 3")
+    world.execute("UPDATE art_capacity_surge_states SET probability = 1.0")
+
+    question = GENERATORS["protection_lower_bound"](world)
+
+    assert "The storm is certain in this run." in question.explain
+    assert "probabilities" not in question.explain
+    assert right_answer(question).startswith("Unserved gas costs the filed penalty only")
+
+
 def test_protection_that_saves_nothing_or_was_never_valued_makes_no_question(world):
     world.execute("UPDATE art_site_protection SET value_musd = 0 WHERE run_id = ?", [NEW])
     assert GENERATORS["protection_lower_bound"](world) is None

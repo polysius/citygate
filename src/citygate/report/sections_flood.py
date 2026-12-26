@@ -34,6 +34,12 @@ def surge_label(surge_m: float) -> str:
     return "No surge" if surge_m == 0 else f"{plain(surge_m)} m surge"
 
 
+def storm_is_certain(surges: pd.DataFrame) -> bool:
+    """Whether the run set a storm as certain (``storm_surge_m``), so no assumed probability enters its figures."""
+    heights = surges["surge_m"].unique()
+    return len(heights) == 1 and heights[0] > 0
+
+
 def _surge_table(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
     rows = []
     for surge_m, states in surges.groupby("surge_m"):
@@ -57,14 +63,13 @@ def _surge_table(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
 
 
 def _probability_note(surges: pd.DataFrame) -> str:
-    states = surges.drop_duplicates("surge_m")
-    if len(states) == 1 and states["surge_m"].iloc[0] > 0:
+    if storm_is_certain(surges):
         return "This run set that storm as certain to happen."
     return (
-        "The probabilities are assumptions of the twin, not measured. The premium is a lower bound on what flood "
-        "risk costs, because unserved gas costs the filed penalty only and repair costs and safety are left out. "
-        "Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees "
-        "each weather year's demand in advance, which is optimistic."
+        "The probabilities are assumptions of the twin, not measured. Unserved gas costs the filed penalty only, "
+        "and repair costs and safety are left out, so on those counts the premium understates what flood risk "
+        "costs. Until the storm month the plan adjusts in the same way whether or not the storm will come. It "
+        "still sees each weather year's demand in advance, which could bias the premium either way."
     )
 
 
@@ -166,7 +171,9 @@ def _commitment_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook) ->
     return f"Flood risk changed {count_cited} commitments of the optimised plan {compared}: {'; '.join(parts)}."
 
 
-def _protection_sentence(site_protection: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
+def _protection_sentence(
+    site_protection: pd.DataFrame, storm_certain: bool, scope: Scope, book: ClaimBook
+) -> str:
     """Which site is most worth protecting from flood, and whether that would be enough for R2."""
     sites = sites_by_value(site_protection)
     if sites.empty:
@@ -180,19 +187,24 @@ def _protection_sentence(site_protection: pd.DataFrame, scope: Scope, book: Clai
     value_cited = cite_protection_value(scope, book, asset_id, value)
     lowest_cited = cite_protected_lowest_served(scope, book, asset_id, lowest)
     meets = "meets" if lowest >= SERVICE_TARGET else "misses"
+    rests_on = (
+        "The storm is certain in this run." if storm_certain else "The value rests on the assumed surge probabilities."
+    )
     return (
         f"The flooded site most worth protecting is {site_cited}: it saves {value_cited} of expected cost in the "
         f"plan year, the most a year of protection is worth to the plan, and leaves a worst case of "
-        f"{lowest_cited}, which {meets} the {SERVICE_TARGET:.0%} target of R2. The value rests on the assumed "
-        "surge probabilities and is a lower bound on what protection is worth: it prices unserved gas at the "
-        "filed penalty only and leaves out repair costs and safety."
+        f"{lowest_cited}, which {meets} the {SERVICE_TARGET:.0%} target of R2. {rests_on} It prices unserved gas "
+        "at the filed penalty only and leaves out repair costs and safety, so on those counts it understates what "
+        "protection is worth. The plan also sees each weather year's demand in advance, which could bias it "
+        "either way."
     )
 
 
 def _protection_paragraph(plan, scope: Scope, book: ClaimBook) -> str:
     if plan.site_protection.empty:
         return ""
-    return f"<p>{_protection_sentence(plan.site_protection, scope, book)}</p>"
+    sentence = _protection_sentence(plan.site_protection, storm_is_certain(plan.surge_outcomes), scope, book)
+    return f"<p>{sentence}</p>"
 
 
 def flood_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
