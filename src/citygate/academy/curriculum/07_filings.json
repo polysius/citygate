@@ -12,8 +12,9 @@
           "id": "filings-bm25",
           "title": "Keyword search with BM25",
           "teach": [
-            "Supply terms live in filed documents, which are split into chunks and indexed. BM25 ranks the chunks for a query. A term that is rare across the filings counts for more than a common one. Repeating a term helps, with diminishing returns. A long chunk is penalised, since it matches more words by chance.",
-            "Each chunk remembers the pages it spans, so a retrieved passage can be cited exactly."
+            "Supply terms live in filed documents, which are split into chunks and indexed. A chunk never crosses an Item or Part heading, and a table is kept apart from the text around it. BM25 ranks the chunks for a query. A term that is rare across the filings counts for more than a common one. Repeating a term helps, with diminishing returns. A long chunk is penalised, since it matches more words by chance.",
+            "Each chunk remembers the pages it spans, so a retrieved passage can be cited exactly.",
+            "The contracted terms are read from a table in the gas supply plan, each with a label, a value and a unit. The reader understands only the layout the twin's own filings use. A term that is missing, filed twice or given in the wrong unit raises an error, because a guessed number would silently change the plan."
           ],
           "exercises": [
             {
@@ -122,6 +123,35 @@
                   "A passage that is scored on its own"
                 ]
               ]
+            },
+            {
+              "id": "filings-bm25-q7",
+              "prompt": "The supply plan files the storage fee in a different unit from the one the twin expects. What happens?",
+              "explain": "Reading an unconverted number would change the plan without anyone noticing, so the run stops instead.",
+              "concepts": [
+                "supply-terms"
+              ],
+              "type": "choice",
+              "options": [
+                "The number is read as it stands",
+                "The unit is converted by guess",
+                "Reading the terms raises an error",
+                "The fee is set to zero"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "filings-bm25-q8",
+              "prompt": "Finish the sentence.",
+              "explain": "A value alone does not say what it measures.",
+              "concepts": [
+                "supply-terms"
+              ],
+              "type": "fill",
+              "code": "Each filed supply term has a label, a value and a ___.",
+              "accepted": [
+                "unit"
+              ]
             }
           ]
         },
@@ -129,14 +159,14 @@
           "id": "filings-citations",
           "title": "Citations and claims",
           "teach": [
-            "The decision brief states claims, such as a storage capacity or a penalty fee, and each claim points to the passage that backs it, with the document and pages. A reader can then check the source instead of trusting the sentence.",
-            "Each claim gets a verdict. If the best passage agrees, the claim is supported. If it disagrees, the claim is contradicted. If nothing relevant is found, the claim is unsupported, and it stays that way rather than being softened or given an invented source."
+            "The decision brief states claims, such as a capacity or an expected cost, and each claim links to an appendix entry with its source and a SQL query over the warehouse. The source is one of three kinds: sql, computed or read from the run's record; artifact, one stored value; or document, a page of a filed document.",
+            "Some queries recompute the figure from lower-level rows, such as a count or a sum. Others only read back the value the run stored. The appendix says which, because reading a number back traces it but does not check it."
           ],
           "exercises": [
             {
               "id": "filings-citations-q1",
-              "prompt": "Why does a claim carry the document and pages it came from?",
-              "explain": "A citation turns an assertion into something checkable.",
+              "prompt": "Why does each claim carry a source and a query?",
+              "explain": "A source and a query turn an assertion into something checkable.",
               "concepts": [
                 "citation"
               ],
@@ -144,77 +174,78 @@
               "options": [
                 "To avoid searching",
                 "To make the brief longer",
-                "So a reader can check the source",
+                "So a reader can check the figure",
                 "Because pages are numbered"
               ],
               "answer": 2
             },
             {
               "id": "filings-citations-q2",
-              "prompt": "A claim says storage holds 12 Bcf. The best passage says 9 Bcf. What is the verdict?",
-              "explain": "The passage was found and it disagrees, which is different from finding nothing.",
+              "prompt": "A claim's query reads one number back as the run stored it. What does running it show?",
+              "explain": "Only a query that recomputes the figure from lower-level rows checks it.",
               "concepts": [
-                "claim-verdict"
+                "claim-check"
               ],
               "type": "choice",
               "options": [
-                "Supported",
-                "Rounded",
-                "Unsupported",
-                "Contradicted"
+                "That the number is computed correctly from raw rows",
+                "That the source filing is right",
+                "Nothing at all",
+                "Where the number is stored, not that it was computed correctly"
               ],
               "answer": 3
             },
             {
               "id": "filings-citations-q3",
-              "prompt": "No passage is found for a claim. What should the brief do?",
-              "explain": "An honest gap is better than a false citation.",
+              "prompt": "Which claim has its figure checked by running its query?",
+              "explain": "Counting the rows again is an independent path to the number.",
               "concepts": [
-                "claim-verdict",
+                "claim-check",
                 "citation"
               ],
               "type": "choice",
               "options": [
-                "Remove the claim silently",
-                "Mark it unsupported and not invent a source",
-                "Cite the closest document",
-                "Mark it supported"
+                "One that links to a filing page only",
+                "One whose query counts the rows and gets the stated count",
+                "One that reads the stored total back",
+                "One with a longer sentence"
               ],
               "answer": 1
             },
             {
               "id": "filings-citations-q4",
               "prompt": "Finish the sentence.",
-              "explain": "Unsupported is not the same as wrong. It means unchecked.",
+              "explain": "The other kind is marked as one that reads the figure.",
               "concepts": [
-                "claim-verdict"
+                "claim-check"
               ],
               "type": "fill",
-              "code": "A claim that no retrieved passage backs gets the verdict ___.",
+              "code": "A claim whose query computes the figure from lower-level rows is marked as one that ___ it.",
               "accepted": [
-                "unsupported"
+                "recomputes",
+                "recompute"
               ]
             },
             {
               "id": "filings-citations-q5",
-              "prompt": "Put the claim check in order.",
-              "explain": "The verdict is recorded with the source so the check can be repeated.",
+              "prompt": "Put the check of one claim in order.",
+              "explain": "Anyone with the warehouse can repeat the check.",
               "concepts": [
-                "claim-verdict",
+                "claim-check",
                 "citation"
               ],
               "type": "order",
               "lines": [
-                "Extract the claim from the brief",
-                "Search the chunks for it",
-                "Compare the claim with the best passage",
-                "Record the verdict with the source and pages"
+                "Find the claim's entry in the evidence appendix",
+                "Take the SQL query from the entry",
+                "Run it against the run's warehouse",
+                "Compare the column value with the figure in the brief"
               ]
             },
             {
               "id": "filings-citations-q6",
               "prompt": "Which citation is better?",
-              "explain": "A page span lets the reader open the exact passage.",
+              "explain": "A page lets the reader open the passage and read it.",
               "concepts": [
                 "citation"
               ],
@@ -222,7 +253,7 @@
               "options": [
                 "The filing",
                 "The documents we have",
-                "Supply filing, pages 14 to 15",
+                "gas-supply-plan, page 2, Contracted resources",
                 "A supply filing"
               ],
               "answer": 2
@@ -239,7 +270,7 @@
           "id": "filings-sql",
           "title": "Read-only SQL guards",
           "teach": [
-            "The agent answers questions about the twin by writing SQL. Before any query runs, a guard parses it and checks that it is a single SELECT over tables and functions on an allowlist. The database itself can read files and change settings from SQL, so the guard has to refuse everything it does not recognise.",
+            "The agent answers questions about the twin with SQL. With a model it writes the query. Offline it has no model: it answers only a question that means the same as a stored benchmark question, using that question's query, and declines otherwise. Before any query runs, a guard parses it and checks that it is a single SELECT over tables and functions on an allowlist. The database itself can read files and change settings from SQL, so the guard has to refuse everything it does not recognise.",
             "The guard decides what a query is. A row cap and a timeout limit what it costs. Both are needed: a harmless SELECT can still return a billion rows.",
             "In SQL, max() returns the largest value of a column, and ORDER BY year DESC LIMIT 1 returns the row with the latest year. dim_customer_counts has one row per year: year, residential_customers, commercial_customers and source."
           ],
@@ -343,6 +374,22 @@
               ],
               "type": "sql",
               "gold_sql": "SELECT max(residential_customers) AS most_residential FROM dim_customer_counts"
+            },
+            {
+              "id": "filings-sql-q8",
+              "prompt": "Offline, a stored question asks for the highest send-out in 2023. You ask for the highest in 2024. What does the agent do?",
+              "explain": "One different year or word can change the answer, so near matches are not good enough.",
+              "concepts": [
+                "sql-guard"
+              ],
+              "type": "choice",
+              "options": [
+                "Returns the 2023 answer, the closest match",
+                "Changes the year in the SQL",
+                "Declines, because no stored question means the same",
+                "Makes up a number"
+              ],
+              "answer": 2
             }
           ]
         }
