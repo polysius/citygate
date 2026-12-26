@@ -39,7 +39,7 @@ from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
-from citygate.recsys.holdout_design import compare_holdouts
+from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
 from citygate.recsys.lift import estimate_lift
 from citygate.recsys.synth import true_enrolment_probability
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
@@ -1086,9 +1086,26 @@ def _holdout_section(baseline: Tables, programs_off: Tables | None) -> str:
         f"Value prices the forgone gas at ${musd_per_mmcf * 1e6:,.0f} per MMcf, a linear approximation from two "
         f"runs, with and without programs. Customers and error are for the {customers:,} residential customers "
         "measured here, while the forgone gas is for all of Massachusetts; the rates are this run's own noisy "
-        "estimates, and the binomial error leaves out how far the estimate moves from seed to seed."
+        "estimates, and the binomial error leaves out how far the estimate moves from seed to seed. The error "
+        "falls with the square root of the customers measured, so a utility measuring on all its residential "
+        "customers would see a far smaller error at every size and could hold out a far smaller share."
     )
-    return "\n\n" + "\n\n".join(["### How big should the holdout be?", _table(header, rows), note])
+    lead = _holdout_lead(designs, musd_per_mmcf, _reference_figure(baseline, "expected_cost_musd"))
+    return "\n\n" + "\n\n".join(["### How big should the holdout be?", lead, _table(header, rows), note])
+
+
+def _holdout_lead(designs: Sequence[HoldoutDesign], musd_per_mmcf: float, plan_cost_musd: float) -> str:
+    """The trade in one sentence: what the biggest holdout compared buys over the current one, and what it costs."""
+    current = next(design for design in designs if design.one_in == HOLDOUT_ONE_IN)
+    biggest = min(designs, key=lambda design: design.one_in)
+    most_at_stake = biggest.forgone_reduction_mmcf * musd_per_mmcf
+    return (
+        f"Holding out 1 in {biggest.one_in} customers instead of 1 in {current.one_in} would move the uptake "
+        f"estimate's relative standard error from {current.relative_standard_error:.0%} to "
+        f"{biggest.relative_standard_error:.0%}, and forgo {biggest.forgone_reduction_mmcf:,.1f} MMcf of demand "
+        f"reduction a year instead of {current.forgone_reduction_mmcf:,.1f}. The most at stake, "
+        f"${most_at_stake:,.2f}M a year, is small next to the plan's expected cost of ${plan_cost_musd:,.1f}M."
+    )
 
 
 def _variance_sentence(variance: pd.DataFrame) -> str:

@@ -400,6 +400,11 @@ def test_the_holdout_table_weighs_precision_against_the_gas_the_holdout_keeps():
     assert "| 1 in 5 (current) | 1 | 71% | 30.0 | 0.60 |" in text
     assert "| 1 in 20 |" in text
     assert "$20,000 per MMcf, a linear approximation from two runs" in text
+    assert (
+        "Holding out 1 in 2 customers instead of 1 in 5 would move the uptake estimate's relative standard error "
+        "from 71% to 45%, and forgo 75.0 MMcf of demand reduction a year instead of 30.0."
+    ) in text
+    assert "a utility measuring on all its residential customers would see a far smaller error" in text
 
 
 def test_there_is_no_holdout_table_without_a_run_without_programs_to_price_it():
