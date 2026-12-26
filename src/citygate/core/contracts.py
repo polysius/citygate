@@ -489,6 +489,9 @@ class SupplyPlan(Artifact):
 
     ``site_protection`` re-solves the optimised plan with one flooded site protected, one row per site and one
     for ``EVERY_SITE``. ``value_musd`` is the expected cost that saves in the plan year.
+
+    ``weather_information`` sets the optimised plan beside a plan for the mean weather and beside perfect
+    foresight of the weather year, on the fitted years (see planning.value_weather_information).
     """
 
     KIND: ClassVar[str] = "SupplyPlan"
@@ -507,6 +510,10 @@ class SupplyPlan(Artifact):
     )
     PROTECTION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "resource", "protected_cost_musd", "value_musd", "lowest_served_fraction",
+    )
+    WEATHER_INFORMATION_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
+        "overhaul_months",
     )
     MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "share",
@@ -527,6 +534,7 @@ class SupplyPlan(Artifact):
     surge_outcomes: pd.DataFrame = field(default_factory=pd.DataFrame)
     # Empty when the run weighed no surge state.
     site_protection: pd.DataFrame = field(default_factory=pd.DataFrame)
+    weather_information: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
@@ -536,6 +544,10 @@ class SupplyPlan(Artifact):
         _require_columns(self.strategy_outcomes, self.STRATEGY_OUTCOME_COLUMNS, "SupplyPlan.strategy_outcomes")
         if not self.site_protection.empty:
             _require_columns(self.site_protection, self.PROTECTION_COLUMNS, "SupplyPlan.site_protection")
+        if not self.weather_information.empty:
+            _require_columns(
+                self.weather_information, self.WEATHER_INFORMATION_COLUMNS, "SupplyPlan.weather_information"
+            )
 
     @property
     def nominations_mmcf(self) -> np.ndarray:
@@ -553,6 +565,8 @@ class SupplyPlan(Artifact):
             tables["art_plan_surge_outcomes"] = self.surge_outcomes
         if not self.site_protection.empty:
             tables["art_site_protection"] = self.site_protection
+        if not self.weather_information.empty:
+            tables["art_weather_information"] = self.weather_information
         return tables
 
 

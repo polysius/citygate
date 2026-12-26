@@ -147,8 +147,19 @@ def make_plan(
         strategy_outcomes=make_strategy_outcomes(strategies), surge_outcomes=make_surge_outcomes(outcomes),
         expected_cost_musd=optimised_cost, served_fraction=served,
         site_protection=make_site_protection(optimised_cost),
+        weather_information=make_weather_information(optimised_cost),
         **({"maintenance": make_schedule()} if movable else {}),
     )
+
+
+def make_weather_information(optimised_cost: float) -> pd.DataFrame:
+    """The plan for an average winter costs more and serves less; knowing the year in advance saves a little."""
+    rows = [
+        ("optimised", optimised_cost, 0.963, 30_000.0, "2027-01, 2027-02, 2027-03", ""),
+        ("mean_weather", optimised_cost + 4.25, 0.901, 29_500.0, "2027-01", ""),
+        ("perfect_weather_foresight", optimised_cost - 1.5, None, None, None, None),
+    ]
+    return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
 
 
 def make_site_protection(optimised_cost: float) -> pd.DataFrame:

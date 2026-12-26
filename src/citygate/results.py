@@ -24,9 +24,11 @@ from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
 from citygate.decision.planning import (
+    MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_FIXED_MAINTENANCE,
     OUT_OF_SAMPLE_SUFFIX,
+    PERFECT_WEATHER,
     RULE_OF_THUMB,
     MovedCommitments,
     commitments_moved_by_flood,
@@ -56,6 +58,7 @@ RUN_TABLES = (
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
     "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
     "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states", "art_site_protection",
+    "art_weather_information",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -76,6 +79,11 @@ STRATEGY_LABELS = {
     OPTIMISED: "Optimised plan",
     OPTIMISED_FIXED_MAINTENANCE: "Optimised plan, usual overhaul dates",
     RULE_OF_THUMB: "Rule of thumb",
+}
+WEATHER_PLAN_LABELS = {
+    OPTIMISED: "Optimised plan",
+    MEAN_WEATHER: "Plan for an average winter",
+    PERFECT_WEATHER: "Perfect weather foresight",
 }
 MODEL_LABELS = {
     "seasonal_naive": "Seasonal naive",
@@ -132,6 +140,10 @@ mean of {demand_mean} MMcf.
 Fitted years are the weather years the plan was chosen on. That favours the optimised plan, so the
 held-out columns are the fair test: each weather year is costed under commitments made without it.
 {saving_sentence} {peaking_sentence}
+
+### Planning for an average winter, and knowing the winter in advance
+
+{weather_information}
 
 ## Maintenance schedule
 
@@ -322,6 +334,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         strategy_table=_strategy_table(baseline),
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
+        weather_information=_weather_information_section(baseline),
         maintenance=_maintenance_section(baseline),
         flood=_flood_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
@@ -446,6 +459,50 @@ def _saving_sentence(tables: Tables) -> str:
         f"The optimised plan costs {_cheaper_than(held_out, held_out_rule)} the rule of thumb on held-out weather "
         f"years, and {_cheaper_than(fitted)} it on the fitted years."
     )
+
+
+def _weather_information_section(tables: Tables) -> str:
+    plans = tables["art_weather_information"].set_index("plan")
+    optimised, mean_weather = plans.loc[OPTIMISED], plans.loc[MEAN_WEATHER]
+    rows = [
+        [label, f"{plans.loc[name, 'expected_cost_musd']:,.1f}", _lowest_case(plans.loc[name])]
+        for name, label in WEATHER_PLAN_LABELS.items()
+    ]
+    table = _table(["Plan", "Expected cost ($M), fitted years", "Lowest single case served, fitted years"], rows)
+    stochastic_value = mean_weather["expected_cost_musd"] - optimised["expected_cost_musd"]
+    information_value = optimised["expected_cost_musd"] - plans.loc[PERFECT_WEATHER, "expected_cost_musd"]
+    saving = "less than $0.1M" if _is_tie(information_value) else f"${information_value:,.1f}M"
+    return (
+        f"{table}\n\n"
+        f"The plan for an average winter is fitted to the mean of the weather years' demand in each month, then "
+        f"costed on every year. The optimised plan is expected to cost "
+        f"{_cheaper_than(stochastic_value, mean_weather['expected_cost_musd'])} it (the value of the stochastic "
+        f"solution). The average-winter plan nominates {mean_weather['nominated_mmcf']:,.0f} MMcf of pipeline "
+        f"gas over the year against {optimised['nominated_mmcf']:,.0f}, and contracts peaking in "
+        f"{_months_of_peaking(_month_count(mean_weather['peaking_months']))} against "
+        f"{_month_count(optimised['peaking_months'])}. The optimised plan was chosen on these years, which favours "
+        f"it in this comparison.\n\n"
+        f"Knowing each weather year before committing, with the storm surge still unknown, would save {saving} a "
+        f"year of expected cost on the same years (the expected value of perfect information). No weather forecast "
+        f"could save this plan more, because none can say more about a year than its exact demand. The figure "
+        f"rests on these {_weather_year_count(tables)} years being the possible ones, on the assumed surge "
+        f"probabilities, and on a plan that already sees the whole year's demand when it adjusts storage and peaking."
+    )
+
+
+def _lowest_case(plan: pd.Series) -> str:
+    lowest = plan["lowest_served_fraction"]
+    return "cost only" if pd.isna(lowest) else _served(lowest)
+
+
+def _month_count(listed: str) -> int:
+    return len(listed.split(", ")) if listed else 0
+
+
+def _months_of_peaking(count: int) -> str:
+    if count == 1:
+        return "1 month"
+    return f"{count or 'no'} months"
 
 
 def _weather_year_count(tables: Tables) -> int:
