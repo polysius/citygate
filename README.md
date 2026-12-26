@@ -114,10 +114,14 @@ The plan does not know whether a storm will come, so it weighs four surge states
 return-level curve. Each scenario is one weather year under one surge state.
 
 The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no
-storm could happen. On seed 7 it is about $0.41M. It moves no decision. Nominations, peaking months and
-overhaul months stay the same, even under a certain 3 m surge (`storm_surge_m=3`), because only the
-coastal plant LNG-A floods and peaking is still worth contracting. A plan can price a risk without
-changing any decision, and that is a finding.
+storm could happen. On seed 7 it is about $0.4M ([RESULTS.md](RESULTS.md) has the exact figure). It moves
+no decision. Nominations, peaking months and overhaul months stay the same, even under a certain 3 m surge
+(`storm_surge_m=3`), because only the coastal plant LNG-A floods and peaking is still worth contracting. A
+plan can price a risk without changing any decision, and that is a finding.
+
+The premium is a lower bound. Only the commitments are fixed before the surge is known. Within the plan
+year the plan reacts in every month, including the months before the storm, as if it knew from the start
+whether the storm will come.
 
 The console's Plan tab shows each surge state beside the premium. `GET /plan` returns both, `citygate ask`
 can answer what flood risk adds, and the Academy's supply section teaches it.

@@ -49,7 +49,11 @@ def _probability_note(surges: pd.DataFrame) -> str:
     states = surges.drop_duplicates("surge_m")
     if len(states) == 1 and states["surge_m"].iloc[0] > 0:
         return "This run set that storm as certain to happen."
-    return "The probabilities are assumptions of the twin, not measured."
+    return (
+        "The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the "
+        "plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm "
+        "will come."
+    )
 
 
 def _worst_case_sentence(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:

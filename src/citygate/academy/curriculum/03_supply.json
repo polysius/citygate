@@ -159,7 +159,7 @@
             "Gas that cannot be delivered is charged at a heavy penalty, because running short in winter costs far more than any contract fee. A plan that is cheapest in an average year can still be the wrong plan if it fails in a cold one.",
             "Losing capacity never makes the best plan cheaper. The take-or-pay bill stays, and storage gas that no longer fits in a derated month, and cannot be withdrawn within that month's rate limit, is written off at no value.",
             "The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no storm could happen. It is the most that removing the risk could save in a plan year, under these assumptions.",
-            "A plan can price a risk without changing any decision. On seed 7 the premium is about $0.41M, yet nominations, peaking months and overhaul months stay the same, even when a 3 m surge is certain. Only the coastal plant LNG-A floods, and peaking is still worth contracting with less of it available. That is a finding about the decision, not a failure of the model."
+            "A plan can price a risk without changing any decision. On seed 7 the premium is about $0.4M, yet nominations, peaking months and overhaul months stay the same, even when a 3 m surge is certain. Only the coastal plant LNG-A floods, and peaking is still worth contracting with less of it available. That is a finding about the decision, not a failure of the model."
           ],
           "exercises": [
             {
