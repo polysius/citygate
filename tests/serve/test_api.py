@@ -79,7 +79,47 @@ def test_plan_prices_flood_risk_and_lists_the_surge_states(client):
         "storage_lost": 0.0,
         "expected_cost_musd": 30.0,
         "served_fraction": 0.98,
+        "ceiling_served_fraction": 0.97,
     }
+
+
+def test_plan_sets_each_worst_case_beside_the_capacity_ceiling(client):
+    plan = client.get("/plan").json()
+    worst_cases = [(s["lowest_served_fraction"], s["worst_case_is_capacity_limit"]) for s in plan["strategies"]]
+    assert worst_cases == [(0.97, True), (0.95, False)]
+    assert plan["capacity_ceiling"] == {
+        "service_target": 0.98,
+        "lowest_served_fraction": 0.97,
+        "shortfall_mmcf": pytest.approx(2.0),
+        "limits": ["pipeline", "peaking"],
+    }
+    assert len(plan["capacity_bound_cases"]) == 4
+    assert plan["capacity_bound_cases"][1] == {
+        "weather_year": 2015,
+        "surge_m": 3.0,
+        "served_fraction": 0.97,
+        "capacity_bound_served_fraction": 0.97,
+        "capacity_bound_unserved_mmcf": 6.0,
+        "capacity_bound_limits": ["pipeline", "peaking"],
+    }
+
+
+def test_plan_of_a_run_from_before_the_ceilings_returns_none_for_them(client):
+    plan = client.get("/plan", params={"run_id": OLD}).json()
+    assert {s["lowest_served_fraction"] for s in plan["strategies"]} == {None}
+    assert {s["worst_case_is_capacity_limit"] for s in plan["strategies"]} == {None}
+    assert {s["ceiling_served_fraction"] for s in plan["surge_states"]} == {None}
+    assert plan["capacity_ceiling"] is None
+    assert plan["capacity_bound_cases"] == []
+
+
+def test_forecast_gives_each_models_month_ahead_scores_and_none_for_an_older_run(client):
+    scores = lambda params: [  # noqa: E731
+        (r["model"], r["month_ahead_mape"], r["month_ahead_bias"])
+        for r in client.get("/forecast", params=params).json()["backtest"]
+    ]
+    assert scores({}) == [("gbm", 0.05, 0.02), ("seasonal_naive", 0.12, -0.04)]
+    assert scores({"run_id": OLD}) == [("gbm", None, None), ("seasonal_naive", None, None)]
 
 
 def test_plan_lists_the_month_chosen_for_each_overhaul(client):

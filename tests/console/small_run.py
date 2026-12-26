@@ -56,6 +56,11 @@ def _write_runs(warehouse: Warehouse) -> None:
     warehouse.append("runs", pd.DataFrame([_run_row(OLD, datetime(2026, 1, 1)), _run_row(NEW, datetime(2026, 2, 1))]))
 
 
+def _newer_columns(run_id: str, **columns: list) -> dict[str, list]:
+    """Columns only ``run-new`` writes, as if ``run-old`` predated them: the warehouse holds NULL for it."""
+    return columns if run_id == NEW else {}
+
+
 def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.DataFrame]:
     ids = {name: f"{run_id}-{name}" for name in ("lake", "forecast", "plan", "brief")}
     keys = {"run_id": run_id}
@@ -119,6 +124,8 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "served_fraction": [1.0, 0.98],
                 "expected_cost_without_flood_risk_musd": [10.0 * scale - 0.25 * scale, 11.0 * scale],
                 "flood_risk_premium_musd": [0.25 * scale, 1.0 * scale],
+                # The optimised plan's worst case sits at the capacity ceiling; the rule of thumb's is below it.
+                **_newer_columns(run_id, lowest_served_fraction=[0.97, 0.95]),
             }
         ),
         # Two states, two months each: the worst month of the 3 m surge is February.
@@ -146,6 +153,12 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "unserved_mmcf": [0.0, 0.0, 4.0, 6.0],
                 "served_fraction": [1.0, 1.0, 0.97, 0.99],
                 "peaking_mmcf": [1.0, 2.0, 0.5, 0.5],
+                **_newer_columns(
+                    run_id,
+                    capacity_bound_served_fraction=[1.0, 1.0, 0.97, 0.99],
+                    capacity_bound_unserved_mmcf=[0.0, 0.0, 6.0, 2.0],
+                    capacity_bound_limits=["", "", "pipeline, peaking", "pipeline"],
+                ),
             }
         ),
         "art_capacity": pd.DataFrame(
@@ -205,6 +218,7 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "folds": [6, 6],
                 "series_id": "sendout",
                 "drift_psi": 0.1,
+                **_newer_columns(run_id, month_ahead_mape=[0.05, 0.12], month_ahead_bias=[0.02, -0.04]),
             }
         ),
         "art_asset_health": pd.DataFrame(

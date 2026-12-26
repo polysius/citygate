@@ -75,7 +75,8 @@ uv run citygate graph palette
   the console.
 - `citygate serve` starts an HTTP API on `127.0.0.1` with routes for the plan, capacity, forecast,
   recommendations, lineage, questions and the brief. `GET /plan` includes a `maintenance` list with the
-  chosen month of each overhaul that can move. `POST /inspect/search` takes an inspection photo and
+  chosen month of each overhaul that can move, each strategy's single worst case and the capacity ceiling.
+  `GET /forecast` includes each model's month-ahead MAPE and signed bias. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 
 - `citygate ask` answers questions with read-only SQL over the warehouse, or with page-cited passages from
@@ -134,8 +135,9 @@ any commitment could serve, ignoring cost. On seed 7 the worst case sits at that
 plan and the rule of thumb. R2 therefore fails for lack of capacity, not because of a planning choice.
 [RESULTS.md](RESULTS.md) gives how much more gas the target would need and which resources are at their limit.
 
-The console's Plan tab shows each surge state beside the premium. `GET /plan` returns both, `citygate ask`
-can answer what flood risk adds, and the Academy's supply section teaches it.
+The console's Plan tab shows each surge state beside the premium, and each strategy's worst case beside the
+ceiling. `GET /plan` returns all of these, `citygate ask` can answer what flood risk adds, and the Academy's
+supply section teaches it.
 
 ## Results
 

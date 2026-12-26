@@ -16,15 +16,17 @@ import pandas as pd
 
 from citygate.ask import latest_run_id
 from citygate.core.warehouse import Warehouse
+from citygate.decision.capacity_bound import BoundSummary, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED
+from citygate.report.sections_plan import SERVICE_TARGET
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
 
-# Runs written before flood risk have no premium columns, so the columns are picked after reading.
+# Runs written before flood risk or the worst case lack those columns, so the columns are picked after reading.
 STRATEGIES_SQL = "SELECT * FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"
 STRATEGY_COLUMNS = [
     "strategy", "expected_cost_musd", "served_fraction",
-    "expected_cost_without_flood_risk_musd", "flood_risk_premium_musd",
+    "expected_cost_without_flood_risk_musd", "flood_risk_premium_musd", "lowest_served_fraction",
 ]
 
 # The loss is the worst plan month's, because a storm takes capacity only in the months its repairs last.
@@ -36,6 +38,13 @@ FROM art_capacity_surge_states WHERE run_id = ? GROUP BY surge_m ORDER BY surge_
 SURGE_COSTS_SQL = """
 SELECT surge_m, avg(total_cost_musd) AS expected_cost_musd, avg(served_fraction) AS served_fraction
 FROM art_plan_surge_outcomes WHERE run_id = ? GROUP BY surge_m"""
+
+# Runs written before capacity ceilings lack those columns, so the columns are picked after reading.
+SURGE_CASES_SQL = "SELECT * FROM art_plan_surge_outcomes WHERE run_id = ? ORDER BY weather_year, surge_m"
+SURGE_CASE_COLUMNS = [
+    "weather_year", "surge_m", "served_fraction",
+    "capacity_bound_served_fraction", "capacity_bound_unserved_mmcf", "capacity_bound_limits",
+]
 
 PLAN_SQL = """
 SELECT month, nomination_mmcf, peaking_active, mean_demand_mmcf, pipeline_cap_mmcf, peaking_cap_mmcf, storage_cap_mmcf
@@ -57,9 +66,11 @@ FORECAST_SQL = """
 SELECT target_date, step, point, lower_80, upper_80, lower_95, upper_95, series_id, model
 FROM art_forecast_points WHERE run_id = ? ORDER BY step"""
 
-BACKTEST_SQL = """
-SELECT model, horizon_days, mase, coverage_80, folds, drift_psi
-FROM art_forecast_backtest WHERE run_id = ? ORDER BY mase"""
+# Runs written before the month-ahead scores lack those columns, so the columns are picked after reading.
+BACKTEST_SQL = "SELECT * FROM art_forecast_backtest WHERE run_id = ? ORDER BY mase"
+BACKTEST_COLUMNS = [
+    "model", "horizon_days", "mase", "coverage_80", "folds", "drift_psi", "month_ahead_mape", "month_ahead_bias",
+]
 
 HEALTH_SQL = """
 SELECT asset_id, predicted_rul_cycles, anomaly_score, is_alert
@@ -145,18 +156,42 @@ def flood_risk_premium_musd(strategies: pd.DataFrame) -> float | None:
     return None if premium.empty else float(premium.iloc[0])
 
 
+def surge_cases(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """The optimised plan's service in every weather year and surge state, beside the capacity ceiling."""
+    found = _read(warehouse, "art_plan_surge_outcomes", SURGE_CASES_SQL, run_id)
+    return found if found.empty else found.reindex(columns=SURGE_CASE_COLUMNS)
+
+
+def capacity_ceiling(surge_cases: pd.DataFrame) -> BoundSummary | None:
+    """The lowest ceiling of any case and what the service target lacks there; None for runs without ceilings."""
+    return summarise_capacity_bound(surge_cases, SERVICE_TARGET)
+
+
+def worst_case_is_capacity_limit(lowest_served: float | None, ceiling: BoundSummary | None) -> bool | None:
+    """Whether a worst case misses the target only because no plan could serve more there, as the brief judges it.
+
+    None when the run did not store the worst case or the ceilings.
+    """
+    if ceiling is None or pd.isna(lowest_served):
+        return None
+    return ceiling.lowest_served_fraction < SERVICE_TARGET and ceiling.is_reached_by(lowest_served)
+
+
 def surge_states(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     """One row per storm-surge state the plan weighs: its chance, what it takes away and what it costs.
 
-    The cost and served fraction are the optimised plan's means over the weather years in that state.
+    The cost and served fraction are the optimised plan's means over the weather years in that state. The
+    ceiling is the lowest of any weather year in that state, and NaN for runs written before ceilings.
     """
     losses = _read(warehouse, "art_capacity_surge_states", SURGE_LOSSES_SQL, run_id)
     if losses.empty:
         return losses
     costs = _read(warehouse, "art_plan_surge_outcomes", SURGE_COSTS_SQL, run_id)
     if costs.empty:
-        return losses.assign(expected_cost_musd=math.nan, served_fraction=math.nan)
-    return losses.merge(costs, on="surge_m", how="left")
+        return losses.assign(expected_cost_musd=math.nan, served_fraction=math.nan, ceiling_served_fraction=math.nan)
+    cases = surge_cases(warehouse, run_id)
+    ceilings = cases.groupby("surge_m")["capacity_bound_served_fraction"].min().rename("ceiling_served_fraction")
+    return losses.merge(costs, on="surge_m", how="left").merge(ceilings.reset_index(), on="surge_m", how="left")
 
 
 def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -193,7 +228,16 @@ def forecast_points(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
 
 
 def backtest(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
-    return _read(warehouse, "art_forecast_backtest", BACKTEST_SQL, run_id)
+    found = _read(warehouse, "art_forecast_backtest", BACKTEST_SQL, run_id)
+    return found if found.empty else found.reindex(columns=BACKTEST_COLUMNS)
+
+
+def month_ahead_scores(backtest: pd.DataFrame) -> pd.DataFrame:
+    """One row per model; the backtest repeats these scores on every horizon. Empty for runs without them."""
+    if backtest.empty:
+        return backtest
+    scores = backtest[["model", "month_ahead_mape", "month_ahead_bias"]].drop_duplicates("model")
+    return scores.dropna(subset=["month_ahead_mape"]).sort_values("month_ahead_mape")
 
 
 def asset_health(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -303,6 +347,7 @@ class RunView:
     findings: pd.DataFrame
     flood: pd.DataFrame
     surge_states: pd.DataFrame
+    capacity_ceiling: BoundSummary | None
     lineage: Lineage
 
 
@@ -320,5 +365,6 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         findings=inspection_findings(warehouse, run_id),
         flood=flood_depths(warehouse, run_id),
         surge_states=surge_states(warehouse, run_id),
+        capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
         lineage=load_lineage(warehouse, run_id),
     )

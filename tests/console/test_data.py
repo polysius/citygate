@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from citygate.console import data
 from citygate.core.warehouse import Warehouse
@@ -90,6 +91,49 @@ def test_strategies_of_a_run_from_before_flood_risk_read_with_no_premium():
         strategies = data.strategies(warehouse, "r")
         assert data.flood_risk_premium_musd(strategies) is None
         assert data.surge_states(warehouse, "r").empty
+
+
+def test_the_ceiling_is_the_lowest_of_any_case_with_what_the_target_lacks_there(small_settings):
+    with Warehouse(small_settings.warehouse_path, read_only=True) as warehouse:
+        ceiling = data.capacity_ceiling(data.surge_cases(warehouse, NEW))
+        older = data.capacity_ceiling(data.surge_cases(warehouse, OLD))
+    assert ceiling.lowest_served_fraction == 0.97
+    assert ceiling.shortfall_mmcf == pytest.approx(2.0)  # 6 short of 200 demanded, and the target allows 4
+    assert ceiling.limits == "pipeline, peaking"
+    assert older is None
+    assert data.worst_case_is_capacity_limit(0.97, ceiling) is True
+    assert data.worst_case_is_capacity_limit(0.95, ceiling) is False
+    assert data.worst_case_is_capacity_limit(float("nan"), ceiling) is None
+    assert data.worst_case_is_capacity_limit(0.97, older) is None
+
+
+def test_month_ahead_scores_are_one_row_per_model():
+    scores = {"model": ["b", "b", "a"], "month_ahead_mape": [0.2, 0.2, 0.1], "month_ahead_bias": [-0.1, -0.1, 0.1]}
+    assert data.month_ahead_scores(pd.DataFrame(scores))["model"].tolist() == ["a", "b"]
+
+
+def test_a_warehouse_from_before_the_worst_case_ceiling_and_month_ahead_scores_still_reads():
+    with Warehouse() as warehouse:
+        key = {"run_id": ["r"]}
+        warehouse.replace("art_plan_strategies", pd.DataFrame(
+            {**key, "strategy": ["optimised"], "expected_cost_musd": [1.0], "served_fraction": [1.0]}
+        ))
+        warehouse.replace("art_capacity_surge_states", pd.DataFrame(
+            {**key, "surge_m": [0.0], "probability": [1.0], "pipeline_lost": [0.0], "peaking_lost": [0.0],
+             "storage_lost": [0.0]}
+        ))
+        warehouse.replace("art_plan_surge_outcomes", pd.DataFrame(
+            {**key, "weather_year": [2015], "surge_m": [0.0], "total_cost_musd": [1.0], "served_fraction": [1.0]}
+        ))
+        warehouse.replace("art_forecast_backtest", pd.DataFrame(
+            {**key, "model": ["gbm"], "horizon_days": [7], "mase": [0.3], "coverage_80": [0.8], "folds": [6],
+             "drift_psi": [0.1]}
+        ))
+        view = data.load_run(warehouse, "r")
+    assert view.strategies["lowest_served_fraction"].isna().all()
+    assert view.capacity_ceiling is None
+    assert view.surge_states["ceiling_served_fraction"].isna().all()
+    assert data.month_ahead_scores(view.backtest).empty
 
 
 def test_an_overhaul_schedule_written_before_kept_usual_date_still_loads(tmp_path):

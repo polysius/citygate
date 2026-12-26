@@ -21,6 +21,8 @@ from citygate.console import data
 from citygate.console.data import records
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.capacity_bound import BoundSummary
+from citygate.report.sections_plan import SERVICE_TARGET
 from citygate.serve import models
 from citygate.vision import serve as vision_serve
 from citygate.vision.embedders import HandcraftedEmbedder
@@ -135,11 +137,13 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
     def plan(scope: Scope) -> models.PlanResponse:
         months = records(data.plan_by_month(scope.warehouse, scope.run_id))
         strategies = data.strategies(scope.warehouse, scope.run_id)
+        surge_cases = data.surge_cases(scope.warehouse, scope.run_id)
+        ceiling = data.capacity_ceiling(surge_cases)
         return models.PlanResponse(
             run_id=scope.run_id,
             months=[models.PlanMonth(**month) for month in months],
             peaking_months=[month["month"] for month in months if month["peaking_active"]],
-            strategies=[models.Strategy(**s) for s in records(strategies)],
+            strategies=[_strategy(row, ceiling) for row in records(strategies)],
             maintenance=[
                 models.Overhaul(**job) for job in records(data.maintenance_schedule(scope.warehouse, scope.run_id))
             ],
@@ -148,6 +152,8 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
             surge_states=[
                 models.SurgeState(**s) for s in records(data.surge_states(scope.warehouse, scope.run_id))
             ],
+            capacity_ceiling=None if ceiling is None else _capacity_ceiling(ceiling),
+            capacity_bound_cases=[] if ceiling is None else [_bound_case(row) for row in records(surge_cases)],
         )
 
     @app.get("/capacity", response_model=models.CapacityResponse)
@@ -227,6 +233,29 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
 
     app.mount("/inspect", vision_serve.create_app(searcher or DefectLibrarySearcher(settings)))
     return app
+
+
+def _strategy(row: dict, ceiling: BoundSummary | None) -> models.Strategy:
+    is_limit = data.worst_case_is_capacity_limit(row["lowest_served_fraction"], ceiling)
+    return models.Strategy(**row, worst_case_is_capacity_limit=is_limit)
+
+
+def _resources(limits: str | None) -> list[str]:
+    """The warehouse keeps the resources at their limit as one comma-separated string."""
+    return limits.split(", ") if limits else []
+
+
+def _capacity_ceiling(ceiling: BoundSummary) -> models.CapacityCeiling:
+    return models.CapacityCeiling(
+        service_target=SERVICE_TARGET,
+        lowest_served_fraction=ceiling.lowest_served_fraction,
+        shortfall_mmcf=ceiling.shortfall_mmcf,
+        limits=_resources(ceiling.limits),
+    )
+
+
+def _bound_case(row: dict) -> models.CapacityBoundCase:
+    return models.CapacityBoundCase(**{**row, "capacity_bound_limits": _resources(row["capacity_bound_limits"])})
 
 
 def _run(row: dict) -> models.Run:
