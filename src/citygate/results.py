@@ -60,8 +60,8 @@ RUN_TABLES = (
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
 PROGRAMS_OFF = {"uptake_scale": "0"}
-# The holdout sizes RESULTS compares, as one customer in so many. The current one must be among them.
-HOLDOUT_SIZES = (2, 5, 10, 20)
+# The holdout sizes RESULTS compares, as one customer in so many, always including the current one.
+HOLDOUT_SIZES = tuple(sorted({2, HOLDOUT_ONE_IN, 10, 20}))
 
 WHAT_IFS: tuple[dict[str, str], ...] = (
     {"storm_surge_m": "3"},
@@ -1073,6 +1073,9 @@ def _holdout_section(baseline: Tables, programs_off: Tables | None) -> str:
     cost_added = (
         _reference_figure(programs_off, "expected_cost_musd") - _reference_figure(baseline, "expected_cost_musd")
     )
+    if cost_added <= 0:
+        # Gas the programs remove should cost money to buy back; a run where it did not cannot price the trade.
+        return ""
     musd_per_mmcf = cost_added / reduction_removed
     customers = lift.holdout_customers + lift.offered_customers
     designs = compare_holdouts(
@@ -1101,7 +1104,9 @@ def _holdout_section(baseline: Tables, programs_off: Tables | None) -> str:
         "measured here, while the forgone gas is for all of Massachusetts; the rates are this run's own noisy "
         "estimates, and the binomial error leaves out how far the estimate moves from seed to seed. The error "
         "falls with the square root of the customers measured, so a utility measuring on all its residential "
-        "customers would see a far smaller error at every size and could hold out a far smaller share."
+        "customers would see a far smaller error at every size and could hold out a far smaller share. The "
+        f"error at 1 in {HOLDOUT_ONE_IN} is larger than the counting noise quoted above because it also counts the "
+        "noise in the offered customers' own rate."
     )
     lead = _holdout_lead(designs, musd_per_mmcf, _reference_figure(baseline, "expected_cost_musd"))
     return "\n\n" + "\n\n".join(["### How big should the holdout be?", lead, _table(header, rows), note])
@@ -1117,7 +1122,7 @@ def _holdout_lead(designs: Sequence[HoldoutDesign], musd_per_mmcf: float, plan_c
         f"estimate's relative standard error from {current.relative_standard_error:.0%} to "
         f"{biggest.relative_standard_error:.0%}, and forgo {biggest.forgone_reduction_mmcf:,.1f} MMcf of demand "
         f"reduction a year instead of {current.forgone_reduction_mmcf:,.1f}. The most at stake, "
-        f"${most_at_stake:,.2f}M a year, is small next to the plan's expected cost of ${plan_cost_musd:,.1f}M."
+        f"${most_at_stake:,.2f}M a year, compares with the plan's expected cost of ${plan_cost_musd:,.1f}M."
     )
 
 

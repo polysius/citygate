@@ -257,6 +257,14 @@ def test_requirement_matrix_marks_each_cell(rendered):
     assert set(claims["verdict"]) >= {"Y", "P"}
 
 
+def test_a_card_with_a_narrow_miss_says_which_requirement_it_misses(rendered):
+    _, _, soup = rendered
+    card = soup.find(id="strategy-optimised").get_text()
+
+    assert "Misses R2 by less than three points; meets R1 and R3." in card
+    assert "Meets the requirements" not in card
+
+
 def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context):
     worse = make_artifacts(plan=make_plan(optimised_cost=130.0, served=0.90))
     html, _ = render_brief(worse, brief_context)
@@ -423,14 +431,26 @@ def test_the_bottom_line_states_the_gas_needed_when_no_protection_meets_r2(run, 
     assert "Protecting" not in sentence
 
 
-def test_the_bottom_line_calls_a_miss_below_the_ceiling_a_planning_choice(run, brief_context):
+def test_the_bottom_line_treats_a_ceiling_short_of_the_target_as_an_upper_bound(run, brief_context):
     plan = make_plan()
     stormy_coldest_case(plan, 0.95, bound=0.96)
 
     sentence = bottom_line_r2(run, brief_context, plan)
 
-    assert "Planning choices cost service here" in sentence
-    assert "at least 96.0% in every case" in sentence
+    assert "No commitment could serve more than 96.0% in the worst case" in sentence
+    assert "capacity rules out the target there, and the plan falls short even of that ceiling" in sentence
+    # The ceiling is chosen for each case alone: no one set of commitments is shown to reach it everywhere.
+    assert "could serve at least" not in sentence and "in every case" not in sentence
+
+
+def test_the_bottom_line_does_not_blame_capacity_when_the_ceiling_clears_the_target(run, brief_context):
+    plan = make_plan()
+    plan.surge_outcomes["capacity_bound_served_fraction"] = 0.995
+    stormy_coldest_case(plan, 0.95, bound=0.99)
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "could serve up to 99.0% in the worst case, so capacity alone does not explain the miss" in sentence
     assert "capacity limit" not in sentence
 
 

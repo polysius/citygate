@@ -53,6 +53,8 @@ def compare_holdouts(
     extra_rate = offered_rate - holdout_rate
     designs = []
     for one_in in one_ins:
+        if one_in < 2:
+            raise ValueError(f"A holdout of 1 in {one_in} leaves no customer to show offers to")
         held_out_share = 1 / one_in
         holdout = customers * held_out_share
         offered = customers - holdout

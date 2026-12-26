@@ -27,11 +27,19 @@ def percent(fraction: float) -> str:
 
 
 def served_percent(fraction: float, target: float) -> str:
-    """A served fraction to one decimal, or more where one decimal would print a miss as the target itself."""
+    """A served fraction to one decimal, or more where one decimal would print a miss as the target itself, or
+    a shortfall as full service."""
     digits = 1
-    while fraction < target and round(fraction * 100, digits) >= round(target * 100, digits) and digits < 4:
+    while digits < 4 and (
+        _rounds_up_to(fraction, target, digits) or _rounds_up_to(fraction, 1.0, digits)
+    ):
         digits += 1
     return f"{fraction * 100:.{digits}f}%"
+
+
+def _rounds_up_to(fraction: float, level: float, digits: int) -> bool:
+    """Whether a fraction below ``level`` prints as ``level`` itself at this many decimals of a percent."""
+    return fraction < level and round(fraction * 100, digits) >= round(level * 100, digits)
 
 
 def signed_percent(fraction: float) -> str:
