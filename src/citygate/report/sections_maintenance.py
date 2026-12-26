@@ -1,0 +1,126 @@
+"""Turbine maintenance: the month the plan chose for each overhaul, and what choosing it is worth."""
+
+from __future__ import annotations
+
+from citygate.decision.planning import (
+    OPTIMISED,
+    OPTIMISED_FIXED_MAINTENANCE,
+    OPTIMISED_FIXED_MAINTENANCE_OUT_OF_SAMPLE,
+    OPTIMISED_OUT_OF_SAMPLE,
+)
+from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
+from citygate.report.fmt import analysis, month_key, month_label, musd, table
+from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.report.sections_plan import Comparison, cite_strategy_figure, cost_gap_sql, has_held_out, strategy_row
+
+SCHEDULE_TABLE = "art_maintenance_schedule"
+MONTH_COLUMNS = (
+    ("earliest_month", "Earliest month"),
+    ("latest_month", "Latest month"),
+    ("rule_month", "Usual month"),
+    ("chosen_month", "Chosen month"),
+)
+# Differences smaller than this print as $0.00M.
+NO_DIFFERENCE_MUSD = 0.005
+
+
+def _cite_month(book: ClaimBook, scope: Scope, asset_id: str, column: str, title: str, month: object) -> str:
+    key = month_key(month)
+    return book.cite_artifact(
+        scope, month_label(month), text=f"{asset_id}: {title.lower()} of the overhaul: {key}", value=key,
+        sql=scope.select(
+            f"substr(CAST(max({column}) AS VARCHAR), 1, 7)", SCHEDULE_TABLE, f"asset_id = {sql_literal(asset_id)}",
+        ),
+    )
+
+
+def _schedule_table(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
+    rows = [
+        [
+            esc(job["asset_id"]),
+            *(
+                _cite_month(book, scope, str(job["asset_id"]), column, title, job[column])
+                for column, title in MONTH_COLUMNS
+            ),
+        ]
+        for job in arts.plan.maintenance.to_dict("records")
+    ]
+    return table(["Asset", *(title for _, title in MONTH_COLUMNS)], rows)
+
+
+def _moved_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
+    schedule = arts.plan.maintenance
+    moved = int((schedule["chosen_month"] != schedule["rule_month"]).sum())
+    moved_cited = book.cite_artifact(
+        scope, str(moved), text=f"Overhauls planned outside their usual month: {moved}", value=moved,
+        recomputes=True, sql=scope.select("count(*)", SCHEDULE_TABLE, "chosen_month <> rule_month"),
+    )
+    total_cited = book.cite_artifact(
+        scope, str(len(schedule)), text=f"Overhauls whose month the plan could choose: {len(schedule)}",
+        value=len(schedule), recomputes=True, sql=scope.select("count(*)", SCHEDULE_TABLE),
+    )
+    return (
+        f"<p>The plan schedules {moved_cited} of {total_cited} overhauls in a month other than the usual one. "
+        "Each may be done in any month from the earliest to the latest shown.</p>"
+    )
+
+
+def _value_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook, *, held_out: bool) -> str:
+    """The optimised plan against the same optimisation with every overhaul kept on its usual date."""
+    plan = arts.plan
+    sample = "out of sample" if held_out else "in sample"
+    names = (
+        (OPTIMISED_OUT_OF_SAMPLE, OPTIMISED_FIXED_MAINTENANCE_OUT_OF_SAMPLE) if held_out
+        else (OPTIMISED, OPTIMISED_FIXED_MAINTENANCE)
+    )
+    costs = [float(strategy_row(plan, name)["expected_cost_musd"]) for name in names]
+    comparison = Comparison(*names, *costs)
+    chosen_cited, usual_cited = (
+        cite_strategy_figure(
+            book, scope, musd(cost), strategy=name, column="expected_cost_musd", value=cost,
+            text=f"Expected cost of the {title} {sample}, in $M: {cost:.2f}",
+        )
+        for name, cost, title in zip(
+            names, costs, ("optimised plan", "plan with overhauls on their usual dates"), strict=True
+        )
+    )
+    saving = comparison.saving
+    saving_cited = book.cite_artifact(
+        scope, musd(abs(saving)),
+        text=f"Saving from choosing the overhaul months {sample}, in $M: {saving:.2f}", value=saving,
+        sql=cost_gap_sql(scope, comparison), recomputes=not held_out,
+    )
+    if abs(saving) < NO_DIFFERENCE_MUSD:
+        difference = f"makes no difference to the expected cost (a gap of {saving_cited})"
+    else:
+        difference = f"costs {saving_cited} {'less' if saving > 0 else 'more'} than keeping the usual dates"
+    return f"choosing the overhaul months {difference}: {chosen_cited} against {usual_cited}."
+
+
+def maintenance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
+    heading = '<h2 id="maintenance">Turbine maintenance</h2>'
+    if arts.plan.maintenance.empty:
+        return (
+            f"{heading}\n<p>No overhaul could be moved in this run. An overhaul with no time to spare keeps its "
+            "date and is counted in the capacity derates.</p>"
+        )
+    scope = Scope(ctx.run_id, arts.plan)
+    held_out = has_held_out(arts.plan)
+    opening = "On weather years held out from the fit," if held_out else "In sample,"
+    headline = f"<p><strong>{opening} {_value_sentence(arts, scope, book, held_out=held_out)}</strong></p>"
+    in_sample = ""
+    if held_out:
+        in_sample = (
+            "<p>In sample, on the weather years the commitments were fitted to, "
+            f"{_value_sentence(arts, scope, book, held_out=False)}</p>"
+        )
+    basis = (
+        "The comparison holds everything else optimised, so the gap is the effect of the overhaul dates alone. "
+        "The out-of-sample figure is the fairer one, since the months were not chosen on the years it is costed on."
+    )
+    return f"""{heading}
+{headline}
+{_moved_sentence(arts, scope, book)}
+{_schedule_table(arts, scope, book)}
+{in_sample}
+{analysis(basis if held_out else "The run stored no held-out weather years, so this figure is in sample only.")}"""

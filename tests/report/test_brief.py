@@ -67,7 +67,7 @@ def test_sections_come_in_the_stated_order(rendered):
     _, _, soup = rendered
     anchors = [h["id"] for h in soup.find_all("h2")]
     assert anchors == [
-        "bottom-line", "assumptions", "matrix", "changes", "forecast", "candidates", "variance", "quality",
+        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "forecast", "candidates", "variance", "quality",
         "evidence", "method",
     ]
 
@@ -279,6 +279,46 @@ def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):
     assert "Health alert" in text and "2 photos classed as crack" in text
     clean = parse(render_brief(make_artifacts(), brief_context)[0])
     assert "crack repair" not in section_text(clean, "changes")
+
+
+def test_each_overhaul_is_listed_with_its_window_usual_month_and_chosen_month(rendered):
+    _, _, soup = rendered
+    rows = soup.find(id="maintenance").find_next("table").select("tbody tr")
+    assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
+        ["CS-A-2", "Nov 2026", "Mar 2027", "Mar 2027", "Nov 2026"],
+        ["CS-C-1", "Nov 2026", "Jun 2027", "Jun 2027", "Jun 2027"],
+    ]
+    assert "1 of 2 overhauls" in section_text(soup, "maintenance")
+
+
+def test_the_value_of_choosing_the_months_is_headlined_out_of_sample_with_in_sample_labelled(rendered):
+    _, _, soup = rendered
+    section = soup.find(id="maintenance")
+    head = reading_text(section.find_next("strong"))
+    assert head.startswith("On weather years held out from the fit,")
+    assert "$1.25M less" in head and "$3.00M" not in head
+    text = section_text(soup, "maintenance")
+    assert "In sample" in text and "$3.00M less" in text
+
+
+def test_choosing_the_months_that_costs_more_out_of_sample_is_reported_as_more(brief_context):
+    plan = make_plan(held_out_maintenance_extra=-0.75)
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    assert "$0.75M more" in reading_text(soup.find(id="maintenance").find_next("strong"))
+
+
+def test_a_run_with_no_movable_overhaul_says_so_and_states_no_saving(brief_context):
+    soup = parse(render_brief(make_artifacts(plan=make_plan(movable=False)), brief_context)[0])
+    text = section_text(soup, "maintenance")
+    assert "No overhaul could be moved" in text
+    assert "$" not in text
+
+
+def test_the_derate_section_says_movable_overhauls_are_counted_elsewhere(rendered):
+    _, _, soup = rendered
+    text = section_text(soup, "changes")
+    assert "not counted here" in text
+    assert soup.find("a", href="#maintenance")
 
 
 def test_demand_reduction_is_listed_by_month(rendered):
