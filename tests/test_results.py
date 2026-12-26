@@ -1,0 +1,272 @@
+"""RESULTS.md is written from a run's tables, so its numbers and sentences follow the data."""
+
+from datetime import date
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from citygate import results
+from citygate.core.warehouse import Warehouse
+
+MONTHS = [date(2026, month, 1) for month in range(9, 13)] + [date(2027, month, 1) for month in range(1, 9)]
+JANUARY, FEBRUARY = 4, 5
+
+
+def _strategies(optimised=(100.0, 110.0), rule=(130.0, 131.0), fixed=(104.0, 116.0)):
+    rows = []
+    for name, (in_sample, held_out) in (
+        ("optimised", optimised), ("rule_of_thumb", rule), ("optimised_fixed_maintenance", fixed)
+    ):
+        rows.append((name, in_sample, 0.999))
+        rows.append((name + "_out_of_sample", held_out, 0.998))
+    return pd.DataFrame(rows, columns=["strategy", "expected_cost_musd", "served_fraction"])
+
+
+def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
+    return pd.DataFrame({
+        "month": MONTHS,
+        "nomination_mmcf": [nomination] * 12,
+        "peaking_active": [month in peaking_months for month in range(12)],
+        "mean_demand_mmcf": [900.0] * 12,
+    })
+
+
+def _schedule(chosen="2026-11-01"):
+    return pd.DataFrame({
+        "asset_id": ["CS-C-4"],
+        "earliest_month": [date(2026, 9, 1)],
+        "latest_month": [date(2027, 3, 1)],
+        "rule_month": [date(2027, 3, 1)],
+        "chosen_month": [date.fromisoformat(chosen)],
+    })
+
+
+def _capacity(january_peaking=1.0):
+    peaking = [1.0] * 12
+    peaking[JANUARY] = january_peaking
+    return pd.DataFrame({"month": MONTHS, "pipeline": 1.0, "peaking": peaking, "storage": 1.0})
+
+
+def _derates(rows=()):
+    return pd.DataFrame(list(rows), columns=["asset_id", "resource", "month", "lost_fraction", "reason"])
+
+
+def _scenarios(shift=0.0):
+    return pd.DataFrame({
+        "scenario": [0, 0, 1, 1],
+        "residential_mmcf": [100.0 + shift, 100.0 + shift, 120.0 + shift, 120.0 + shift],
+        "commercial_mmcf": [50.0, 50.0, 60.0, 60.0],
+    })
+
+
+def _tables(**replaced):
+    tables = {
+        "art_plan_strategies": _strategies(),
+        "art_supply_plan": _supply_plan(),
+        "art_maintenance_schedule": _schedule(),
+        "art_capacity": _capacity(),
+        "art_capacity_derates": _derates(),
+        "art_demand_scenarios": _scenarios(),
+        "art_demand_adjustment": pd.DataFrame(
+            {"month": MONTHS, "expected_enrollments": 10.0, "reduction_mmcf": 5.0}
+        ),
+        "art_forecast_backtest": pd.DataFrame([
+            {
+                "model": model, "horizon_days": horizon, "mase": mase, "coverage_80": 0.75, "folds": 6,
+                "mase_known_weather": known, "month_ahead_mape": mape, "drift_psi": 0.71,
+            }
+            for model, mase, known, mape in (
+                ("seasonal_naive", 1.03, 1.03, 0.258), ("hdd_regression", 0.87, 0.39, 0.184)
+            )
+            for horizon in (1, 7, 30)
+        ]),
+        "art_forecast_points": pd.DataFrame({"model": ["hdd_regression"] * 3}),
+        "art_asset_health": pd.DataFrame({"asset_id": ["CS-C-4", "CS-N-1"], "is_alert": [True, False]}),
+        "art_asset_health_metrics": pd.DataFrame(
+            {"model": ["gradient_boosting"], "rmse": [9.23], "nasa_score": [294.2]}
+        ),
+        "art_inspection_metrics": pd.DataFrame({
+            "embedder": ["handcrafted", "colour_histogram"], "recall_at_1": [0.975, 0.613], "mean_ap": [0.59, 0.33],
+        }),
+        "art_inspection_findings": pd.DataFrame({
+            "image_id": ["p1", "p2", "p3"], "predicted_class": ["clean", "crack", "clean"],
+        }),
+        "eval_inspection_truth": pd.DataFrame({"image_id": ["p1", "p2", "p3"], "true_class": ["clean", "crack",
+                                                                                            "pitting"]}),
+        "art_recsys_metrics": pd.DataFrame({
+            "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
+            "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
+        }),
+        "art_revenue_variance": pd.DataFrame({
+            "month": MONTHS, "weather_effect_musd": 10.0, "volume_effect_musd": -5.0,
+            "mix_effect_musd": 1.0, "price_effect_musd": 4.0, "total_variance_musd": 10.0,
+        }),
+        "art_brief_claims": pd.DataFrame({"method": ["recomputes", "reads", "reads"]}),
+        "dim_customer": pd.DataFrame({"customer_id": ["a", "b"]}),
+        "dim_offer": pd.DataFrame({"offer_id": ["o"]}),
+        "fct_interactions": pd.DataFrame({"offer_id": ["o"] * 5}),
+    }
+    tables.update(replaced)
+    return tables
+
+
+def _render(baseline=None, what_ifs=()):
+    return results.render_results(baseline or _tables(), list(what_ifs), benchmark_questions=28)
+
+
+def _flat(text):
+    return " ".join(text.split())
+
+
+def test_the_supply_plan_table_has_in_sample_and_held_out_costs_for_every_strategy():
+    text = _render()
+
+    assert "| Optimised plan | 100.0 | 110.0 |" in text
+    assert "| Optimised plan, usual overhaul dates | 104.0 | 116.0 |" in text
+    assert "| Rule of thumb | 130.0 | 131.0 |" in text
+    assert "$21.0M (16.0%) less than the rule of thumb on held-out weather years" in _flat(text)
+
+
+def test_the_saving_sentence_says_more_when_the_optimised_plan_costs_more():
+    text = _render(_tables(art_plan_strategies=_strategies(optimised=(140.0, 141.0))))
+
+    assert "$10.0M (7.6%) more than the rule of thumb on held-out weather years" in _flat(text)
+
+
+@pytest.mark.parametrize(
+    ("months", "sentence"),
+    [
+        ((JANUARY, FEBRUARY), "It contracts peaking gas in January 2027 and February 2027."),
+        ((JANUARY,), "It contracts peaking gas in January 2027."),
+        ((), "It contracts no peaking gas."),
+    ],
+)
+def test_the_peaking_sentence_names_the_contracted_months(months, sentence):
+    assert sentence in _flat(_render(_tables(art_supply_plan=_supply_plan(months))))
+
+
+def test_the_maintenance_schedule_shows_the_move_and_what_it_is_worth():
+    text = _flat(_render())
+
+    assert "| CS-C-4 | September 2026 to March 2027 | March 2027 | November 2026 |" in text
+    assert "moves 1 of 1 overhauls off the usual month" in text
+    assert "saves $4.0M in sample and $6.0M on held-out weather years" in text
+
+
+def test_the_forecast_section_names_the_champion_and_both_kinds_of_error():
+    text = _flat(_render())
+
+    assert "The champion is HDD regression." in text
+    assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% |" in text
+    assert "0.71" in text
+
+
+def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
+    text = _flat(_render())
+
+    assert "matches the seeded truth on 2 of 3 asset photos" in text
+    assert "| Colour histogram (baseline) | 0.613 | 0.330 |" in text
+
+
+def test_the_brief_section_separates_recomputed_claims_from_read_ones():
+    text = _flat(_render())
+
+    assert "makes 3 claims" in text
+    assert "1 recompute their value from lower-level rows and 2 read back a stored row" in text
+
+
+def test_the_agent_section_counts_the_benchmark_and_says_it_declines_the_rest():
+    text = _flat(_render())
+
+    assert "28 benchmark questions" in text
+    assert "declines" in text
+
+
+def test_a_flood_run_reports_the_capacity_lost_and_the_site():
+    stormy = _tables(
+        art_plan_strategies=_strategies(optimised=(109.0, 119.0)),
+        art_capacity=_capacity(january_peaking=0.4),
+        art_capacity_derates=_derates([("LNG-A", "peaking", MONTHS[JANUARY], 1.0, "flood")]),
+    )
+
+    moved = results.what_moved(_tables(), stormy)
+
+    assert "peaking availability in January 2027 goes from 100% to 40%" in moved
+    assert "flooding takes out LNG-A in January 2027" in moved
+    assert "| `storm_surge_m=3` | 109.0 | +9.0 |" in _render(what_ifs=[("storm_surge_m=3", stormy)])
+
+
+def test_a_run_without_programs_reports_the_demand_they_no_longer_remove():
+    without = _tables(art_demand_adjustment=pd.DataFrame(
+        {"month": MONTHS, "expected_enrollments": 0.0, "reduction_mmcf": 0.0}
+    ))
+
+    assert "the programs remove 0 MMcf instead of 60 MMcf" in results.what_moved(_tables(), without)
+
+
+def test_a_colder_run_reports_demand_peaking_months_and_moved_overhauls():
+    colder = _tables(
+        art_demand_scenarios=_scenarios(shift=10.0),
+        art_supply_plan=_supply_plan(peaking_months=(JANUARY,), nomination=1100.0),
+        art_maintenance_schedule=_schedule(chosen="2026-10-01"),
+    )
+
+    moved = results.what_moved(_tables(), colder)
+
+    assert "mean plan-year demand before programs rises by 20 MMcf" in moved
+    assert "peaking is contracted in January 2027 instead of January 2027 and February 2027" in moved
+    assert "the CS-C-4 overhaul moves from November 2026 to October 2026" in moved
+    assert "pipeline nominations rise by 1,200 MMcf" in moved
+
+
+def test_a_run_that_changes_nothing_says_so():
+    assert results.what_moved(_tables(), _tables()) == ["nothing in the plan moved"]
+
+
+def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(tmp_path, monkeypatch):
+    real_dir = tmp_path / "source-real"
+    real_dir.mkdir()
+    (real_dir / "gas.csv").write_text("month\n")
+    seen = []
+
+    def fake_run_pipeline(settings, graph_path, variables):
+        seen.append((settings.seed, dict(variables)))
+        run_id = f"run-{len(seen)}"
+        cost = 100.0 + len(seen)  # each run costs a different amount
+        tables = _tables(art_plan_strategies=_strategies(optimised=(cost, cost)))
+        with Warehouse(settings.warehouse_path) as warehouse:
+            for name, frame in tables.items():
+                stamped = frame.assign(run_id=run_id) if name.startswith("art_") else frame
+                if name.startswith("art_"):
+                    warehouse.append(name, stamped)
+                else:
+                    warehouse.replace(name, stamped)
+        return SimpleNamespace(
+            run=SimpleNamespace(run_id=run_id), result=SimpleNamespace(status="ok", error=None)
+        )
+
+    monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
+    out = tmp_path / "RESULTS.md"
+
+    results.write_results(out, tmp_path / "data", real_dir)
+
+    assert seen == [
+        (7, {}), (7, {"storm_surge_m": "3"}), (7, {"uptake_scale": "0"}), (7, {"temperature_shift_f": "-3"})
+    ]
+    assert (tmp_path / "data" / "real" / "gas.csv").exists()
+    text = out.read_text(encoding="utf-8")
+    assert "| None (baseline) | 101.0 | |" in text
+    assert "| `temperature_shift_f=-3` | 104.0 | +3.0 |" in text
+
+
+def test_a_failed_run_writes_no_file(tmp_path, monkeypatch):
+    real_dir = tmp_path / "source-real"
+    real_dir.mkdir()
+    failed = SimpleNamespace(run=SimpleNamespace(run_id="r"), result=SimpleNamespace(status="failed", error="gate"))
+    monkeypatch.setattr(results, "run_pipeline", lambda *args: failed)
+
+    with pytest.raises(results.ResultsError, match="gate"):
+        results.write_results(tmp_path / "RESULTS.md", tmp_path / "data", real_dir)
+
+    assert not (tmp_path / "RESULTS.md").exists()
