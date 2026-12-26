@@ -27,6 +27,7 @@ from citygate.decision.planning import (
     OUT_OF_SAMPLE_SUFFIX,
     RULE_OF_THUMB,
 )
+from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
@@ -127,6 +128,9 @@ The backtest has {folds} rolling-origin folds. Each forecast sees only the weath
 MASE is scaled by the seasonal naive forecast, so a value below 1 beats repeating last week. The score given
 the actual weather of the target days is a diagnostic and plays no part in choosing the champion. The month
 ahead error forecasts each calendar month whole and compares it with the published EIA total.
+
+Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
+MASE by at least {min_improvement} and its 80% intervals cover at least {min_coverage} of backtest days.
 
 {forecast_table}
 
@@ -245,6 +249,8 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         peaking_sentence=_peaking_sentence(plan),
         maintenance=_maintenance_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
+        min_improvement=f"{MIN_RELATIVE_IMPROVEMENT:.0%}",
+        min_coverage=f"{MIN_INTERVAL_COVERAGE:.0%}",
         folds=int(baseline["art_forecast_backtest"]["folds"].max()),
         forecast_table=_forecast_table(baseline),
         champion_sentence=_champion_sentence(baseline),
@@ -415,12 +421,13 @@ def _capacity_changes(baseline: Tables, variant: Tables) -> list[str]:
     after = variant["art_capacity"].set_index("month")
     changes = []
     for resource in RESOURCES:
-        changed = before.index[(before[resource] - after[resource]).abs() > SHARE_TOLERANCE]
-        for month in changed:
-            changes.append(
-                f"{resource} availability in {_month(month)} goes from {before.loc[month, resource]:.0%} "
-                f"to {after.loc[month, resource]:.0%}"
-            )
+        months_by_change: dict[str, list[str]] = {}
+        for month in before.index[(before[resource] - after[resource]).abs() > SHARE_TOLERANCE]:
+            change = f"from {before.loc[month, resource]:.0%} to {after.loc[month, resource]:.0%}"
+            months_by_change.setdefault(change, []).append(_month(month))
+        changes += [
+            f"{resource} availability goes {change} in {_join(months)}" for change, months in months_by_change.items()
+        ]
     return changes
 
 

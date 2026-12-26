@@ -158,6 +158,7 @@ def test_the_forecast_section_names_the_champion_and_both_kinds_of_error():
     text = _flat(_render())
 
     assert "The champion is HDD regression." in text
+    assert "lowers the mean MASE by at least 5%" in text
     assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% |" in text
     assert "0.71" in text
 
@@ -192,9 +193,18 @@ def test_a_flood_run_reports_the_capacity_lost_and_the_site():
 
     moved = results.what_moved(_tables(), stormy)
 
-    assert "peaking availability in January 2027 goes from 100% to 40%" in moved
+    assert "peaking availability goes from 100% to 40% in January 2027" in moved
     assert "flooding takes out LNG-A in January 2027" in moved
     assert "| `storm_surge_m=3` | 109.0 | +9.0 |" in _render(what_ifs=[("storm_surge_m=3", stormy)])
+
+
+def test_months_that_lose_the_same_capacity_are_reported_together():
+    capacity = _capacity(january_peaking=0.4)
+    capacity.loc[FEBRUARY, "peaking"] = 0.4
+
+    moved = results.what_moved(_tables(), _tables(art_capacity=capacity))
+
+    assert moved == ["peaking availability goes from 100% to 40% in January 2027 and February 2027"]
 
 
 def test_a_run_without_programs_reports_the_demand_they_no_longer_remove():
