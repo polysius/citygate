@@ -2,6 +2,10 @@
 
 Send-out is the observed series. Weather is a second series, and may reach beyond the last send-out
 day. A forecast drops what it could not have known and fills those days with day-of-year normals.
+
+Send-out is derived from monthly totals: a month's total is spread over its days by each day's share
+of the month's HDD (``world.sendout``). A day's send-out therefore depends on the weather of its whole
+month, and is known only once that month is over (``sendout_known_through``).
 """
 
 from __future__ import annotations
@@ -52,6 +56,14 @@ def known_weather(hdd: pd.Series, through: pd.Timestamp) -> pd.Series:
     future = pd.date_range(hdd.index[-1] + pd.Timedelta(days=1), through, freq="D")
     filled = pd.Series(normals.loc[future.day_of_year].to_numpy(), index=future, name=hdd.name)
     return pd.concat([hdd, filled])
+
+
+def sendout_known_through(origins: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """For each origin, the last day of send-out that uses no weather after the origin.
+
+    That is the latest month end on or before the origin.
+    """
+    return origins.where(origins.is_month_end, origins - pd.offsets.MonthEnd())
 
 
 def calendar_features(dates: pd.DatetimeIndex) -> pd.DataFrame:

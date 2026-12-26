@@ -3,7 +3,7 @@
 The weather series a forecaster is given says what was known at the origin about each target day:
 in a forecast or a backtest, the day-of-year normal; in a demand scenario or the known-weather
 diagnostic, the temperature itself. Forecasters read it only at target days, and read send-out only
-up to the origin.
+up to the last month end on or before the origin (``series.sendout_known_through``).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-from citygate.forecast.series import calendar_features
+from citygate.forecast.series import calendar_features, sendout_known_through
 
 SEASONAL_PERIOD_DAYS = 7
 # Training windows (years of recent history) the weather models choose from by validation.
@@ -30,8 +30,8 @@ class Forecaster(Protocol):
     """Predicts send-out ``step`` days after each origin.
 
     ``fit`` gets the training slice of send-out and the weather over the same days. ``predict_batch``
-    gets the full observed series, the weather series and many origins; it reads send-out only at or
-    before each origin, and weather only at each target day.
+    gets the full observed series, the weather series and many origins; it reads send-out only through
+    the last month end on or before each origin, and weather only at each target day.
     """
 
     name: str
@@ -60,8 +60,10 @@ class SeasonalNaive:
         return self
 
     def predict_batch(self, sendout, hdd, origins, step):
-        weeks_back = -(-step // SEASONAL_PERIOD_DAYS)  # ceil: the latest same weekday not after the origin
-        source = origins + pd.Timedelta(days=step - SEASONAL_PERIOD_DAYS * weeks_back)
+        targets = origins + pd.Timedelta(days=step)
+        days_ahead = (targets - sendout_known_through(origins)).days.to_numpy()
+        weeks_back = -(-days_ahead // SEASONAL_PERIOD_DAYS)  # ceil: the latest same weekday already known
+        source = targets - pd.to_timedelta(SEASONAL_PERIOD_DAYS * weeks_back, unit="D")
         return sendout.reindex(source).to_numpy(float)
 
 
@@ -150,11 +152,11 @@ class HddRegression:
 class GradientBoosting:
     """LightGBM on calendar, weather and (optionally) recent send-out level.
 
-    With ``use_history`` it is a direct multi-step forecaster: the origin's latest, 7 day and 28 day
-    mean send-out are features, plus the step. Without it the model sees only calendar and weather,
-    so it can price any weather, which is what demand scenarios need (and it chooses its training
-    window like ``HddRegression``). HDD is constrained to raise demand, so a colder day never
-    forecasts less than a milder one.
+    With ``use_history`` it is a direct multi-step forecaster: the latest, 7 day and 28 day mean of the
+    send-out known at the origin are features, plus the days from there to the target. Without it the
+    model sees only calendar and weather, so it can price any weather, which is what demand scenarios
+    need (and it chooses its training window like ``HddRegression``). HDD is constrained to raise
+    demand, so a colder day never forecasts less than a milder one.
     """
 
     def __init__(self, *, use_history: bool = True, windows: Sequence[int | None] | None = None, seed: int = 0) -> None:
@@ -178,8 +180,10 @@ class GradientBoosting:
             "mean_7": sendout.rolling(7, min_periods=1).mean(),
             "mean_28": sendout.rolling(28, min_periods=1).mean(),
         }
-        rows = {name: values.reindex(origins).to_numpy(float) for name, values in trailing.items()}
-        rows["step"] = np.full(len(origins), float(step))
+        known = sendout_known_through(origins)
+        rows = {name: values.reindex(known).to_numpy(float) for name, values in trailing.items()}
+        targets = origins + pd.Timedelta(days=step)
+        rows["days_since_known"] = (targets - known).days.to_numpy(float)
         return pd.DataFrame(rows)
 
     def _build(self, sendout: pd.Series, hdd: pd.Series, origins: pd.DatetimeIndex, step: int) -> pd.DataFrame:
