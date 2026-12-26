@@ -24,6 +24,7 @@ from citygate.core.contracts import EVERY_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
+from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
 from citygate.decision.planning import (
     MEAN_WEATHER,
     OPTIMISED,
@@ -35,6 +36,13 @@ from citygate.decision.planning import (
     commitments_moved_by_flood,
     sites_by_value,
 )
+from citygate.decision.sensitivity import (
+    BASELINE,
+    NOMINATION_CHANGE_SHARE,
+    STEP,
+    SYNTHETIC,
+    sensitivity_table,
+)
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.scenario_backtest import (
     ScenarioBias,
@@ -45,7 +53,7 @@ from citygate.forecast.scenario_backtest import (
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
-from citygate.model_value import INSPECTION, TRUTH, TURBINE, value_models
+from citygate.model_value import INSPECTION, TRUTH, TURBINE, plan_inputs_of, value_models
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
@@ -148,6 +156,13 @@ held-out columns are the fair test: each weather year is costed under commitment
 ### Planning for an average winter, and knowing the winter in advance
 
 {weather_information}
+
+## What moves the plan
+
+Real demand, weather and prices, with synthetic contract terms, operating limits, capacity derates, program
+savings and surge probabilities.
+
+{sensitivity}
 
 ## Maintenance schedule
 
@@ -275,6 +290,9 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
             "eval_model_value": value_models(warehouse, baseline_id, settings),
+            "eval_sensitivity": sensitivity_table(
+                plan_inputs_of(warehouse, baseline_id), time_limit_seconds=PLAN_TIME_LIMIT_SECONDS
+            ),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
@@ -346,6 +364,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
         weather_information=_weather_information_section(baseline),
+        sensitivity=_sensitivity_section(baseline),
         maintenance=_maintenance_section(baseline),
         flood=_flood_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
@@ -622,6 +641,119 @@ def _maintenance_worth(fitted: float, held_out: float) -> str:
     return (
         f"Against the same plan with usual dates, choosing the months changes expected cost by "
         f"{_change_or_none(-fitted)} in sample and {_change_or_none(-held_out)} on held-out weather years."
+    )
+
+
+# --- Sensitivity -------------------------------------------------------------------------------
+
+
+def _sensitivity_section(tables: Tables) -> str:
+    fits = tables["eval_sensitivity"]
+    baseline = fits[fits["input"] == BASELINE].iloc[0]
+    moved = _inputs_by_swing(fits, float(baseline["expected_cost_musd"]))
+    rows = [
+        [
+            name, down["source"],
+            f"{down['expected_cost_musd']:,.1f}", f"{up['expected_cost_musd']:,.1f}",
+            _served(down["lowest_served_fraction"]), _served(up["lowest_served_fraction"]),
+            _changed_commitments(down, up),
+        ]
+        for name, down, up in moved
+    ]
+    low, high = f"-{STEP:.0%}", f"+{STEP:.0%}"
+    header = [
+        "Input", "Data", f"Cost at {low} ($M), fitted years", f"Cost at {high} ($M), fitted years",
+        f"Lowest single case served at {low}", f"Lowest single case served at {high}", "Commitments changed",
+    ]
+    lead = (
+        f"Each input is moved {STEP:.0%} down and {STEP:.0%} up, the others held, and the optimised plan is fitted "
+        f"again. A cost is that of the plan made knowing the moved value, not the cost of having been wrong about "
+        f"it. The unmoved plan costs ${baseline['expected_cost_musd']:,.1f}M on the fitted years and serves "
+        f"{_served(baseline['lowest_served_fraction'])} in its lowest single case. A {STEP:.0%} move is a probe of "
+        "each input, not an estimate of how uncertain it is."
+    )
+    note = (
+        f"A commitment has changed when a month gains or loses peaking, an overhaul changes month or dates, or a "
+        f"month's nomination differs by more than {NOMINATION_CHANGE_SHARE:.0%}."
+    )
+    findings = f"{_largest_swings_sentence(moved, baseline)} {_target_flip_sentence(moved, baseline)}"
+    return "\n\n".join([lead, _table(header, rows), findings, f"{note}{_gap_note(fits)}"])
+
+
+def _inputs_by_swing(fits: pd.DataFrame, baseline_cost: float) -> list[tuple[str, pd.Series, pd.Series]]:
+    """``(input, row moved down, row moved up)``, the input whose cost moves furthest from the baseline first."""
+    moved = [
+        (name, rows.iloc[0], rows.iloc[1])
+        for name, rows in fits[fits["input"] != BASELINE].sort_values("step").groupby("input", sort=False)
+    ]
+
+    def swing(entry) -> float:
+        return max(abs(row["expected_cost_musd"] - baseline_cost) for row in entry[1:])
+
+    return sorted(moved, key=lambda entry: (-swing(entry), entry[0]))
+
+
+def _changed_commitments(down: pd.Series, up: pd.Series) -> str:
+    ends = [(f"-{STEP:.0%}", _commitment_changes(down)), (f"+{STEP:.0%}", _commitment_changes(up))]
+    return "; ".join(f"{end}: {changes}" for end, changes in ends if changes) or "none"
+
+
+def _commitment_changes(fit: pd.Series) -> str:
+    parts = []
+    if fit["peaking_added"]:
+        parts.append(f"peaking added in {joined([_month(m) for m in fit['peaking_added']])}")
+    if fit["peaking_dropped"]:
+        parts.append(f"peaking dropped in {joined([_month(m) for m in fit['peaking_dropped']])}")
+    parts += [f"{asset_id} overhaul" for asset_id in fit["overhauls_moved"]]
+    months = int(fit["nomination_months_moved"])
+    if months:
+        parts.append(f"nominations in {months} {'month' if months == 1 else 'months'}")
+    return ", ".join(parts)
+
+
+def _largest_swings_sentence(moved: list, baseline: pd.Series) -> str:
+    """The two inputs that move cost most, and the synthetic one that moves it most when neither of them is it."""
+    def described(name: str, down: pd.Series, up: pd.Series) -> str:
+        changes = [_change_or_none(row["expected_cost_musd"] - baseline["expected_cost_musd"]) for row in (down, up)]
+        return f"{name.lower()} ({down['source']}, {changes[0]} at -{STEP:.0%} and {changes[1]} at +{STEP:.0%})"
+
+    largest = moved[:2]
+    sentence = f"Cost moves most with {joined([described(*entry) for entry in largest])}."
+    if any(down["source"] == SYNTHETIC for _, down, _ in largest):
+        return sentence
+    synthetic = next((entry for entry in moved if entry[1]["source"] == SYNTHETIC), None)
+    if synthetic is None:
+        return sentence
+    return f"{sentence} Among the synthetic inputs it moves most with {described(*synthetic)}."
+
+
+def _target_flip_sentence(moved: list, baseline: pd.Series) -> str:
+    """Which moves carry the lowest single case across the service target."""
+    met = baseline["lowest_served_fraction"] >= SERVICE_TARGET
+    flips = [
+        f"{row['step']:+.0%} {name.lower()}"
+        for name, *ends in moved
+        for row in ends
+        if (row["lowest_served_fraction"] >= SERVICE_TARGET) != met
+    ]
+    target = f"the {SERVICE_TARGET:.0%} worst-case target (R2)"
+    if not flips:
+        verdict = "meets" if met else "misses"
+        return f"The unmoved plan {verdict} {target}, and none of these moves changes that."
+    if met:
+        return f"The unmoved plan meets {target}. Each of these moves alone makes it miss: {joined(flips)}."
+    return f"The unmoved plan misses {target}. Each of these moves alone makes it meet the target: {joined(flips)}."
+
+
+def _gap_note(fits: pd.DataFrame) -> str:
+    """How far a fit the time limit stopped may sit above its optimum."""
+    largest = float(fits["relative_gap"].max())
+    if largest == 0:
+        return ""
+    cost = float(fits.loc[fits["relative_gap"].idxmax(), "expected_cost_musd"])
+    return (
+        f" The solver's time limit stopped some fits early, up to {largest:.3%} (about ${largest * cost:,.1f}M) "
+        "above the optimum, so cost differences of that size may be solver noise."
     )
 
 
