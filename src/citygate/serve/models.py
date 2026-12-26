@@ -47,8 +47,9 @@ class SiteProtection(BaseModel):
     asset_id: str  # "every site" for the row that protects all of them at once
     resource: str | None  # what the site feeds; None for "every site"
     protected_cost_musd: float | None  # expected cost with the protection
-    # Expected cost saved in the plan year, under assumed surge probabilities. A lower bound on what protection
-    # is worth: unserved gas costs the filed penalty only, and repair costs and safety are left out.
+    # Expected cost saved in the plan year, under assumed surge probabilities or a storm set as certain. Unserved
+    # gas costs the filed penalty only, and repair costs and safety are left out, so on those counts it
+    # understates what protection is worth. Seeing each year's demand in advance could bias it either way.
     value_musd: float | None
     lowest_served_fraction: float | None  # single worst case with the protection
 

@@ -23,6 +23,7 @@ from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
+from citygate.report.sections_flood import storm_is_certain
 from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words, service
 
 MAX_ANSWER_ROWS = 50
@@ -78,17 +79,23 @@ def _ceiling_note(ceiling: BoundSummary | None) -> str:
     )
 
 
-def _protection_note(site_protection: pd.DataFrame) -> str:
+def _protection_note(site_protection: pd.DataFrame, surge_states: pd.DataFrame) -> str:
     """How far to trust the value of protection, with the same caveats as RESULTS."""
     if site_protection.empty:
         return "This run did not value site protection."
     if (site_protection["asset_id"] == EVERY_SITE).all():
         return "No supply site loses capacity under these surges, so there is none to protect."
+    rests_on = (
+        "The storm is certain in this run."
+        if not surge_states.empty and storm_is_certain(surge_states)
+        else "It holds under surge probabilities the twin assumes."
+    )
     return (
         "Each row re-solves the optimised plan with that protection. The saving is the most a year of protection "
-        "is worth to the plan under surge probabilities the twin assumes. It is a lower bound on what protection "
-        "is worth: unserved gas costs the filed penalty only, and repair costs and safety are left out. "
-        "Protecting a site need not lift the worst case when another resource binds."
+        f"is worth to the plan. {rests_on} Unserved gas costs the filed penalty only, and repair costs and safety "
+        "are left out, so on those counts the saving understates what protection is worth. The plan also sees each "
+        "weather year's demand in advance, which could bias it either way. Protecting a site need not lift the "
+        "worst case when another resource binds."
     )
 
 
@@ -249,7 +256,7 @@ class CitygateConsole(App):
             [
                 r.strategy,
                 _number(r.expected_cost_musd),
-                _number(r.served_fraction, ".2%"),
+                _service(r.served_fraction),
                 _number(r.flood_risk_premium_musd, ".2f"),
                 _service(r.lowest_served_fraction),
                 # The held-out rows have no worst case to set a ceiling beside.
@@ -297,7 +304,7 @@ class CitygateConsole(App):
             if has_flooded_site
             else [],
         )
-        self.query_one("#protection-note", Static).update(_protection_note(protection))
+        self.query_one("#protection-note", Static).update(_protection_note(protection, view.surge_states))
 
     def _show_flood_risk(self, view: data.RunView) -> None:
         fill_table(
@@ -314,7 +321,7 @@ class CitygateConsole(App):
                     _number(r.peaking_lost, ".0%"),
                     _number(r.storage_lost, ".0%"),
                     _number(r.expected_cost_musd),
-                    _number(r.served_fraction, ".2%"),
+                    _service(r.served_fraction),
                     _service(r.ceiling_served_fraction),
                 )
                 for r in view.surge_states.itertuples()

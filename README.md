@@ -130,9 +130,9 @@ plan can price a risk without changing any decision, and that is a finding.
 
 The commitments are fixed before the plan year starts. Each month's storage, peaking and resale are
 adjusted later, and until the storm month they are the same whether or not a storm will come. The plan does
-see each weather year's demand in advance, so its costs are optimistic in that respect. The premium is a
-lower bound on what flood risk costs, because unserved gas costs the filed penalty only and repair costs and
-safety are left out.
+see each weather year's demand in advance, which could bias the premium either way. Unserved gas costs the
+filed penalty only, and repair costs and safety are left out, so on those counts the premium understates what
+flood risk costs.
 
 The brief's requirement R2 asks for 98 percent service in every fitted weather year under every surge, and
 it is judged on the single worst case, not on averages. For each case the plan also stores a ceiling: the most
@@ -142,8 +142,9 @@ plan and the rule of thumb. R2 therefore fails for lack of capacity, not because
 
 The twin also solves the plan again with each flooded site protected. On seed 7 only LNG-A floods, and protecting
 it saves about $0.40M of expected cost a year and lifts the worst case from 97.96% to 98.82%. That saving rests
-on the assumed probabilities and is a lower bound on what protection is worth, because unserved gas costs the
-filed penalty only and repair costs and safety are left out.
+on the assumed probabilities. It leaves out repair costs and safety and prices unserved gas at the filed penalty
+only, so on those counts it understates what protection is worth. The weather foresight could bias it either
+way.
 
 The console's Plan tab shows each surge state beside the premium, and each strategy's worst case beside the
 ceiling. `GET /plan` returns all of these, `citygate ask` can answer what flood risk adds, and the Academy's

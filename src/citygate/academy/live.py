@@ -18,7 +18,7 @@ from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import AT_BOUND_TOLERANCE, summarise_capacity_bound
 from citygate.decision.planning import sites_by_value
 from citygate.report.fmt import served_percent
-from citygate.report.sections_flood import NO_VALUE_MUSD
+from citygate.report.sections_flood import NO_VALUE_MUSD, storm_is_certain
 from citygate.report.sections_plan import SERVICE_TARGET
 
 LiveGenerator = Callable[[Warehouse], ChoiceExercise | None]
@@ -210,18 +210,25 @@ def protection_lower_bound(warehouse: Warehouse) -> ChoiceExercise | None:
         return None
     top = sites.iloc[0]
     value = f"${top['value_musd']:,.2f}M"
+    surge_states = latest_run_rows(warehouse, "art_capacity_surge_states")
+    rests_on = (
+        "The storm is certain in this run."
+        if surge_states is not None and storm_is_certain(surge_states)
+        else "The saving holds under surge probabilities the twin assumes."
+    )
     return _question(
         "protection_lower_bound",
         f"In the latest run, protecting {top['asset_id']} from flood saves {value} of expected plan cost a year. "
-        "Why is that a lower bound on what the protection is worth?",
+        "Why may that understate what the protection is worth?",
         "Unserved gas costs the filed penalty only, and repair costs and safety are left out",
         [
-            "The surge that floods the site is taken as certain to happen",
+            "The site is counted as out of service for the whole plan year",
             "The saving counts the worst weather year alone, not the expected cost",
             "The plan cannot change its commitments once the site is protected",
         ],
-        f"The {value} is what the plan saves when solved again with {top['asset_id']} protected, under surge "
-        "probabilities the twin assumes. Harm the plan does not price would add to what protection is worth.",
+        f"The {value} is what the plan saves when solved again with {top['asset_id']} protected. {rests_on} Harm "
+        "the plan does not price would add to what protection is worth. The plan also sees each weather year's "
+        "demand in advance, which could bias the saving either way.",
     )
 
 

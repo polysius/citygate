@@ -3,7 +3,7 @@ import pytest
 
 from citygate.console import data
 from citygate.core.warehouse import Warehouse
-from tests.console.small_run import NEW, OLD
+from tests.console.small_run import NEW, OLD, set_weather_year_count
 
 
 def test_the_latest_run_is_resolved_unless_one_is_requested(small_settings):
@@ -155,3 +155,14 @@ def test_a_run_in_which_no_site_floods_reads_the_every_site_row_alone():
         }))
         assert data.site_protection(warehouse, "r")["asset_id"].tolist() == ["every site"]
         assert data.site_protection(warehouse, "other").empty
+
+
+def test_the_weather_year_count_is_the_years_replayed_not_the_years_asked_for(small_settings):
+    scenarios = pd.DataFrame({"run_id": NEW, "scenario": [0, 0, 1, 1, 2, 2]})
+    set_weather_year_count(small_settings, NEW, 40)
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.replace("art_demand_scenarios", scenarios)
+
+        assert data.weather_year_count(warehouse, NEW) == 3
+        # A run that stored no scenarios still has the number it was given.
+        assert data.weather_year_count(warehouse, OLD) == 30

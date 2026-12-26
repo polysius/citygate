@@ -434,10 +434,12 @@ def value_site_protection(
 
     ``value_musd`` is ``expected_cost_musd``, the optimised plan's cost, less its cost when re-solved with the
     site protected. It is the most a year of protection is worth to the plan, and holds only under the twin's
-    surge state probabilities, which are assumed and not measured. As a measure of what protection is worth it
-    is a lower bound in the same sense as the flood premium: unserved gas costs the filed penalty and nothing
-    else, and repair costs and safety are left out. The plan minimises expected cost and not the worst case, so
-    protecting a site may not lift ``lowest_served_fraction``, for one when another resource binds.
+    surge state probabilities, which are assumed and not measured, unless the run set a storm as certain.
+    Unserved gas costs the filed penalty and nothing else, and repair costs and safety are left out, so on those
+    counts it understates what protection is worth, as the flood premium understates what flood risk costs. The
+    plan also sees each weather year's demand in advance, which could bias either figure either way. The plan
+    minimises expected cost and not the worst case, so protecting a site may not lift
+    ``lowest_served_fraction``, for one when another resource binds.
 
     The ``EVERY_SITE`` row is the same program as the plan fitted with no storm possible, so its cost equals the
     optimised strategy's ``expected_cost_without_flood_risk_musd``, to the solver's gap. Every surge state is

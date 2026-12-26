@@ -265,11 +265,11 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     text = _flat(_render())
 
     assert "adds $0.41M to the expected cost of the optimised plan" in text
-    assert "| No surge | 90% | none | 99.00% |" in text
-    assert "| 3 m surge | 10% | 25% of peaking | 91.00% |" in text
+    assert "| No surge | 90% | none | 99.0% |" in text
+    assert "| 3 m surge | 10% | 25% of peaking | 91.0% |" in text
     assert "assumptions of the twin, not measured" in text
     assert "averages over the surge states" in text
-    assert "91.00% of demand, in weather year 2015 with a 3 m surge" in text
+    assert "91.0% of demand, in weather year 2015 with a 3 m surge" in text
     assert "Flood risk changed none of the optimised plan's commitments" in text
 
 
@@ -287,12 +287,12 @@ def _surge_outcomes_with_ceiling(worst_case_ceiling):
 @pytest.mark.parametrize(
     ("ceiling", "sentence"),
     [
-        (0.91, "No commitment could serve more than 91.00% in the worst case, which the optimised plan reaches, "
+        (0.91, "No commitment could serve more than 91.0% in the worst case, which the optimised plan reaches, "
                "and reaching 98% needs 70 MMcf more gas in the months that run short; in that case peaking is at "
                "its limit, and more of it would serve more."),
-        (0.95, "No commitment could serve more than 95.00% in the worst case, above the optimised plan's worst "
+        (0.95, "No commitment could serve more than 95.0% in the worst case, above the optimised plan's worst "
                "case, and reaching 98% needs 30 MMcf more"),
-        (0.985, "The most that could be served in the worst case is 98.00%, so capacity does not rule out"),
+        (0.985, "The most that could be served in the worst case is 98.0%, so capacity does not rule out"),
     ],
 )
 def test_the_flood_section_says_whether_capacity_rules_out_the_target(ceiling, sentence):
@@ -476,8 +476,8 @@ def test_the_weather_window_table_shows_cost_worst_case_and_bias_of_each_window(
 
     text = _render(_tables(eval_scenario_backtest=backtest), [("weather_year_count=1", _window_run((2014, 2014)))])
 
-    assert "| 2 (baseline) | 110.0 | 91.00% | +5.0% |" in text
-    assert "| 1 | 101.5 | 91.00% | +3.0% |" in text
+    assert "| 2 (baseline) | 110.0 | 91.0% | +5.0% |" in text
+    assert "| 1 | 101.5 | 91.0% | +3.0% |" in text
     assert "The 1-year window leaves out weather year 2015, where the baseline's lowest single case falls." in text
 
 
@@ -486,8 +486,8 @@ def test_a_shorter_window_is_compared_with_the_baseline_on_the_same_years_first(
 
     text = _render(_tables(eval_scenario_backtest=backtest), [("weather_year_count=1", _window_run((2014, 2014)))])
 
-    same_years = text.index("| 2 (baseline) | 100.0 | 91.00% |")
-    assert same_years < text.index("| 1 | 100.3 | 90.00% |") < text.index("| 1 | 101.5 |")
+    same_years = text.index("| 2 (baseline) | 100.0 | 91.0% |")
+    assert same_years < text.index("| 1 | 100.3 | 90.0% |") < text.index("| 1 | 101.5 |")
     assert "costed on the same 2 weather years, those of the baseline." in _flat(text)
     assert "judged on different years" in _flat(text)
     # The what-if table's change is like for like too: not the 98.0 the plan expects on its own year.
@@ -573,3 +573,55 @@ def test_a_run_with_no_flooded_site_has_none_to_protect():
     every_site_only = _site_protection().iloc[1:]
 
     assert "there is none to protect" in _render(_tables(art_site_protection=every_site_only))
+
+
+def test_no_served_fraction_just_short_of_the_target_prints_as_the_target():
+    short = 0.97996
+    strategies = _strategies(reference=(100.0, short))
+    strategies["served_fraction"] = short
+    surges = _surge_outcomes_with_ceiling(short).assign(served_fraction=short, capacity_bound_served_fraction=short)
+    baseline = _tables(
+        eval_scenario_backtest=pd.concat([_backtest(count=2), _backtest(count=1)]),
+        art_plan_strategies=strategies,
+        art_plan_strategy_outcomes=_strategy_outcomes(strategies).assign(served_fraction=short),
+        art_plan_surge_outcomes=surges,
+    )
+
+    text = _flat(_render(baseline, [("weather_year_count=1", _window_run((2014, 2014)))]))
+
+    assert "98.00%" not in text
+    assert "| Optimised plan | 100.0 | 110.0 | 97.996% | 97.996% |" in text
+    assert "| No surge | 90% | none | 97.996% |" in text
+    assert "averages for the optimised plan is 97.996%." in text
+    assert "The lowest single case serves 97.996% of demand" in text
+    assert "No commitment could serve more than 97.996% in the worst case" in text
+    assert "| 2 (baseline) | 100.0 | 97.996% |" in text
+    assert "| 2 (baseline) | 110.0 | 97.996% |" in text
+
+
+def test_the_own_years_table_says_which_years_each_column_is_judged_on():
+    backtest = pd.concat([_backtest(count=2), _backtest(count=1)])
+    what_ifs = [("weather_year_count=1", _window_run((2014, 2014)))]
+
+    text = _flat(_render(_tables(eval_scenario_backtest=backtest), what_ifs))
+
+    assert "| Expected cost ($M), held-out years | Lowest single case served, fitted years |" in text
+    assert "the two columns are not on one basis" in text
+
+
+def test_flood_risk_wording_does_not_claim_a_lower_bound():
+    text = _flat(_render())
+
+    assert "lower bound" not in text
+    assert "so on those counts the premium understates what flood risk costs" in text
+    assert "so on those counts the saving understates what protection is worth" in text
+    assert "could bias it either way" in text
+
+
+def test_a_certain_storm_is_not_described_with_assumed_probabilities():
+    surges = _surge_outcomes().query("surge_m > 0").assign(probability=1.0)
+
+    text = _flat(_render(_tables(art_plan_surge_outcomes=surges)))
+
+    assert "The storm is certain in this run." in text
+    assert "surge probabilities above" not in text

@@ -127,8 +127,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "protected, one row per asset_id, and one row with asset_id 'every site'. resource is what the site "
             "feeds (NULL for 'every site'), protected_cost_musd the expected cost with it protected, value_musd "
             "the expected cost saved in the plan year (the most a year of protection is worth to the plan, under "
-            "assumed surge probabilities, leaving out repair costs and safety) and lowest_served_fraction the "
-            "single worst case with it protected; the service target is met at 0.98 or more."
+            "assumed surge probabilities or a storm set as certain; it leaves out repair costs and safety, so on "
+            "those counts it understates what protection is worth) and lowest_served_fraction the single worst "
+            "case with it protected; the service target is met at 0.98 or more."
         ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "

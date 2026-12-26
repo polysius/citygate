@@ -8,6 +8,7 @@ from textual.widgets import DataTable, Input, OptionList, RichLog, Static, Tabbe
 
 from citygate.console.app import CitygateConsole
 from citygate.core.settings import Settings
+from citygate.core.warehouse import Warehouse
 from tests.console.small_run import NEW, OLD, set_weather_year_count
 
 SIZE = (150, 60)
@@ -52,8 +53,8 @@ async def test_plan_tab_shows_the_surge_states_and_the_flood_risk_premium(small_
     async with app.run_test(size=(140, 50)):
         assert _cells(app, "#strategies")[0][3] == "0.50"
         assert _cells(app, "#surge-states") == [
-            ["0", "90.0%", "0%", "0%", "0%", "18.0", "100.00%", "100.0%"],
-            ["3", "10.0%", "0%", "60%", "0%", "30.0", "98.00%", "97.0%"],
+            ["0", "90.0%", "0%", "0%", "0%", "18.0", "100.0%", "100.0%"],
+            ["3", "10.0%", "0%", "60%", "0%", "30.0", "98.0%", "97.0%"],
         ]
         premium = str(app.query_one("#flood-premium", Static).render())
         assert "Flood risk adds $0.50M to the optimised plan's expected cost" in premium
@@ -82,7 +83,7 @@ async def test_plan_tab_shows_what_protecting_each_flooded_site_is_worth(small_s
             ["LNG-B", "peaking", "0.10", "97.9996%", "no"],  # a narrow miss never prints as the target
             ["every site", "", "1.00", "99.0%", "yes"],
         ]
-        assert "lower bound" in _text(app, "#protection-note")
+        assert "understates what protection is worth" in _text(app, "#protection-note")
 
 
 @pilot_test
@@ -117,6 +118,29 @@ async def test_a_run_from_before_these_findings_shows_them_as_missing(small_sett
         assert _cells(app, "#month-ahead") == []
         assert _cells(app, "#site-protection") == []
         assert "did not value site protection" in _text(app, "#protection-note")
+
+
+@pilot_test
+async def test_an_expected_served_fraction_just_short_of_the_target_never_prints_as_the_target(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("UPDATE art_plan_strategies SET served_fraction = 0.97996")
+        warehouse.execute("UPDATE art_plan_surge_outcomes SET served_fraction = 0.97996")
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert [row[2] for row in _cells(app, "#strategies")] == ["97.996%", "97.996%"]
+        assert [row[6] for row in _cells(app, "#surge-states")] == ["97.996%", "97.996%"]
+
+
+@pilot_test
+async def test_a_certain_storm_is_not_described_with_assumed_probabilities(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("DELETE FROM art_capacity_surge_states WHERE surge_m = 0")
+        warehouse.execute("UPDATE art_capacity_surge_states SET probability = 1.0")
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        note = _text(app, "#protection-note")
+        assert "The storm is certain in this run." in note
+        assert "probabilities" not in note
 
 
 @pilot_test

@@ -68,6 +68,8 @@ FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason O
 MAINTENANCE_SQL = "SELECT * FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"
 MAINTENANCE_COLUMNS = ["asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "kept_usual_date"]
 
+SCENARIO_COUNT_SQL = "SELECT count(DISTINCT scenario) AS total FROM art_demand_scenarios WHERE run_id = ?"
+
 REDUCTION_SQL = "SELECT sum(reduction_mmcf) AS total FROM art_demand_adjustment WHERE run_id = ?"
 
 FORECAST_SQL = """
@@ -214,7 +216,14 @@ def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
 
 
 def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
-    """How many weather years the run's scenarios replay. A run records only the variables it was given."""
+    """How many weather years the run's scenarios replay, one scenario each.
+
+    This can be fewer than the run asked for, when the data has fewer complete years. A run that stored no
+    scenarios has only the variables it was given.
+    """
+    stored = _read(warehouse, "art_demand_scenarios", SCENARIO_COUNT_SQL, run_id)
+    if not stored.empty and stored["total"].iloc[0] > 0:
+        return int(stored["total"].iloc[0])
     run = find_run(warehouse, run_id)
     variables = {} if run is None else json.loads(run["variables_json"])
     return int(variables.get("weather_year_count", DEFAULT_WEATHER_YEARS))

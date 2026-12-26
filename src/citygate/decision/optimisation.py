@@ -116,6 +116,9 @@ class SupplyAssumptions:
     surge_known_month: int | None = None
 
     def __post_init__(self) -> None:
+        # A negative month would quietly drop every constraint that makes the surge states decide alike.
+        if self.surge_known_month is not None and self.surge_known_month < 0:
+            raise ValueError(f"surge_known_month must be 0 or later, got {self.surge_known_month}")
         for name, available, contracted in (
             ("pipeline", self.pipeline_capacity, self.contracted_pipeline_capacity),
             ("storage", self.storage_capacity, self.contracted_storage_capacity),
@@ -426,6 +429,9 @@ def solve_supply_plan(
     if not (np.isfinite(demand_scenarios).all() and np.isfinite(prices).all()):
         raise ValueError("Demand and prices must be finite; fill or drop missing months first")
     n_months = demand_scenarios.shape[1]
+    known_month = assumptions.surge_known_month
+    if known_month is not None and known_month >= n_months:
+        raise ValueError(f"surge_known_month is {known_month}, but the plan has only months 0 to {n_months - 1}")
     months = range(n_months)
     take_or_pay = assumptions.take_or_pay_mmcf()
     jobs = assumptions.maintenance

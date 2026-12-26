@@ -156,3 +156,13 @@ def test_before_the_storm_month_storage_is_filled_whether_or_not_the_storm_will_
 def test_several_possible_surges_need_the_month_they_become_known():
     with pytest.raises(ValueError, match="surge_known_month"):
         replace(storm_in_the_second_month(surge_known_month=1), surge_known_month=None)
+
+
+def test_the_surge_cannot_become_known_before_the_first_month():
+    with pytest.raises(ValueError, match="surge_known_month"):
+        storm_in_the_second_month(surge_known_month=-1)
+
+
+def test_the_surge_cannot_become_known_after_the_plan_ends():
+    with pytest.raises(ValueError, match="surge_known_month"):
+        solve_two_months(surge_known_month=2)

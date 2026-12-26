@@ -44,7 +44,7 @@ from citygate.recsys.synth import true_enrolment_probability
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
 from citygate.report.fmt import joined, served_percent
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
-from citygate.report.sections_flood import SAME_SERVICE, surge_label
+from citygate.report.sections_flood import SAME_SERVICE, storm_is_certain, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
 from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words
 
@@ -399,6 +399,11 @@ def _change_or_none(amount_musd: float) -> str:
 # --- Supply plan and maintenance ---------------------------------------------------------------
 
 
+def _served(fraction: float) -> str:
+    """A served fraction, printed so that a narrow miss never reads as the service target."""
+    return served_percent(fraction, SERVICE_TARGET)
+
+
 def _strategies(tables: Tables) -> pd.DataFrame:
     return tables["art_plan_strategies"].set_index("strategy")
 
@@ -417,7 +422,7 @@ def _strategy_table(tables: Tables) -> str:
         rows.append([
             label,
             f"{fitted['expected_cost_musd']:,.1f}", f"{held_out['expected_cost_musd']:,.1f}",
-            f"{fitted['served_fraction']:.2%}", f"{held_out['served_fraction']:.2%}",
+            _served(fitted["served_fraction"]), _served(held_out["served_fraction"]),
         ])
     header = [
         "Strategy", "Expected cost ($M), fitted years", "Expected cost ($M), held-out years",
@@ -521,7 +526,7 @@ def _flood_section(tables: Tables) -> str:
         _moved_by_flood_sentence(commitments_moved_by_flood(
             tables["art_supply_plan"], tables["art_maintenance_schedule"]
         )),
-        _protection_section(tables["art_site_protection"]),
+        _protection_section(tables["art_site_protection"], storm_is_certain(surges)),
     ])
 
 
@@ -538,7 +543,7 @@ def _surge_table(surges: pd.DataFrame, states: pd.DataFrame) -> str:
             surge_label(float(surge_m)),
             f"{outcomes['probability'].iloc[0]:.0%}",
             _capacity_lost(states[states["surge_m"] == surge_m]),
-            f"{outcomes['served_fraction'].min():.2%}",
+            _served(outcomes["served_fraction"].min()),
         ]
         for surge_m, outcomes in surges.groupby("surge_m")
     ]
@@ -547,13 +552,13 @@ def _surge_table(surges: pd.DataFrame, states: pd.DataFrame) -> str:
 
 
 def _probability_note(surges: pd.DataFrame) -> str:
-    if surges["surge_m"].nunique() == 1 and surges["surge_m"].iloc[0] > 0:
+    if storm_is_certain(surges):
         return "This run set that storm as certain to happen."
     return (
-        "The probabilities are assumptions of the twin, not measured. The premium is a lower bound on what flood "
-        "risk costs, because unserved gas costs the filed penalty only and repair costs and safety are left out. "
-        "Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees "
-        "each weather year's demand in advance, which is optimistic."
+        "The probabilities are assumptions of the twin, not measured. Unserved gas costs the filed penalty only, "
+        "and repair costs and safety are left out, so on those counts the premium understates what flood risk "
+        "costs. Until the storm month the plan adjusts in the same way whether or not the storm will come. It "
+        "still sees each weather year's demand in advance, which could bias the premium either way."
     )
 
 
@@ -565,7 +570,7 @@ def _worst_case_sentences(tables: Tables) -> str:
     lowest = surges["served_fraction"].min()
     sentence = (
         "Figures per weather year are averages over the surge states, and the lowest of those averages for the "
-        f"optimised plan is {lowest_average:.2%}. "
+        f"optimised plan is {_served(lowest_average)}. "
     )
     if lowest >= 1 - SAME_SERVICE:
         return sentence + "Every weather year is served in full under every surge state."
@@ -581,7 +586,7 @@ def _worst_case_sentences(tables: Tables) -> str:
         # Tied states each give that service alone, so they read as alternatives.
         labels = ["no surge" if height == 0 else f"a {surge_label(height)}" for height in heights]
         where = "with " + ("either " + " or ".join(labels) if len(labels) > 1 else labels[0])
-    sentence += f"The lowest single case serves {lowest:.2%} of demand, in {in_years} {where}."
+    sentence += f"The lowest single case serves {_served(lowest)} of demand, in {in_years} {where}."
     return sentence + _capacity_bound_sentence(surges, lowest)
 
 
@@ -590,7 +595,7 @@ def _capacity_bound_sentence(surges: pd.DataFrame, lowest: float) -> str:
     bound = summarise_capacity_bound(surges, SERVICE_TARGET)
     if bound is None:
         return ""
-    ceiling = f"{bound.lowest_served_fraction:.2%}"
+    ceiling = _served(bound.lowest_served_fraction)
     if bound.lowest_served_fraction >= SERVICE_TARGET:
         return (
             f" The most that could be served in the worst case is {ceiling}, so capacity does not rule out the target."
@@ -619,7 +624,7 @@ def _moved_by_flood_sentence(moved: MovedCommitments) -> str:
     return f"Flood risk changed these commitments of the optimised plan: {'; '.join(parts)}."
 
 
-def _protection_section(site_protection: pd.DataFrame) -> str:
+def _protection_section(site_protection: pd.DataFrame, storm_certain: bool) -> str:
     """Which flooded sites are worth protecting, and up to what cost a year."""
     sites = sites_by_value(site_protection)
     if sites.empty:
@@ -630,7 +635,7 @@ def _protection_section(site_protection: pd.DataFrame) -> str:
             row.asset_id,
             row.resource if pd.notna(row.resource) else "",
             f"{row.value_musd:,.2f}",
-            served_percent(row.lowest_served_fraction, SERVICE_TARGET),
+            _served(row.lowest_served_fraction),
             "yes" if row.lowest_served_fraction >= SERVICE_TARGET else "no",
         ]
         for row in pd.concat([sites, every_site]).itertuples()
@@ -639,10 +644,12 @@ def _protection_section(site_protection: pd.DataFrame) -> str:
         "Site protected", "Feeds", "Expected plan cost saved a year ($M)",
         "Lowest single case served", f"Meets the {SERVICE_TARGET:.0%} target",
     ]
-    return "\n\n".join(["### Protecting sites from flood", _protection_lead(sites.iloc[0]), _table(header, rows)])
+    return "\n\n".join([
+        "### Protecting sites from flood", _protection_lead(sites.iloc[0], storm_certain), _table(header, rows),
+    ])
 
 
-def _protection_lead(top: pd.Series) -> str:
+def _protection_lead(top: pd.Series, storm_certain: bool) -> str:
     if top["value_musd"] < NO_DIFFERENCE_MUSD:
         found = "Protecting any one flooded site changes expected cost by less than $0.1M."
     else:
@@ -651,12 +658,17 @@ def _protection_lead(top: pd.Series) -> str:
             f"The site most worth protecting is {top['asset_id']}: up to ${top['value_musd']:,.2f}M a year to the "
             f"plan, and with it protected the worst case {meets} the {SERVICE_TARGET:.0%} target."
         )
+    rests_on = (
+        "The storm is certain in this run."
+        if storm_certain
+        else "It holds under the surge probabilities above, which are assumptions of the twin."
+    )
     return (
         f"{found} Each row re-solves the optimised plan with that protection. The saving is the most a year of "
-        "protection is worth to the plan under the surge probabilities above, which are assumptions of the twin. "
-        "It is a lower bound on what protection is worth, as the premium is: unserved gas costs the filed penalty "
-        "only, and repair costs and safety are left out. Protecting a site need not lift the worst case when "
-        "another resource binds."
+        f"protection is worth to the plan. {rests_on} Unserved gas costs the filed penalty only, and repair costs "
+        "and safety are left out, so on those counts the saving understates what protection is worth. The plan "
+        "also sees each weather year's demand in advance, which could bias it either way. Protecting a site need "
+        "not lift the worst case when another resource binds."
     )
 
 
@@ -804,7 +816,7 @@ def _same_years_comparison(runs: Sequence[Tables]) -> str:
         [
             _window_label(tables, baseline),
             f"{_reference_figure(tables, 'expected_cost_musd'):,.1f}",
-            f"{_reference_figure(tables, 'lowest_served_fraction'):.2%}",
+            _served(_reference_figure(tables, "lowest_served_fraction")),
         ]
         for tables in runs
     ]
@@ -820,22 +832,23 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
     baseline = runs[0]
     backtest = baseline["eval_scenario_backtest"]
     header = [
-        "Weather years replayed", "Expected cost ($M), held-out years", "Lowest single case served",
+        "Weather years replayed", "Expected cost ($M), held-out years", "Lowest single case served, fitted years",
         "Scenario mean against actual months",
     ]
     rows = [
         [
             _window_label(tables, baseline),
             f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
-            f"{tables['art_plan_surge_outcomes']['served_fraction'].min():.2%}",
+            _served(tables["art_plan_surge_outcomes"]["served_fraction"].min()),
             f"{scenario_bias(backtest, _weather_year_count(tables)).bias:+.1%}",
         ]
         for tables in runs
     ]
     note = (
         "Here the rows are judged on different years, each on its own, so their costs and worst cases are not "
-        "comparable. They say what each plan expects. The window trades warm bias against the cold the plan "
-        "prepares for."
+        "comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so "
+        "the two columns are not on one basis. They say what each plan expects. The window trades warm bias "
+        "against the cold the plan prepares for."
     )
     note += "".join(_left_out_sentence(baseline, tables) for tables in runs[1:])
     return f"{_table(header, rows)}\n\n{note}"
