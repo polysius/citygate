@@ -139,6 +139,9 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
             months=[models.PlanMonth(**month) for month in months],
             peaking_months=[month["month"] for month in months if month["peaking_active"]],
             strategies=[models.Strategy(**s) for s in records(data.strategies(scope.warehouse, scope.run_id))],
+            maintenance=[
+                models.Overhaul(**job) for job in records(data.maintenance_schedule(scope.warehouse, scope.run_id))
+            ],
             program_reduction_mmcf=data.program_reduction_mmcf(scope.warehouse, scope.run_id),
         )
 

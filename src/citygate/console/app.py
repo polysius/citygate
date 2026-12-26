@@ -99,6 +99,8 @@ class CitygateConsole(App):
                 yield Static(id="plan-bars")
                 yield Static("Capacity derates by asset and reason", classes="heading")
                 yield DataTable(id="derates", cursor_type="row")
+                yield Static("Turbine overhauls: the month the plan chose", classes="heading")
+                yield DataTable(id="maintenance", cursor_type="row")
                 yield Static(id="reduction", classes="muted")
             with TabPane("Forecast", id="forecast"), VerticalScroll():
                 yield Static("30-day send-out forecast", classes="heading")
@@ -167,6 +169,14 @@ class CitygateConsole(App):
             self.query_one("#derates", DataTable),
             ("asset", "resource", "reason", "asset-months lost"),
             [(r.asset_id, r.resource, r.reason, _number(r.lost, ".2f")) for r in view.derates.itertuples()],
+        )
+        fill_table(
+            self.query_one("#maintenance", DataTable),
+            ("asset", "earliest", "latest", "usual month", "chosen month"),
+            [
+                (r.asset_id, *(str(m)[:7] for m in (r.earliest_month, r.latest_month, r.rule_month, r.chosen_month)))
+                for r in view.maintenance.itertuples()
+            ],
         )
         peaking = (
             [str(m)[:7] for m in view.plan.loc[view.plan["peaking_active"], "month"]] if not view.plan.empty else []

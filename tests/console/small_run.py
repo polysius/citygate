@@ -96,6 +96,18 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "citygate_price": [5.0, 9.0, 6.0],
             }
         ),
+        "art_maintenance_schedule": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "asset_id": ["CS-B"],
+                "earliest_month": [MONTHS[0]],
+                "latest_month": [MONTHS[2]],
+                "rule_month": [MONTHS[2]],
+                "chosen_month": [MONTHS[scale - 1]],  # the two runs choose different months
+                "share": [0.2],
+            }
+        ),
         "art_plan_strategies": pd.DataFrame(
             {
                 **keys,

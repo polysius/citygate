@@ -143,12 +143,16 @@ def what_changed(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> st
         sentence = "Each derate is explained by the health, inspection or flood rows listed beside it."
     else:
         derates_html = "<p>No asset was derated in any month.</p>"
-        sentence = "With no derates, capacity did not change the plan."
+        sentence = (
+            "With no derates, capacity did not change the plan." if arts.plan.maintenance.empty
+            else "With no derates, only the overhauls below take capacity from the plan."
+        )
     reduction_rows, total_cited = _demand_reduction_rows(arts, ctx, book)
     reduction_table = table(["Month", "Residential demand removed (MMcf)"], reduction_rows, numeric=frozenset({1}))
     return f"""<h2 id="changes">What changed the plan</h2>
 <h4>Capacity derates</h4>
-<p>The run found {count_cited} asset and month rows with capacity lost.</p>
+<p>The run found {count_cited} asset and month rows with capacity lost. Overhauls whose month the plan could
+choose are not counted here: see <a href="#maintenance">Turbine maintenance</a>.</p>
 {derates_html}
 {analysis(sentence)}
 <h4>Demand removed by efficiency programs</h4>

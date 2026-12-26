@@ -33,6 +33,10 @@ DERATES_SQL = """
 SELECT asset_id, resource, reason, sum(lost_fraction) AS lost
 FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason ORDER BY asset_id, lost DESC"""
 
+MAINTENANCE_SQL = """
+SELECT asset_id, earliest_month, latest_month, rule_month, chosen_month
+FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"""
+
 REDUCTION_SQL = "SELECT sum(reduction_mmcf) AS total FROM art_demand_adjustment WHERE run_id = ?"
 
 FORECAST_SQL = """
@@ -128,6 +132,10 @@ def capacity_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
 
 def derates(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return _read(warehouse, "art_capacity_derates", DERATES_SQL, run_id)
+
+
+def maintenance_schedule(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    return _read(warehouse, "art_maintenance_schedule", MAINTENANCE_SQL, run_id)
 
 
 def program_reduction_mmcf(warehouse: Warehouse, run_id: str) -> float | None:
@@ -244,6 +252,7 @@ class RunView:
     strategies: pd.DataFrame
     plan: pd.DataFrame
     derates: pd.DataFrame
+    maintenance: pd.DataFrame
     reduction_mmcf: float | None
     forecast: pd.DataFrame
     backtest: pd.DataFrame
@@ -259,6 +268,7 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         strategies=strategies(warehouse, run_id),
         plan=plan_by_month(warehouse, run_id),
         derates=derates(warehouse, run_id),
+        maintenance=maintenance_schedule(warehouse, run_id),
         reduction_mmcf=program_reduction_mmcf(warehouse, run_id),
         forecast=forecast_points(warehouse, run_id),
         backtest=backtest(warehouse, run_id),

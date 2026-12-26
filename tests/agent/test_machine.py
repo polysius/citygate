@@ -180,3 +180,8 @@ def test_the_agent_defines_the_document_protocol_but_does_not_import_the_docs_mo
     for path in Path(package.__file__).parent.glob("*.py"):
         source = path.read_text(encoding="utf-8")
         assert not re.search(r"^\s*(from|import)\s+citygate\.docs", source, re.MULTILINE), path
+
+
+def test_a_question_about_overhauls_is_in_scope_before_any_run_has_scheduled_one(agent_warehouse):
+    run = machine_run(agent_warehouse, ScriptedLLM(GOOD), question="When is each turbine overhaul?")
+    assert run.status is not Status.REFUSED

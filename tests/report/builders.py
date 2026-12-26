@@ -29,8 +29,18 @@ MONTHS = plan_months(date(2026, 11, 1))
 WEATHER_YEARS = (2019, 2020, 2021)
 
 
+def make_schedule() -> pd.DataFrame:
+    """One overhaul brought forward from its usual month and one kept there."""
+    nov, mar, jun = MONTHS[0], MONTHS[4], MONTHS[7]
+    return pd.DataFrame(
+        [("CS-A-2", nov, mar, mar, nov, 0.2), ("CS-C-1", nov, jun, jun, jun, 0.1)],
+        columns=list(SupplyPlan.MAINTENANCE_COLUMNS),
+    )
+
+
 def make_plan(
     optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991, *, held_out: bool = True,
+    movable: bool = True, fixed_maintenance_extra: float = 3.0, held_out_maintenance_extra: float = 1.25,
 ) -> SupplyPlan:
     """With ``held_out``, the optimised plan does worse on weather it was not fitted to, the rule a little better."""
     by_month = pd.DataFrame({
@@ -64,9 +74,20 @@ def make_plan(
             "expected_cost_musd": [optimised_cost + 2.0, rule_cost - 0.5],
             "served_fraction": [served - 0.006, 0.955],
         })], ignore_index=True)
+    if movable:
+        fixed = [("optimised_fixed_maintenance", optimised_cost + fixed_maintenance_extra, served)]
+        if held_out:
+            fixed.append((
+                "optimised_fixed_maintenance_out_of_sample",
+                optimised_cost + 2.0 + held_out_maintenance_extra, served - 0.006,
+            ))
+        strategies = pd.concat(
+            [strategies, pd.DataFrame(fixed, columns=list(SupplyPlan.STRATEGY_COLUMNS))], ignore_index=True,
+        )
     return SupplyPlan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
         expected_cost_musd=optimised_cost, served_fraction=served,
+        **({"maintenance": make_schedule()} if movable else {}),
     )
 
 
