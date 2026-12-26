@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from citygate.decision.optimisation import SupplyAssumptions, SurgeSupply, solve_supply_plan
-from citygate.decision.planning import flood_free_commitments
+from citygate.decision.planning import flood_free_commitments, lowest_served_fraction
 
 PRICES = np.array([6.0, 6.5, 8.0, 10.0, 12.0, 11.0, 8.0, 6.0, 5.5, 5.5, 5.5, 6.0])
 NORMAL_DEMAND = np.array(
@@ -95,3 +95,18 @@ def test_the_plan_stores_what_it_would_have_committed_to_without_flood_risk():
 
     assert list(by_month["nomination_without_flood_mmcf"]) == pytest.approx(list(dry.commitments.nominations))
     assert bool(by_month["peaking_active_without_flood"][JANUARY])
+
+
+def test_the_worst_single_case_is_the_lowest_service_under_any_surge_that_can_happen():
+    flooded = solve_supply_plan(DEMAND, PRICES, surge(0.2, pipeline=0.0))
+    every_case = [o.served_fraction for _, outcomes in flooded.surge_outcomes for o in outcomes]
+
+    assert lowest_served_fraction(flooded) == min(every_case)
+    assert lowest_served_fraction(flooded) < min(o.served_fraction for o in flooded.outcomes)
+
+
+def test_a_surge_with_no_chance_is_not_a_case():
+    impossible = solve_supply_plan(DEMAND, PRICES, surge(0.0, pipeline=0.0))
+    dry = solve_supply_plan(DEMAND, PRICES, DRY)
+
+    assert lowest_served_fraction(impossible) == pytest.approx(min(o.served_fraction for o in dry.outcomes))

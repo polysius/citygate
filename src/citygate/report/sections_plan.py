@@ -21,7 +21,7 @@ SERVICE_PARTIAL = SERVICE_TARGET - 0.03
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
-    ("R2", "Service at least 98 percent in every weather year the plan was fitted to, averaged over surge states"),
+    ("R2", "Service at least 98 percent in every weather year the plan was fitted to, under every storm surge"),
     ("R3", "Expected cost no higher than the rule of thumb"),
 )
 
@@ -74,6 +74,39 @@ def cite_lowest_year_served(
         text=f"{title}: served fraction in its worst weather year, averaged over surge states: {worst:.4f}",
         sql=scope.select("min(served_fraction)", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy)),
     )
+
+
+SURGE_OUTCOMES_TABLE = "art_plan_surge_outcomes"
+# A surge state the run gave no chance cannot happen, so it is no case a requirement is judged on.
+POSSIBLE_SURGE = "probability > 0"
+
+
+def lowest_case_served(plan, strategy: str) -> float | None:
+    """The strategy's single worst case: the lowest served fraction in any fitted weather year under any surge.
+
+    Only the optimised plan keeps a row per surge state; the other strategies keep their worst case as a column.
+    None when the run did not store it.
+    """
+    if strategy == OPTIMISED:
+        surges = plan.surge_outcomes
+        return float(surges.loc[surges["probability"] > 0, "served_fraction"].min())
+    lowest = strategy_row(plan, strategy).get("lowest_served_fraction")
+    return None if lowest is None or pd.isna(lowest) else float(lowest)
+
+
+def cite_lowest_case_served(
+    plan, scope: Scope, book: ClaimBook, strategy: str, lowest: float, *, verdict: str = "",
+) -> str:
+    text = (
+        f"{STRATEGY_TITLES[strategy]}: lowest served fraction in any weather year it was fitted to, under any "
+        f"storm surge with a chance above zero: {lowest:.4f}"
+    )
+    if strategy == OPTIMISED:
+        sql = scope.select("min(served_fraction)", SURGE_OUTCOMES_TABLE, POSSIBLE_SURGE)
+        return book.cite_artifact(scope, percent(lowest), value=lowest, text=text, sql=sql, recomputes=True,
+                                  verdict=verdict)
+    sql = scope.select("max(lowest_served_fraction)", "art_plan_strategies", _of_strategy(strategy))
+    return book.cite_artifact(scope, percent(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
 
 
 def has_held_out(plan) -> bool:
@@ -307,13 +340,20 @@ def _service_verdict(served: float) -> str:
     return "P" if served >= SERVICE_PARTIAL else "N"
 
 
-def _worst_year_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell:
-    """The optimiser minimises expected cost, so nothing forces every weather year to be served."""
-    years = strategy_years(plan, strategy)
-    if years.empty:
-        return Cell("unknown", "no weather year outcomes are stored for this strategy")
-    verdict = _service_verdict(float(years["served_fraction"].min()))
-    return Cell(verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
+def _worst_case_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell:
+    """The optimiser minimises expected cost, so nothing forces every weather year and storm to be served."""
+    if plan.surge_outcomes.empty:
+        # A run that weighed no storm surge has one case per weather year.
+        years = strategy_years(plan, strategy)
+        if years.empty:
+            return Cell("unknown", "no weather year outcomes are stored for this strategy")
+        verdict = _service_verdict(float(years["served_fraction"].min()))
+        return Cell(verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
+    lowest = lowest_case_served(plan, strategy)
+    if lowest is None:
+        return Cell("unknown", "the run did not store this strategy's service under each storm surge")
+    verdict = _service_verdict(lowest)
+    return Cell(verdict, cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict))
 
 
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:
@@ -333,7 +373,7 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
         cells[name] = [service_cell]
 
     for name in (OPTIMISED, RULE_OF_THUMB):
-        cells[name].append(_worst_year_cell(plan, scope, book, name))
+        cells[name].append(_worst_case_cell(plan, scope, book, name))
 
     comparison = _compare(plan, held_out=has_held_out(plan))
     saving = comparison.saving

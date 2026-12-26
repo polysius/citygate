@@ -60,11 +60,15 @@ def make_strategy_outcomes(strategies: pd.DataFrame) -> pd.DataFrame:
     ])
 
 
+# What a 3 m surge takes off the served fraction of the coldest weather year.
+SURGE_SERVICE_LOSS = 0.01
+
+
 def make_surge_outcomes(outcomes: pd.DataFrame) -> pd.DataFrame:
     """No surge nine times in ten; a 3 m surge costs a little more and serves less in the coldest year."""
     calm = outcomes.assign(surge_m=0.0, probability=0.9)
     flooded = outcomes.assign(surge_m=3.0, probability=0.1, total_cost_musd=outcomes["total_cost_musd"] + 1.0)
-    flooded.loc[2, "served_fraction"] -= 0.05
+    flooded.loc[2, "served_fraction"] -= SURGE_SERVICE_LOSS
     return pd.concat([calm, flooded], ignore_index=True)
 
 
@@ -126,6 +130,9 @@ def make_plan(
         )
     strategies["expected_cost_without_flood_risk_musd"] = strategies["expected_cost_musd"] - 0.4
     strategies["flood_risk_premium_musd"] = 0.4
+    # The worst single case is the coldest weather year under the 3 m surge; held-out rows keep none.
+    in_sample = ~strategies["strategy"].str.endswith("_out_of_sample")
+    strategies["lowest_served_fraction"] = (strategies["served_fraction"] - 0.018 - SURGE_SERVICE_LOSS).where(in_sample)
     return SupplyPlan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
         strategy_outcomes=make_strategy_outcomes(strategies), surge_outcomes=make_surge_outcomes(outcomes),

@@ -266,14 +266,32 @@ def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context
     assert "Fails R1, R2, R3" in card.get_text()
 
 
-def test_one_badly_served_weather_year_fails_the_worst_year_requirement(brief_context):
+def test_one_badly_served_storm_fails_r2_though_the_year_average_passes(brief_context):
     plan = make_plan()
-    coldest = plan.strategy_outcomes.query("strategy == 'optimised' and weather_year == 2021").index
-    plan.strategy_outcomes.loc[coldest, "served_fraction"] = 0.90
+    stormy_coldest = plan.surge_outcomes.query("surge_m == 3.0 and weather_year == 2021").index
+    plan.surge_outcomes.loc[stormy_coldest, "served_fraction"] = 0.90
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     card = soup.find(id="strategy-optimised")
     assert card.select_one("h3 .tag").get_text() == "N"
     assert "Fails R2" in card.get_text()
+
+
+def test_a_surge_with_no_chance_is_no_case_r2_is_judged_on(brief_context):
+    plan = make_plan()
+    impossible = plan.surge_outcomes.query("surge_m == 3.0").assign(surge_m=4.0, probability=0.0, served_fraction=0.5)
+    plan = dataclasses.replace(plan, surge_outcomes=pd.concat([plan.surge_outcomes, impossible], ignore_index=True))
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    assert "Fails R2" not in soup.find(id="strategy-optimised").get_text()
+    assert "96.3% of demand, in weather year 2021 with a 3 m surge" in section_text(soup, "flood")
+
+
+def test_r2_is_unknown_for_a_strategy_whose_worst_case_the_run_did_not_store(brief_context):
+    plan = make_plan()
+    plan = dataclasses.replace(plan, strategies=plan.strategies.drop(columns="lowest_served_fraction"))
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
+    r2_rule = rows[1].find_all("td")[2]
+    assert r2_rule.select_one("span.tag").get_text() == "unknown"
 
 
 def champion_from_the_brief_query(run, brief_context, forecast) -> str:
@@ -370,11 +388,11 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     rows = soup.find(id="flood").find_next("table").select("tbody tr")
     assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
         ["No surge", "90.0%", "97.3%"],
-        ["3 m surge", "10.0%", "92.3%"],
+        ["3 m surge", "10.0%", "96.3%"],
     ]
     assert "assumptions of the twin, not measured" in text
     assert "averages over these surge states" in text
-    assert "92.3% of demand, in weather year 2021 with a 3 m surge" in text
+    assert "96.3% of demand, in weather year 2021 with a 3 m surge" in text
     worst = claims[claims["text"].str.startswith("Lowest served fraction in any weather year and surge state")]
     assert set(worst["method"]) == {"recomputes"}
 

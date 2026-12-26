@@ -243,6 +243,10 @@ def build_supply_plan(
         for name, scored in compared.items()
     ])
     _add_risk_premium(strategies, without_flood or {})
+    # Only the in-sample strategies keep an outcome per surge state, so the held-out rows are left blank.
+    strategies["lowest_served_fraction"] = strategies["strategy"].map(
+        {name: lowest_served_fraction(plan) for name, plan in fitted.items()}
+    )
     return SupplyPlan(
         months=scenarios.months,
         by_month=by_month,
@@ -316,6 +320,12 @@ def strategy_outcome_table(weather_years: tuple[int, ...], compared: dict[str, l
         for name, outcomes in compared.items()
         for year, o in zip(weather_years, outcomes, strict=True)
     ])
+
+
+def lowest_served_fraction(plan: SolvedPlan) -> float:
+    """The single worst case: the lowest served fraction in any weather year under any surge that can happen."""
+    possible = [o for state, outcomes in plan.surge_outcomes if state.probability > 0 for o in outcomes]
+    return min(o.served_fraction for o in possible or plan.outcomes)
 
 
 def surge_outcome_table(weather_years: tuple[int, ...], plan: SolvedPlan) -> pd.DataFrame:

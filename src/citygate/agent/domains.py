@@ -166,8 +166,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "optimised_fixed_maintenance keeps every overhaul on its usual date; names ending "
             "_out_of_sample are scored on weather years held out from the fit. expected_cost_musd weighs the "
             "storm-surge states. expected_cost_without_flood_risk_musd is the cost when planned as if no storm "
-            "could happen, and flood_risk_premium_musd is the difference, what flood risk adds. Both are NULL "
-            "on the _out_of_sample rows."
+            "could happen, and flood_risk_premium_musd is the difference, what flood risk adds. "
+            "lowest_served_fraction is the single worst case: the lowest served fraction in any weather year "
+            "under any storm surge with a chance above zero. All three are NULL on the _out_of_sample rows."
         ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "
