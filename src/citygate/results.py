@@ -145,7 +145,8 @@ before the day it is made, and weather known up to that day. MASE divides each e
 data, of repeating the value of one week before. The seasonal naive forecast repeats the latest known week, which
 can be weeks old, so compare a model with its row rather than with 1. The score given the actual weather of the
 target days is a diagnostic and plays no part in choosing the champion. The month ahead error forecasts each
-calendar month whole and compares it with the published EIA total.
+calendar month whole from the day before it starts, with the model refitted every third month, and compares it
+with the published EIA total.
 
 Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
 MASE by at least {min_improvement} and its 80% intervals cover at least {min_coverage} of backtest days.

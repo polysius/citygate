@@ -23,8 +23,11 @@ its first test origin.
 
 ``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
 utility nominates the month's supply, and compares the sum with the real published monthly total.
-A daily score partly measures how the monthly total was spread over the days. A month's days sum to
-the published figure exactly, so this score does not.
+For this score the model is refitted every third month on everything known on that eve, and each
+forecast reads send-out and weather up to its own eve. A fold's model ends more than a year before
+some of the fold's months, so scoring months with it would charge the model for demand trends that a
+forecaster at the eve has seen. A daily score partly measures how the monthly total was spread over
+the days. A month's days sum to the published figure exactly, so this score does not.
 ``month_ahead_bias`` keeps the sign of the same monthly errors, which MAPE hides: it is positive when a
 model over-forecasts months on average.
 """
@@ -48,6 +51,7 @@ N_FOLDS = 6
 TEST_DAYS = 3 * 365
 CALIBRATION_DAYS = 365  # a full year, so calibration residuals see every season
 LEVEL = 0.8
+MONTHS_PER_REFIT = 3  # refitting every month costs more than the train node's time budget allows
 
 ModelFactory = Callable[[], Forecaster]
 
@@ -100,12 +104,9 @@ def _score_fold(
     return frames
 
 
-def _months_starting_in_test(fold: Fold, sendout: pd.Series) -> list[pd.DatetimeIndex]:
-    """The days of every whole month that starts inside the fold's test window.
-
-    A month may run on past the window: the model never saw those days either.
-    """
-    targets = sendout.index[fold.test_start : fold.test_end]
+def _months_starting_in_test(folds: Sequence[Fold], sendout: pd.Series) -> list[pd.DatetimeIndex]:
+    """The days of every whole month that starts inside the test windows, which follow one another."""
+    targets = sendout.index[folds[0].test_start : folds[-1].test_end]
     months = []
     for start in targets[targets.is_month_start]:
         days = pd.date_range(start, start + pd.offsets.MonthEnd(0))
@@ -114,10 +115,17 @@ def _months_starting_in_test(fold: Fold, sendout: pd.Series) -> list[pd.Datetime
     return months
 
 
-def _score_months(model: Forecaster, fold: Fold, sendout: pd.Series, outlook: pd.Series) -> pd.DataFrame:
+def _score_months(
+    factory: ModelFactory, sendout: pd.Series, hdd: pd.Series, months: Sequence[pd.DatetimeIndex]
+) -> pd.DataFrame:
+    """Each month's total as forecast on its eve, by a model at most ``MONTHS_PER_REFIT`` months old."""
     rows = []
-    for days in _months_starting_in_test(fold, sendout):
+    for number, days in enumerate(months):
         eve = days[0] - pd.Timedelta(days=1)
+        if number % MONTHS_PER_REFIT == 0:
+            history = sendout[:eve]  # the eve is a month end, so all of this send-out is known
+            model = factory().fit(history, hdd.reindex(history.index))
+        outlook = known_weather(hdd[:eve], days[-1])
         rows.append({
             "model": model.name, "month": days[0], "actual": float(sendout[days].sum()),
             "point": float(predict_path(model, sendout, outlook, eve, len(days)).sum()),
@@ -142,7 +150,7 @@ def run_backtest(
             # Models read weather only at target days, all of which follow the training slice.
             outlook = known_weather(hdd[: train.index[-1]], sendout.index[-1])
             predictions += _score_fold(model, fold, sendout, hdd, outlook, horizons)
-            months.append(_score_months(model, fold, sendout, outlook))
+        months.append(_score_months(factory, sendout, hdd, _months_starting_in_test(folds, sendout)))
     predictions = pd.concat(predictions, ignore_index=True)
     months = pd.concat(months, ignore_index=True)
     return BacktestResult(_summarise(predictions, months), predictions, months, folds)

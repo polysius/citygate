@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from citygate.forecast.backtest import run_backtest
+from citygate.forecast.backtest import MONTHS_PER_REFIT, run_backtest
 from citygate.forecast.models import HddRegression, SeasonalNaive, predict_path
 from citygate.forecast.promote import MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.series import sendout_known_through
@@ -40,7 +40,6 @@ def spied(sendout, weather):
 
 def test_no_fold_trains_on_a_day_inside_its_test_window_or_purge_gap(spied, sendout):
     result, log = spied
-    assert len(log) == 2 * len(result.folds)
     for (first, last, weather_last), fold in zip(log[: len(result.folds)], result.folds, strict=True):
         test_start = sendout.index[fold.test_start]
         purge_start = test_start - pd.Timedelta(days=fold.purge_size)
@@ -50,6 +49,17 @@ def test_no_fold_trains_on_a_day_inside_its_test_window_or_purge_gap(spied, send
         # calibration residuals come from days the model never fitted on, and also before the gap
         assert sendout.index[fold.fit_end] == last
         assert sendout.index[fold.train_end] < purge_start
+
+
+def test_the_month_ahead_models_are_refitted_on_recent_data_every_quarter(spied):
+    """A model that stops at its fold's training slice is over a year stale by the fold's last months,
+    so it misses changes in demand that a forecaster has seen by then."""
+    result, log = spied
+    months = result.months[result.months["model"] == "seasonal_naive"]["month"]
+    refit_eves = [month - pd.Timedelta(days=1) for month in months.iloc[::MONTHS_PER_REFIT]]
+    month_fits = log[len(result.folds) : len(result.folds) + len(refit_eves)]
+    assert [last for _, last, _ in month_fits] == refit_eves
+    assert [weather_last for _, _, weather_last in month_fits] == refit_eves
 
 
 def test_the_backtest_covers_the_last_three_years_in_six_folds(spied, sendout):
@@ -132,6 +142,17 @@ def test_a_forecast_is_scored_without_weather_from_after_its_origin(sendout, wea
     pd.testing.assert_series_equal(honest.predictions["point"], tampered.predictions["point"])
     pd.testing.assert_series_equal(honest.scores["mase"], tampered.scores["mase"])
     assert (tampered.scores["mase_known_weather"] > honest.scores["mase_known_weather"]).all()
+
+
+def test_a_month_ahead_forecast_does_not_read_the_weather_of_the_month(sendout, weather):
+    hdd = weather["hdd65"]
+    last_month = sendout.index[-1].replace(day=1)
+    colder = hdd.copy()
+    colder[last_month:] += 40.0
+    factory = lambda: HddRegression((5,))  # noqa: E731
+    honest = run_backtest([factory], sendout, hdd)
+    tampered = run_backtest([factory], sendout, colder)
+    pd.testing.assert_frame_equal(honest.months, tampered.months)
 
 
 def test_the_known_weather_diagnostic_shows_how_much_skill_was_borrowed_from_the_future(sendout, weather):
