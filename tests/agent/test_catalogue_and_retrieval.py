@@ -8,6 +8,7 @@ import pytest
 from citygate.agent.catalogue import Layer, build_catalogue, layer_of
 from citygate.agent.domains import CITYGATE
 from citygate.agent.retrieval import BM25, SchemaRetriever, infer_joins, reciprocal_rank_fusion, render_schema, tokenise
+from citygate.core.contracts import Capacity, SupplyPlan
 
 
 @pytest.fixture
@@ -29,6 +30,19 @@ def test_every_artifact_table_present_is_introspected_with_a_hand_written_descri
     derates = {d.column: d for d in catalogue if d.table == "art_capacity_derates"}
     assert {"run_id", "asset_id", "lost_fraction", "reason"} <= set(derates)
     assert all(d.layer is Layer.ARTIFACT and "Why each asset lost capacity" in d.text for d in derates.values())
+
+
+@pytest.mark.parametrize(
+    ("table", "columns"),
+    [
+        ("art_maintenance_jobs", Capacity.MAINTENANCE_COLUMNS),
+        ("art_maintenance_schedule", SupplyPlan.MAINTENANCE_COLUMNS),
+    ],
+)
+def test_the_maintenance_tables_have_hand_written_descriptions(agent_warehouse, table, columns):
+    agent_warehouse.replace(table, pd.DataFrame([dict.fromkeys(("run_id", *columns), "x")]))
+    docs = [d for d in build_catalogue(agent_warehouse) if d.table == table]
+    assert docs and all("overhaul" in d.text for d in docs)
 
 
 def test_an_artifact_table_of_an_unknown_kind_gets_a_generic_description(agent_warehouse):

@@ -63,7 +63,7 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "hdd", "mmcf", "cost", "served", "unserved", "run", "runs", "inspection", "inspections",
         "defect", "flood", "variance", "revenue", "health", "alert", "alerts", "compressor",
         "interaction", "interactions", "enroll", "enrollment", "station", "stations", "town", "towns",
-        "segment", "segments",
+        "segment", "segments", "maintenance", "overhaul", "overhauls", "turbine", "turbines",
     ]),
     document_terms=(
         "filing", "filings", "filed", "rate case", "tariff", "docket", "regulator", "regulatory",
@@ -108,11 +108,21 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_flood_impact": "Flood depth at each asset for a storm surge (surge_m) in a storm month.",
         "art_capacity": (
             "Share of pipeline, peaking and storage capacity still available in each "
-            "plan month, after derates."
+            "plan month, after fixed derates and before the movable overhauls the plan schedules."
         ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "
-            "lost_fraction and the reason (health, flood, defect)."
+            "lost_fraction and the reason (health, flood, defect). Overhauls that can "
+            "be moved are not here; they are in art_maintenance_schedule."
+        ),
+        "art_maintenance_jobs": (
+            "Turbine overhauls whose month is still open, one row per asset_id: share of the resource, "
+            "duration_days, earliest_month and latest_month (plan month indexes 0 to 11) and rule_start_day, "
+            "the day of the plan year the usual rule would start."
+        ),
+        "art_maintenance_schedule": (
+            "The month the plan chose for each turbine overhaul: asset_id, earliest_month, latest_month, "
+            "rule_month (the usual month), chosen_month and share of pipeline capacity. All months are dates."
         ),
         "art_recommendations": "Ranked offers per customer: rank 1 is the best, with score and enroll_probability.",
         "art_recsys_metrics": "Accuracy of the recommender models (recall_at_10, ndcg_at_10, mrr, coverage).",
@@ -124,7 +134,11 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "Cost and service of the plan under each weather scenario: "
             "total_cost_musd, unserved_mmcf, served_fraction."
         ),
-        "art_plan_strategies": "Expected cost and served fraction of each supply strategy the optimiser compared.",
+        "art_plan_strategies": (
+            "Expected cost and served fraction of each supply strategy the optimiser compared. "
+            "optimised_fixed_maintenance keeps every overhaul on its usual date; names ending "
+            "_out_of_sample are scored on weather years held out from the fit."
+        ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "
             "weather, volume, mix and price effects in $M."
