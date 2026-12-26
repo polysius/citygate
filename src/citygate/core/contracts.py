@@ -141,8 +141,11 @@ class Forecast(Artifact):
 class ScenarioSet(Artifact):
     """Monthly demand for the plan year under each historical weather year, in MMcf.
 
-    ``reference`` is the same plan year replayed over the default weather window, set only when this set replays a
-    different one. Plans fitted to different windows are compared on it. It is not stored in the warehouse.
+    ``trend_f_per_year`` is the warming trend, in degrees F a year, by which each weather year was moved to the
+    plan year's climate, or None when the weather years are replayed as recorded.
+
+    ``reference`` is the same plan year replayed over the default weather window as recorded, set only when this set
+    replays other weather years or trends them. Such plans are compared on it. It is not stored in the warehouse.
     """
 
     KIND: ClassVar[str] = "ScenarioSet"
@@ -151,6 +154,7 @@ class ScenarioSet(Artifact):
     weather_years: tuple[int, ...]
     residential_mmcf: np.ndarray  # (scenarios, 12)
     commercial_mmcf: np.ndarray  # (scenarios, 12)
+    trend_f_per_year: float | None = None
     reference: ScenarioSet | None = None
 
     def __post_init__(self) -> None:
@@ -173,6 +177,7 @@ class ScenarioSet(Artifact):
                 "month": month,
                 "residential_mmcf": float(self.residential_mmcf[s, m]),
                 "commercial_mmcf": float(self.commercial_mmcf[s, m]),
+                "trend_f_per_year": self.trend_f_per_year,
             }
             for s, year in enumerate(self.weather_years)
             for m, month in enumerate(self.months)
@@ -485,7 +490,8 @@ class SupplyPlan(Artifact):
     surge states; ``strategies`` summarises it. A held-out strategy is costed in the year it was held out.
 
     The ``reference_...`` columns of ``strategies`` cost each fitted strategy's commitments on the default weather
-    window, so that runs fitted to different windows can be compared. Held-out rows leave them blank.
+    window as recorded, so that runs fitted to other windows or to trended years can be compared. Held-out rows
+    leave them blank.
 
     ``site_protection`` re-solves the optimised plan with one flooded site protected, one row per site and one
     for ``EVERY_SITE``. ``value_musd`` is the expected cost that saves in the plan year.

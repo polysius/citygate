@@ -14,8 +14,8 @@ overhaul months chosen on the training years are kept on the held-out years.
 ASSUMPTION: only the commitments are refitted. Prices, capacities and the demand model that
 turned weather years into scenarios are the same in every fold.
 
-Runs fitted to different weather windows are judged on different years, so each fitted strategy's commitments are
-also costed on the default window (ScenarioSet.reference).
+Runs fitted to different weather windows, or to trended years, are judged on different weather, so each fitted
+strategy's commitments are also costed on the default window as recorded (ScenarioSet.reference).
 
 With flood risk the scenarios are weather year x storm-surge state (see SupplyAssumptions.surge_states).
 Before the storm month a plan adjusts alike in every surge state, when costed on held-out years too.

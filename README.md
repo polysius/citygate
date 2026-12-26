@@ -54,6 +54,7 @@ uv run citygate run --set temperature_shift_f=-3
 | `uptake_scale` | 1 | Multiplier on the enrolments the programs cause; 0 turns the programs off |
 | `temperature_shift_f` | 0 | Degrees F added to every weather year; negative is colder |
 | `weather_year_count` | 30 | How many recent complete weather years the scenarios replay; at least 10 |
+| `trend_weather_years` | false | Move each replayed weather year along the warming trend to the plan year's climate |
 
 ## Use the results
 
@@ -78,7 +79,7 @@ uv run citygate graph palette
   chosen month of each overhaul that can move, each strategy's single worst case and the capacity ceiling.
   It also lists the value of protecting each flooded site, and each strategy's cost and worst case on the latest
   30 weather years. The console's Plan tab shows the protection table, and the 30-year figures when a run used
-  another window.
+  another window or trended years.
   `GET /forecast` includes each model's month-ahead MAPE and signed bias. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 
@@ -159,8 +160,8 @@ uv run citygate results
 ```
 
 It runs the decision cycle on seed 7 and the what-if runs `storm_surge_m=3`, `uptake_scale=0`,
-`temperature_shift_f=-3` and `weather_year_count=15` in a temporary data folder. It then reads each number from
-the warehouse those runs wrote. `--data-dir DIR` keeps the runs, and `--out FILE` writes somewhere else.
+`temperature_shift_f=-3`, `weather_year_count=15` and `trend_weather_years=True` in a temporary data folder. It
+then reads each number from the warehouse those runs wrote. `--data-dir DIR` keeps the runs, and `--out FILE` writes somewhere else.
 
 ## Where the twelve projects went
 

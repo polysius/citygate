@@ -32,6 +32,7 @@ class DemandScenarios:
     commercial_mmcf: np.ndarray  # (scenarios, 12)
     model_name: str
     window_years: dict[str, int | None]  # the training window chosen for each sector
+    trend_f_per_year: float | None = None  # the warming trend applied to the weather years; None if as recorded
 
 
 def weather_candidates(backtest: pd.DataFrame) -> list[str]:
@@ -89,20 +90,45 @@ def historical_date(plan_day: pd.Timestamp, weather_year: int, plan_start: date)
     return pd.Timestamp(year, plan_day.month, day)
 
 
-def complete_weather_years(hdd: pd.Series, plan_start: date, count: int) -> list[int]:
-    """The latest ``count`` weather years whose every day is in ``hdd`` and before the plan year."""
+def _weather_year_span(year: int, plan_start: date) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """The first and last day of the weather year that starts in ``year``, in the plan's first month."""
+    first = pd.Timestamp(year, plan_start.month, 1)
+    return first, first + pd.DateOffset(years=1) - pd.Timedelta(days=1)
+
+
+def complete_weather_years(daily: pd.Series, plan_start: date, count: int | None = None) -> list[int]:
+    """The latest ``count`` weather years whose every day is in ``daily`` and before the plan year.
+
+    All of them when ``count`` is None.
+    """
     years = []
-    for year in range(hdd.index[0].year, plan_start.year):
-        first = pd.Timestamp(year, plan_start.month, 1)
-        last = first + pd.DateOffset(years=1) - pd.Timedelta(days=1)
-        if first >= hdd.index[0] and last <= hdd.index[-1] and last < pd.Timestamp(plan_start):
+    for year in range(daily.index[0].year, plan_start.year):
+        first, last = _weather_year_span(year, plan_start)
+        if first >= daily.index[0] and last <= daily.index[-1] and last < pd.Timestamp(plan_start):
             years.append(year)
-    return years[-count:]
+    return years if count is None else years[-count:]
+
+
+def temperature_trend(tavg_f: pd.Series, plan_start: date) -> float:
+    """Degrees F a year by which the weather years before the plan year have warmed.
+
+    The slope of an ordinary least squares line through each complete weather year's mean daily temperature.
+    It uses every such year, whatever window the scenarios replay, and nothing from the plan year on.
+    """
+    years = complete_weather_years(tavg_f, plan_start)
+    if len(years) < 2:
+        raise ValueError(f"a temperature trend needs two complete weather years before {plan_start}")
+    means = []
+    for year in years:
+        first, last = _weather_year_span(year, plan_start)
+        means.append(tavg_f[first:last].mean())
+    return float(np.polyfit(years, means, deg=1)[0])
 
 
 def build_demand_scenarios(
     by_sector: pd.DataFrame, weather_frame: pd.DataFrame, plan_months: tuple[date, ...], model_name: str,
     weather_year_count: int = DEFAULT_WEATHER_YEARS, temperature_shift_f: float = 0.0,
+    trend_weather_years: bool = False,
 ) -> DemandScenarios:
     """Demand per scenario and plan month, from send-out and weather before ``plan_months[0]``.
 
@@ -110,6 +136,8 @@ def build_demand_scenarios(
     them when there are fewer.
     ``temperature_shift_f`` is a what-if knob: it is added to every scenario's daily temperatures
     (negative is colder) after they are mapped onto the plan year. The models are not refitted.
+    ``trend_weather_years`` moves each weather year along the temperature trend to the plan year's climate, by
+    the slope times the years between them, on top of any shift.
     """
     plan_start = plan_months[0]
     past_weather = weather_frame[weather_frame.index < pd.Timestamp(plan_start)]
@@ -119,13 +147,15 @@ def build_demand_scenarios(
 
     days = plan_days(plan_months)
     years = complete_weather_years(weather, plan_start, weather_year_count)
+    trend = temperature_trend(past_weather["tavg_f"], plan_start) if trend_weather_years else None
     demand = {sector: np.zeros((len(years), len(plan_months))) for sector in SECTORS}
     for s, year in enumerate(years):
         mapped = [historical_date(day, year, plan_start) for day in days]
-        scenario_weather = _scenario_hdd(past_weather.reindex(mapped), days, temperature_shift_f)
+        warming_since_f = 0.0 if trend is None else trend * (plan_start.year - year)
+        scenario_weather = _scenario_hdd(past_weather.reindex(mapped), days, temperature_shift_f + warming_since_f)
         for sector in SECTORS:
             demand[sector][s] = monthly_demand(models[sector], plan_months, scenario_weather)
-    return DemandScenarios(tuple(years), demand["residential"], demand["commercial"], model_name, windows)
+    return DemandScenarios(tuple(years), demand["residential"], demand["commercial"], model_name, windows, trend)
 
 
 def fit_sector_models(
