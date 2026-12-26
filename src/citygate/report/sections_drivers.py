@@ -333,7 +333,10 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     psi = float(forecast.drift_psi)
     psi_cited = book.cite_artifact(
         scope, f"{psi:.3f}",
-        text=f"Population stability index of recent send-out against the training window: {psi:.4f}",
+        text=(
+            "Population stability index of the latest complete heating season's heating degree days "
+            f"against earlier heating seasons: {psi:.4f}"
+        ),
         value=psi, sql=scope.select("any_value(drift_psi)", "art_forecast_backtest"),
     )
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
@@ -345,7 +348,8 @@ forecast is scored using only the weather known on the day it is made. A score g
 target days is a diagnostic and plays no part in choosing the champion.</p>
 {backtest_html}
 {_month_ahead(book, scope, backtest, forecast.champion, naive)}
-<p>Drift between the training window and recent send-out, as a population stability index: {psi_cited}.</p>
+<p>Drift of the latest complete heating season's heating degree days against earlier heating seasons, as a
+population stability index: {psi_cited}.</p>
 {analysis(f"The drift is {band} by the usual bands for this index.")}
 <h4>Spread of the demand scenarios</h4>
 {_scenario_spread(arts, ctx, book)}"""

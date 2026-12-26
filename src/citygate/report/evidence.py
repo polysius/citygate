@@ -4,10 +4,11 @@ A claim is a fact in the brief with a number or name that a reader can check. It
 link to an appendix entry holding the source and a SQL query over the warehouse, filtered by run and artifact.
 
 A query either computes the claimed value from lower-level rows (a sum, a count, a rule applied to a
-backtest) or reads a value the run stored. Only the first checks the figure; the second traces it. Each
-claim records which of the two it is, and the brief says so. ``sql`` claims compute or read the run's own
-record, ``artifact`` claims read one stored value, and ``document`` claims rest on a page of a filed
-document, with a query that reads the value as the extraction stored it.
+backtest) or rests on a value the run stored: it reads it, or works the claim out from it. Only the first
+checks the figure; the second traces it. Each claim records which of the two it is, and the brief says so.
+``sql`` claims compute or read the run's own record, ``artifact`` claims rest on a stored value, and
+``document`` claims rest on a page of a filed document, with a query that reads the value as the extraction
+stored it.
 """
 
 from __future__ import annotations
@@ -134,6 +135,15 @@ def _as_text(value: float | str) -> str:
     return value if isinstance(value, str) else repr(value)
 
 
+def method_summary(claims: tuple[Claim, ...]) -> str:
+    """How much of the brief its own queries check, for the reader."""
+    recomputed = sum(c.recomputes for c in claims)
+    return (
+        f"{recomputed} of the {len(claims)} claims are computed by their query from lower-level rows. "
+        f"The other {len(claims) - recomputed} rest on a figure the run stored, which the query does not re-derive."
+    )
+
+
 def render_appendix(claims: tuple[Claim, ...]) -> str:
     """One anchored entry per claim: where it came from and the query behind it."""
     entries = "\n".join(_appendix_entry(c) for c in claims)
@@ -141,15 +151,17 @@ def render_appendix(claims: tuple[Claim, ...]) -> str:
         '<h2 id="evidence">Evidence appendix</h2>\n'
         "<p>Each entry gives the source of one claim. Run the query against the run's warehouse to get the "
         "claimed value as the column <code>value</code>. "
-        f"{sum(c.recomputes for c in claims)} of the {len(claims)} claims are computed from rows by their "
-        "query; the others are read back as the run stored them.</p>\n"
+        f"{method_summary(claims)}</p>\n"
         f'<ol class="evidence">\n{entries}\n</ol>'
     )
 
 
 METHOD_NOTES = {
     "recomputes": "This query computes the figure from rows in the warehouse.",
-    "reads": "This query reads the figure as the run stored it. It does not recompute it from lower-level rows.",
+    "reads": (
+        "This query reads the figure as the run stored it, or works it out from a stored figure. "
+        "It does not recompute it from lower-level rows."
+    ),
 }
 
 
