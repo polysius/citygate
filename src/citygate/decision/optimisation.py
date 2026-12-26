@@ -14,7 +14,11 @@ The last two are the integer decisions.
 Once the weather and so the demand are known, it adjusts the rest at the
 lowest cost: how much to withdraw from or inject into storage, how much
 peaking gas to call, how much surplus gas to resell, and how much demand goes
-unserved. `solve_supply_plan` handles both cases:
+unserved. With flood risk a storm may also take capacity away from one month on,
+and until that month the adjustments are the same whether or not it comes.
+The weather is different: the adjustments of every month see the whole weather
+year, the usual simplification of a two-stage program, which makes every plan
+look cheaper than it could be run. `solve_supply_plan` handles both cases:
 
 * many demand scenarios and free commitments: the plan that minimises
   expected cost,
@@ -107,6 +111,9 @@ class SupplyAssumptions:
     # Storms that may or may not happen, known only after the commitments are made. Each replaces the three
     # capacities above in the recourse; their probabilities sum to 1. Empty means no flood risk.
     surge_states: tuple[SurgeSupply, ...] = ()
+    # The plan month (0 for the first) from which it is known which surge state happened: the storm month.
+    # Needed when more than one state can happen.
+    surge_known_month: int | None = None
 
     def __post_init__(self) -> None:
         for name, available, contracted in (
@@ -118,6 +125,8 @@ class SupplyAssumptions:
         total = sum(state.probability for state in self.surge_states)
         if self.surge_states and abs(total - 1.0) > 1e-9:
             raise ValueError(f"Surge state probabilities must sum to 1, got {total}")
+        if len(self.states()) > 1 and self.surge_known_month is None:
+            raise ValueError("Several possible surge states need surge_known_month")
 
     def states(self) -> tuple[SurgeSupply, ...]:
         """The surge states that can happen; without flood risk, the one state these capacities describe."""
@@ -360,6 +369,22 @@ def _group_by_capacity(states: tuple[SurgeSupply, ...], n_months: int) -> list[l
     return list(groups.values())
 
 
+def _decide_alike_until_surge_is_known(
+    solver: pywraplp.Solver, blocks: list[list], known_month: int | None
+) -> None:
+    """Make each weather year's adjustments before `known_month` the same in every surge state.
+
+    Nothing tells the states apart until then, so a plan cannot act on which one is coming.
+    `blocks` holds, for each group of surge states, one (variables, cost) pair per weather year.
+    """
+    reference_block, *other_blocks = blocks
+    for block in other_blocks:
+        for (reference, _), (variables, _) in zip(reference_block, block, strict=True):
+            for decision in fields(_RecourseVariables):
+                for month in range(known_month):
+                    solver.Add(getattr(variables, decision.name)[month] == getattr(reference, decision.name)[month])
+
+
 def _weighted_mean(weighted: list[tuple[float, Outcome]]) -> Outcome:
     """The expected outcome of one demand path over the surge states, as (probability, outcome) pairs."""
     if len(weighted) == 1:
@@ -391,7 +416,8 @@ def solve_supply_plan(
     """Minimise expected cost over the scenarios, optionally with commitments fixed.
 
     Each demand scenario is crossed with every surge state of the assumptions, weighted by its probability.
-    The commitments are shared by all of them.
+    The commitments are shared by all of them. The adjustments made before `surge_known_month` are shared by
+    the surge states of the same demand scenario, with fixed commitments too.
 
     With a time limit the solver returns its best plan when time runs out, and the
     result's `relative_gap` says how far from optimal that plan may be.
@@ -450,6 +476,8 @@ def solve_supply_plan(
             _add_recourse(solver, demand, prices, state_assumptions, nominations, peaking_active, pipeline_limit)
             for demand in demand_scenarios
         ])
+
+    _decide_alike_until_surge_is_known(solver, blocks, assumptions.surge_known_month)
 
     probabilities = [sum(state.probability for state in group) for group in groups]
     expected_recourse = sum(

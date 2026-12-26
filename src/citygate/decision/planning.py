@@ -18,6 +18,7 @@ Runs fitted to different weather windows are judged on different years, so each 
 also costed on the default window (ScenarioSet.reference).
 
 With flood risk the scenarios are weather year x storm-surge state (see SupplyAssumptions.surge_states).
+Before the storm month a plan adjusts alike in every surge state, when costed on held-out years too.
 The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
 
@@ -108,8 +109,10 @@ def assumptions_from_terms(terms: SupplyTerms, capacity: Capacity) -> SupplyAssu
         )
         for state in capacity.surge_states
     )
+    surge_known_month = capacity.months.index(capacity.risk_month) if capacity.surge_states else None
     return SupplyAssumptions(
         surge_states=surge_states,
+        surge_known_month=surge_known_month,
         maintenance=overhaul_jobs(capacity, terms["pipeline_capacity_mmcf"]),
         pipeline_capacity=terms["pipeline_capacity_mmcf"] * capacity.pipeline,
         storage_capacity=terms["storage_capacity_mmcf"] * capacity.storage,

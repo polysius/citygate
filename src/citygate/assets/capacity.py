@@ -130,7 +130,9 @@ def build_capacity(
             SurgeCapacity(state.surge_m, state.probability, capacity_with(_without_sites(outages, protected)))
             for state, outages in zip(flood.surge_states, state_outages, strict=True)
         )
-        return replace(certain, surge_states=surge_states, without_flood=capacity_with({}))
+        return replace(
+            certain, surge_states=surge_states, risk_month=flood.risk_month, without_flood=capacity_with({})
+        )
 
     base = capacity_protecting(frozenset())
     if not flood.surge_states:

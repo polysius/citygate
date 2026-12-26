@@ -336,7 +336,7 @@ def flooded_peaking_capacity() -> Capacity:
     share_left = np.ones(12)
     share_left[[JANUARY, JANUARY + 1]] = 0.2
     states = (SurgeCapacity(0.0, 0.9, dry), SurgeCapacity(3.0, 0.1, capacity(peaking=share_left)))
-    at_risk = replace(dry, surge_states=states, without_flood=dry)
+    at_risk = replace(dry, surge_states=states, risk_month=MONTHS[JANUARY], without_flood=dry)
     protected = replace(at_risk, surge_states=(states[0], SurgeCapacity(3.0, 0.1, dry)))
     protections = (SiteProtection("LNG-A", "peaking", protected), SiteProtection(EVERY_SITE, None, protected))
     return replace(at_risk, protections=protections)
