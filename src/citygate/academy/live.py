@@ -15,6 +15,9 @@ import pandas as pd
 from citygate.academy.curriculum import ChoiceExercise, Exercise, LiveExercise, PlayableExercise
 from citygate.academy.random import hash_string, seeded_random, shuffled
 from citygate.core.warehouse import Warehouse
+from citygate.decision.capacity_bound import AT_BOUND_TOLERANCE, summarise_capacity_bound
+from citygate.report.fmt import served_percent
+from citygate.report.sections_plan import SERVICE_TARGET
 
 LiveGenerator = Callable[[Warehouse], ChoiceExercise | None]
 GENERATORS: dict[str, LiveGenerator] = {}
@@ -169,6 +172,31 @@ def surge_capacity_loss_chance(warehouse: Warehouse) -> ChoiceExercise | None:
     )
 
 
+@generator("worst_case_cause")
+def worst_case_cause(warehouse: Warehouse) -> ChoiceExercise | None:
+    surges = latest_run_rows(warehouse, "art_plan_surge_outcomes")
+    if surges is None:
+        return None
+    bound = summarise_capacity_bound(surges, SERVICE_TARGET)  # None for a run without the ceilings
+    lowest = float(surges["served_fraction"].min())
+    # With every case served in full there is no shortfall to explain.
+    if bound is None or lowest >= 1 - AT_BOUND_TOLERANCE:
+        return None
+    capacity = "A capacity limit: even ignoring cost, no commitment could raise the worst case"
+    planning = "A planning choice: in that case a different commitment could serve more"
+    correct, wrong = (capacity, planning) if bound.is_reached_by(lowest) else (planning, capacity)
+    served = served_percent(lowest, SERVICE_TARGET)
+    ceiling = served_percent(bound.lowest_served_fraction, SERVICE_TARGET)
+    return _question(
+        "worst_case_cause",
+        f"In the latest run, the optimised plan serves {served} of demand in its worst weather year and storm surge. "
+        "Going by the capacity ceiling the run stored, what holds it there?",
+        correct,
+        [wrong, "A rounding effect: the plan in fact serves all demand in every case"],
+        f"The lowest capacity ceiling of any weather year and surge is {ceiling}, against the plan's {served}.",
+    )
+
+
 @generator("moved_overhaul")
 def moved_overhaul(warehouse: Warehouse) -> ChoiceExercise | None:
     schedule = latest_run_rows(warehouse, "art_maintenance_schedule")
@@ -269,6 +297,33 @@ def backtest_winner(warehouse: Warehouse) -> ChoiceExercise | None:
         "Which forecast model has the lowest mean MASE in the latest backtest?",
         models[0], models[1:],
         f"{models[0]} averages a MASE of {mase.iloc[0]['mase']:.3f} across horizons, below every other model.",
+    )
+
+
+@generator("champion_month_ahead_bias")
+def champion_month_ahead_bias(warehouse: Warehouse) -> ChoiceExercise | None:
+    points = latest_run_rows(warehouse, "art_forecast_points")
+    backtest = latest_run_rows(warehouse, "art_forecast_backtest")
+    # Runs made before the score existed lack the column, or hold nulls where the warehouse added it later.
+    if points is None or backtest is None or "month_ahead_bias" not in backtest:
+        return None
+    champion = str(points["model"].iloc[0])
+    scores = backtest[backtest["model"] == champion].dropna(subset=["month_ahead_bias", "month_ahead_mape"])
+    if scores.empty:
+        return None
+    # The month-ahead scores are per model, repeated on every horizon's row.
+    bias = float(scores["month_ahead_bias"].iloc[0])
+    if round(bias, 3) == 0:  # shows as 0.0%, so neither direction is a fair answer
+        return None
+    high, low = "It forecasts months too high", "It forecasts months too low"
+    correct, wrong = (high, low) if bias > 0 else (low, high)
+    return _question(
+        "champion_month_ahead_bias",
+        f"In the latest backtest, which way does the champion, {champion}, lean when it forecasts a month ahead?",
+        correct,
+        [wrong, "Neither: its high and low months cancel out"],
+        f"Its month-ahead bias is {bias:+.1%}, where positive means too high. "
+        f"Its MAPE, {scores['month_ahead_mape'].iloc[0]:.1%}, gives the size of a typical miss without the direction.",
     )
 
 

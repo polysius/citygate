@@ -62,6 +62,17 @@ def add_run(
         "peaking_lost": [0.0, 0.0, 0.6, 0.6],  # the 1 m surge takes nothing
         "storage_lost": 0.0,
     })
+    tables["art_forecast_points"] = pd.DataFrame({"model": [model, model], "horizon": [1, 2]})
+    tables["art_forecast_backtest"] = tables["art_forecast_backtest"].assign(
+        month_ahead_mape=0.08, month_ahead_bias=0.02 if model == "gbm" else -0.03
+    )
+    # The newest run's worst case (97%) sits at the lowest ceiling; the older one's is below it.
+    tables["art_plan_surge_outcomes"] = pd.DataFrame({
+        "served_fraction": [1.0, 0.97],
+        "capacity_bound_served_fraction": [1.0, 0.97 if model == "gbm" else 0.99],
+        "capacity_bound_unserved_mmcf": [0.0, 300.0 if model == "gbm" else 100.0],
+        "capacity_bound_limits": ["", "pipeline, peaking"],
+    })
     for name, frame in tables.items():
         warehouse.append(name, frame.assign(run_id=run_id))
 
@@ -90,6 +101,8 @@ def test_each_generator_answers_from_the_latest_run(world):
         "top_ranked_offer": "O3",
         "moved_overhaul": "January 2027",
         "surge_capacity_loss_chance": "4.0%",
+        "worst_case_cause": "A capacity limit: even ignoring cost, no commitment could raise the worst case",
+        "champion_month_ahead_bias": "It forecasts months too high",
     }
     assert set(expected) == set(GENERATORS)
     for name, answer in expected.items():
@@ -104,6 +117,8 @@ def test_the_older_runs_answers_are_never_used(world):
     for name, generator in GENERATORS.items():
         if name in ("moved_overhaul", "surge_capacity_loss_chance"):
             continue  # both runs share one window of months and one set of surge states
+        if name in ("worst_case_cause", "champion_month_ahead_bias"):
+            continue  # each offers both directions as options, so only the right answer tells the runs apart
         question = generator(world)
         assert right_answer(question) not in old_only
         assert not old_only & set(question.options) - {"rule of thumb"}
@@ -278,3 +293,35 @@ def test_the_surge_question_tells_losing_capacity_from_having_a_surge(world):
 def test_a_loss_that_is_impossible_or_certain_makes_no_surge_question(world, lost):
     world.execute("UPDATE art_capacity_surge_states SET peaking_lost = ?", [lost])
     assert GENERATORS["surge_capacity_loss_chance"](world) is None
+
+
+def test_a_worst_case_below_the_ceiling_is_a_planning_choice(world):
+    world.execute("UPDATE art_plan_surge_outcomes SET capacity_bound_served_fraction = 0.99 WHERE run_id = ?", [NEW])
+    assert right_answer(GENERATORS["worst_case_cause"](world)).startswith("A planning choice")
+
+
+def test_a_worst_case_served_in_full_makes_no_cause_question(world):
+    world.execute("UPDATE art_plan_surge_outcomes SET served_fraction = 1.0 WHERE run_id = ?", [NEW])
+    assert GENERATORS["worst_case_cause"](world) is None
+
+
+@pytest.mark.parametrize(
+    ("generator", "table", "column"),
+    [
+        ("worst_case_cause", "art_plan_surge_outcomes", "capacity_bound_served_fraction"),
+        ("champion_month_ahead_bias", "art_forecast_backtest", "month_ahead_bias"),
+    ],
+)
+def test_a_run_from_before_a_score_existed_makes_no_question(world, generator, table, column):
+    # The warehouse leaves nulls in rows written before a column was added.
+    world.execute(f"UPDATE {table} SET {column} = NULL WHERE run_id = ?", [NEW])
+    assert GENERATORS[generator](world) is None
+    world.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    assert GENERATORS[generator](world) is None
+
+
+def test_the_bias_question_follows_the_champion_and_needs_a_visible_lean(world):
+    world.execute("UPDATE art_forecast_backtest SET month_ahead_bias = -0.02 WHERE model = 'gbm'")
+    assert right_answer(GENERATORS["champion_month_ahead_bias"](world)) == "It forecasts months too low"
+    world.execute("UPDATE art_forecast_backtest SET month_ahead_bias = 0.0001")
+    assert GENERATORS["champion_month_ahead_bias"](world) is None
