@@ -115,6 +115,10 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Changed:** pins can carry artifacts, and the run records lineage from the artifacts each node reads.
   The surge is a 12.4 hour storm tide, so water has to travel inland, and the bed has Manning friction. A
   `flow.fail` node ends a run that fails its quality gate as failed.
+- **Flood risk:** the base plan weighs surge states with assumed probabilities, and each scenario is a weather
+  year under one state. `flood_risk_scale` multiplies the chance of each surge. The plan stores what the risk
+  adds to expected cost. On seed 7 that premium moves no first-stage commitment, even when a 3 m surge is
+  certain, because only LNG-A floods and peaking stays worth contracting.
 - **Left out:** the Vulkan renderer, the ImGui graph editor, physics, crowds, animation, characters,
   materials and every game node.
 

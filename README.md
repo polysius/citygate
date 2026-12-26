@@ -11,12 +11,13 @@ One run of the twin does the following:
 2. It forecasts daily send-out and turns 30 historical weather years into demand scenarios.
 3. It reads the contracted pipeline, storage and peaking terms out of the filed supply plan, with the page
    each term came from.
-4. It scores turbine wear, searches inspection photos for defects, and floods the coast with a storm surge.
+4. It scores turbine wear, searches inspection photos for defects, and floods the coast with storm surges.
    Repairs, alerts and flooding remove capacity in the months they happen. A worn turbine also needs an
    overhaul, and the plan chooses its month.
 5. It recommends efficiency offers to customers. Only the enrolments that showing an offer causes remove
    residential demand. They are measured against a holdout of 1 customer in 5 who is never shown an offer.
-6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief. Each claim in the
+6. It solves a mixed-integer supply plan over every pair of weather year and storm-surge state, then writes
+   an HTML brief. Each claim in the
    brief stores its SQL and its value, and a slow test runs every query again. Some claims recompute their
    value from lower-level rows. Others read back a stored row. The brief's "Turbine maintenance" section
    shows the month chosen for each overhaul and what choosing it is worth.
@@ -47,7 +48,8 @@ uv run citygate run --set temperature_shift_f=-3
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `storm_surge_m` | 0 | Storm surge at the coast in metres |
+| `storm_surge_m` | 0 | A storm surge that is certain to happen, in metres at the coast; 0 leaves it to chance |
+| `flood_risk_scale` | 1 | Multiplier on the chance of each surge state; 0 means no flood risk. Ignored when `storm_surge_m` is set |
 | `storm_month_index` | 4 | Plan month the storm hits; 0 is September, 4 is January |
 | `uptake_scale` | 1 | Multiplier on the enrolments the programs cause; 0 turns the programs off |
 | `temperature_shift_f` | 0 | Degrees F added to every weather year; negative is colder |
@@ -93,7 +95,7 @@ uv run citygate graph palette
 | `docs.supply_terms` | `SupplyTerms` | Contracted capacities, fees and penalties, each cited to a page |
 | `assets.health` | `AssetHealth` | Which compressor turbines need an overhaul or raise an anomaly alert |
 | `vision.inspect` | `InspectionFindings` | Repair outages for assets whose photos show a defect |
-| `hazard.flood` | `FloodImpact` | Outages at sites the storm surge floods |
+| `hazard.flood` | `FloodImpact` | Outages at sites each storm-surge state floods |
 | `assets.capacity` | `Capacity` | Monthly availability, and the window for each overhaul that can still move |
 | `decision.plan` | `SupplyPlan` | Monthly nominations, peaking contracts and the month of each overhaul |
 
@@ -104,6 +106,21 @@ the usual overhaul dates. Each strategy is also costed on weather years it was n
 moves. Without the programs the plan costs more. A 3 m surge cuts January peaking. The plan obeys the
 pipeline capacity read from the filing. It moves a winter overhaul to a cheaper month, and a turbine closer
 to failure gets its overhaul sooner.
+
+## Flood risk
+
+The plan does not know whether a storm will come, so it weighs four surge states: no damaging surge (0.86),
+1 m (0.10), 2 m (0.03) and 3 m (0.01). These probabilities are an assumption of the twin, not a measured
+return-level curve. Each scenario is one weather year under one surge state.
+
+The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no
+storm could happen. On seed 7 it is about $0.41M. It moves no decision. Nominations, peaking months and
+overhaul months stay the same, even under a certain 3 m surge (`storm_surge_m=3`), because only the
+coastal plant LNG-A floods and peaking is still worth contracting. A plan can price a risk without
+changing any decision, and that is a finding.
+
+The console's Plan tab shows each surge state beside the premium. `GET /plan` returns both, `citygate ask`
+can answer what flood risk adds, and the Academy's supply section teaches it.
 
 ## Results
 
