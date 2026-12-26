@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from citygate.decision.optimisation import SupplyAssumptions, SurgeSupply, solve_supply_plan
+from citygate.decision.planning import flood_free_commitments
 
 PRICES = np.array([6.0, 6.5, 8.0, 10.0, 12.0, 11.0, 8.0, 6.0, 5.5, 5.5, 5.5, 6.0])
 NORMAL_DEMAND = np.array(
@@ -85,3 +86,12 @@ def test_likely_enough_flood_risk_changes_what_is_contracted():
     # Standby is no longer worth paying for a plant that will almost surely be under water.
     assert dry.peaking_active[JANUARY]
     assert not risky.peaking_active[JANUARY]
+
+
+def test_the_plan_stores_what_it_would_have_committed_to_without_flood_risk():
+    dry = solve_supply_plan(DEMAND, PRICES, DRY)
+
+    by_month = flood_free_commitments(12, dry.commitments)
+
+    assert list(by_month["nomination_without_flood_mmcf"]) == pytest.approx(list(dry.commitments.nominations))
+    assert bool(by_month["peaking_active_without_flood"][JANUARY])

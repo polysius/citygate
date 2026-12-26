@@ -164,7 +164,8 @@ def held_out_outcomes(
     assumptions: SupplyAssumptions,
     time_limit_seconds: float | None = None,
 ) -> dict[str, list[Outcome]]:
-    """Each strategy's outcome in every weather year, under commitments made without that year.
+    """Each strategy's outcome in every weather year, in the order of `demand`, under commitments made without
+    that year.
 
     The folds share `time_limit_seconds`. Returns nothing when there is only one year.
     """
@@ -180,7 +181,9 @@ def held_out_outcomes(
         for name, plan in fitted.items():
             # The usual-date overhauls are part of the commitments, so the full assumptions score them too.
             scored = solve_supply_plan(demand[held_out], prices, assumptions, fixed=plan.commitments)
-            outcomes.setdefault(name + OUT_OF_SAMPLE_SUFFIX, []).extend(scored.outcomes)
+            by_year = outcomes.setdefault(name + OUT_OF_SAMPLE_SUFFIX, [None] * n_years)
+            for year_index, outcome in zip(np.flatnonzero(held_out), scored.outcomes, strict=True):
+                by_year[year_index] = outcome
     return outcomes
 
 
@@ -197,7 +200,8 @@ def build_supply_plan(
     """Fill every SupplyPlan column from the strategies fitted to all scenarios.
 
     `held_out` adds one row per strategy to the comparison, in the order given.
-    `without_flood` holds the in-sample strategies fitted as if no storm could happen.
+    `without_flood` holds the in-sample strategies fitted as if no storm could happen; without it the
+    flood-free commitments and premiums are left blank.
     """
     n_months = len(scenarios.months)
     optimised = fitted[OPTIMISED]
@@ -211,6 +215,8 @@ def build_supply_plan(
         "storage_cap_mmcf": assumptions.monthly(assumptions.storage_capacity, n_months),
         "citygate_price": prices,
     })
+    flood_free = (without_flood or {}).get(OPTIMISED)
+    by_month = by_month.join(flood_free_commitments(n_months, flood_free.commitments if flood_free else None))
     outcomes = pd.DataFrame([
         {
             "scenario": s,
@@ -239,6 +245,7 @@ def build_supply_plan(
         by_month=by_month,
         outcomes=outcomes,
         strategies=strategies,
+        strategy_outcomes=strategy_outcome_table(scenarios.weather_years, compared),
         expected_cost_musd=optimised.expected_cost_musd,
         served_fraction=float(outcomes["served_fraction"].mean()),
         maintenance=maintenance,
@@ -253,6 +260,31 @@ def _add_risk_premium(strategies: pd.DataFrame, without_flood: dict[str, SolvedP
     ).astype(float)
     strategies["expected_cost_without_flood_risk_musd"] = flood_free_cost
     strategies["flood_risk_premium_musd"] = strategies["expected_cost_musd"] - flood_free_cost
+
+
+def flood_free_commitments(n_months: int, commitments: Commitments | None) -> pd.DataFrame:
+    """The monthly commitments of the plan fitted with no storm possible, blank when there is no such fit."""
+    return pd.DataFrame({
+        "nomination_without_flood_mmcf": np.full(n_months, np.nan) if commitments is None
+        else commitments.nominations,
+        "peaking_active_without_flood": [None] * n_months if commitments is None
+        else commitments.peaking_active,
+    })
+
+
+def strategy_outcome_table(weather_years: tuple[int, ...], compared: dict[str, list[Outcome]]) -> pd.DataFrame:
+    """One row per strategy and weather year, from outcomes listed in the order of the weather years."""
+    return pd.DataFrame([
+        {
+            "strategy": name,
+            "weather_year": year,
+            "total_cost_musd": o.total_cost_musd,
+            "unserved_mmcf": o.unserved_mmcf,
+            "served_fraction": o.served_fraction,
+        }
+        for name, outcomes in compared.items()
+        for year, o in zip(weather_years, outcomes, strict=True)
+    ])
 
 
 def surge_outcome_table(weather_years: tuple[int, ...], plan: SolvedPlan) -> pd.DataFrame:
@@ -315,7 +347,12 @@ def plan_supply(
     without_flood = fit_without_flood(
         demand, scenarios.months, prices, terms, capacity, fitted, time_limit_seconds
     )
-    schedule = maintenance_schedule(capacity, assumptions.maintenance, fitted[OPTIMISED].commitments.overhauls)
+    schedule = maintenance_schedule(
+        capacity,
+        assumptions.maintenance,
+        fitted[OPTIMISED].commitments.overhauls,
+        without_flood[OPTIMISED].commitments.overhauls,
+    )
     return build_supply_plan(
         scenarios, demand, prices, assumptions, fitted, held_out, schedule, without_flood
     )

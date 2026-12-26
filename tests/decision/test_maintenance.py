@@ -249,3 +249,58 @@ def test_commitments_that_leave_an_overhaul_unscheduled_are_rejected():
 
     with pytest.raises(ValueError, match="CS-N-1"):
         solve_supply_plan(np.array([40.0, 40.0]), np.array([10.0, 10.0]), assumptions, fixed=unscheduled)
+
+
+# --- what the schedule says about the usual date --------------------------------------------------
+
+
+def test_bringing_an_overhaul_forward_within_its_usual_month_counts_as_moving_it(gas_monthly):
+    # Usually started on 26 December, so 15 of its days fall in January.
+    late_december = job(earliest_month=DECEMBER, latest_month=DECEMBER, rule_start_day=sum(MONTH_DAYS[:3]) + 25)
+
+    plan = plan_with(gas_monthly, capacity(late_december))
+
+    scheduled = plan.maintenance.iloc[0]
+    assert scheduled["chosen_month"] == scheduled["rule_month"] == MONTHS[DECEMBER]
+    assert scheduled["rule_start_date"] == date(2026, 12, 26)
+    assert not scheduled["kept_usual_date"]
+    assert cost_of(plan, OPTIMISED) < cost_of(plan, OPTIMISED_FIXED_MAINTENANCE)
+
+
+def test_an_overhaul_left_on_its_usual_date_is_stored_as_kept(gas_monthly):
+    late_july = job(latest_month=10, rule_start_day=sum(MONTH_DAYS[:10]) + 19)
+
+    plan = plan_with(gas_monthly, capacity(late_july))
+
+    assert plan.maintenance["kept_usual_date"].tolist() == [True]
+
+
+def test_a_usual_date_that_fits_inside_its_month_is_the_same_as_choosing_that_month(gas_monthly):
+    plan = plan_with(gas_monthly, capacity(job(earliest_month=JANUARY)))
+
+    assert plan.maintenance["kept_usual_date"].tolist() == [True]
+
+
+# --- outcomes of every strategy -------------------------------------------------------------------
+
+
+def test_every_strategy_stores_one_outcome_per_weather_year_that_gives_its_summary(gas_monthly):
+    plan = plan_with(gas_monthly, capacity(job()))
+
+    stored = plan.tables()["art_plan_strategy_outcomes"]
+    years = list(scenario_set(n=12).weather_years)
+    assert set(stored["strategy"]) == set(plan.strategies["strategy"])
+    for row in plan.strategies.itertuples():
+        outcomes = stored[stored["strategy"] == row.strategy]
+        assert outcomes["weather_year"].tolist() == years
+        assert outcomes["total_cost_musd"].mean() == pytest.approx(row.expected_cost_musd)
+        assert outcomes["served_fraction"].mean() == pytest.approx(row.served_fraction)
+
+
+def test_a_held_out_outcome_is_stored_under_the_year_that_was_held_out(gas_monthly):
+    plan = plan_with(gas_monthly, capacity(job()))
+
+    stored = plan.strategy_outcomes.set_index(["strategy", "weather_year"])["unserved_mmcf"]
+    # A colder year leaves more demand unserved, and keeps doing so when it is the one held out.
+    hardest = plan.outcomes.set_index("weather_year")["unserved_mmcf"].idxmax()
+    assert stored[OPTIMISED_OUT_OF_SAMPLE].idxmax() == hardest

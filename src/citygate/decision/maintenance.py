@@ -15,7 +15,7 @@ Assumptions
 from bisect import bisect_right
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from itertools import accumulate
 
 import numpy as np
@@ -33,6 +33,7 @@ class Overhaul:
     asset_id: str
     start_month: int
     lost_mmcf: np.ndarray
+    on_usual_dates: bool = False  # works the same days as the usual date would
 
 
 @dataclass(frozen=True, eq=False)
@@ -82,12 +83,15 @@ def overhaul_jobs(capacity: Capacity, contracted_pipeline_mmcf: float) -> tuple[
 def _overhaul_job(job, capacity: Capacity, plan_days: _PlanDays, contracted_pipeline_mmcf: float) -> OverhaulJob:
     still_up = 1 - _down_share_by_month(capacity, job.asset_id)
 
+    usual_month = plan_days.month_of(job.rule_start_day)
+    usual_days = plan_days.from_day(job.rule_start_day, job.duration_days)
+
     def overhaul(start_month: int, work_days: np.ndarray) -> Overhaul:
         down_share = np.minimum(work_days / plan_days.lengths, still_up)
-        return Overhaul(job.asset_id, start_month, contracted_pipeline_mmcf * job.share * down_share)
+        lost_mmcf = contracted_pipeline_mmcf * job.share * down_share
+        return Overhaul(job.asset_id, start_month, lost_mmcf, np.array_equal(work_days, usual_days))
 
-    usual_month = plan_days.month_of(job.rule_start_day)
-    usual = overhaul(usual_month, plan_days.from_day(job.rule_start_day, job.duration_days))
+    usual = overhaul(usual_month, usual_days)
     choices = [
         overhaul(month, plan_days.inside_one_month(month, job.duration_days))
         for month in range(job.earliest_month, job.latest_month + 1)
@@ -105,15 +109,22 @@ def _down_share_by_month(capacity: Capacity, asset_id: str) -> np.ndarray:
 
 
 def maintenance_schedule(
-    capacity: Capacity, jobs: tuple[OverhaulJob, ...], chosen: tuple[Overhaul, ...]
+    capacity: Capacity,
+    jobs: tuple[OverhaulJob, ...],
+    chosen: tuple[Overhaul, ...],
+    chosen_without_flood: tuple[Overhaul, ...],
 ) -> pd.DataFrame:
-    """Each job's chosen month beside its window and usual month, for the SupplyPlan."""
+    """Each job's chosen timing beside its window and usual date, for the SupplyPlan."""
     months = capacity.months
     rows = [
         (
             job.asset_id, months[job.earliest_month], months[job.latest_month],
             months[planned.usual.start_month], months[overhaul.start_month], job.share,
+            months[0] + timedelta(days=int(job.rule_start_day)), overhaul.on_usual_dates,
+            months[flood_free.start_month], flood_free.on_usual_dates,
         )
-        for job, planned, overhaul in zip(capacity.maintenance.itertuples(), jobs, chosen, strict=True)
+        for job, planned, overhaul, flood_free in zip(
+            capacity.maintenance.itertuples(), jobs, chosen, chosen_without_flood, strict=True
+        )
     ]
     return pd.DataFrame(rows, columns=list(SupplyPlan.MAINTENANCE_COLUMNS))
