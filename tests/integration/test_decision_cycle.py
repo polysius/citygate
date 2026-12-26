@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from citygate.core.contracts import Artifact, SupplyPlan
+from citygate.core.contracts import Artifact, Capacity, FloodImpact, SupplyPlan
 from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
@@ -129,6 +129,66 @@ def test_a_storm_surge_takes_out_the_estuary_plant_and_moves_the_plan(baseline):
     calm = baseline.artifact("SupplyPlan")
     assert stormy.by_month["peaking_cap_mmcf"].iloc[4] < calm.by_month["peaking_cap_mmcf"].iloc[4]
     assert stormy.expected_cost_musd >= calm.expected_cost_musd
+
+
+def _capacity_from(baseline: Baseline, flood: FloodImpact) -> Capacity:
+    return baseline.rerun(
+        "assets.capacity",
+        health=baseline.artifact("AssetHealth"), findings=baseline.artifact("InspectionFindings"), flood=flood,
+    )["capacity"]
+
+
+def _flood_risk(baseline: Baseline, scale: float) -> FloodImpact:
+    return baseline.rerun("hazard.flood", surge_m=0.0, storm_month_index=4, flood_risk_scale=scale)["flood"]
+
+
+def test_the_base_plan_prices_the_flood_risk_of_every_surge_state(baseline):
+    plan = baseline.artifact("SupplyPlan")
+    optimised = plan.strategies.set_index("strategy").loc["optimised"]
+    assert optimised["flood_risk_premium_musd"] > 0
+    assert optimised["expected_cost_musd"] == pytest.approx(
+        optimised["expected_cost_without_flood_risk_musd"] + optimised["flood_risk_premium_musd"]
+    )
+    assert plan.outcomes["total_cost_musd"].mean() == pytest.approx(plan.expected_cost_musd)
+    by_state = plan.surge_outcomes.groupby("surge_m")["probability"].first()
+    assert list(by_state.index) == [0.0, 1.0, 2.0, 3.0]
+    assert by_state.sum() == pytest.approx(1.0)
+
+    losses = baseline.warehouse.query(
+        "SELECT surge_m, max(peaking_lost) AS peaking_lost FROM art_capacity_surge_states "
+        "WHERE run_id = ? GROUP BY surge_m ORDER BY surge_m", [baseline.run.run_id]
+    ).set_index("surge_m")["peaking_lost"]
+    assert losses[0.0] == 0 and losses[3.0] > 0
+
+
+def test_without_flood_risk_the_plan_is_the_one_with_no_hazard_at_all(baseline):
+    capacity = _capacity_from(baseline, _flood_risk(baseline, 0.0))
+    no_risk = _plan_with(baseline, capacity=capacity)
+    no_hazard = _plan_with(baseline, capacity=replace(capacity, surge_states=(), without_flood=None))
+
+    assert no_risk.expected_cost_musd == pytest.approx(no_hazard.expected_cost_musd, abs=1e-3)
+    assert no_risk.nominations_mmcf == pytest.approx(no_hazard.nominations_mmcf, abs=1.0)
+    assert list(no_risk.by_month["peaking_active"]) == list(no_hazard.by_month["peaking_active"])
+    assert list(no_risk.maintenance["chosen_month"]) == list(no_hazard.maintenance["chosen_month"])
+    assert no_risk.strategies.set_index("strategy").loc["optimised", "flood_risk_premium_musd"] == 0
+    assert baseline.artifact("SupplyPlan").expected_cost_musd >= no_risk.expected_cost_musd
+
+
+def test_likely_enough_surges_on_low_lying_peaking_plants_drop_a_peaking_contract(baseline):
+    """What if both LNG plants stood on the estuary's low ground? Only LNG-A does in this territory, and
+    losing it alone leaves enough peaking to be worth its standby fee."""
+    def contracted_months(scale: float) -> int:
+        flood = _flood_risk(baseline, scale)
+        flooded_states = tuple(
+            state if state.surge_m == 0 else replace(state, frame=state.frame.assign(
+                max_depth_m=state.frame["asset_id"].map({"LNG-A": 1.5, "LNG-B": 1.5}).fillna(0.0)
+            ))
+            for state in flood.surge_states
+        )
+        capacity = _capacity_from(baseline, replace(flood, surge_states=flooded_states))
+        return int(_plan_with(baseline, capacity=capacity).by_month["peaking_active"].sum())
+
+    assert contracted_months(7.0) < contracted_months(0.0)
 
 
 def test_the_filed_pipeline_capacity_is_the_one_the_plan_obeys(baseline):
