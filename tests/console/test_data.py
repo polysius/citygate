@@ -72,3 +72,21 @@ def test_load_run_gathers_every_table_the_console_shows(small_settings):
     assert view.health["is_alert"].tolist() == [True, False]
     assert view.flood["max_depth_m"].tolist() == [1.5, 0.0]
     assert view.findings.loc[view.findings["asset_id"] == "CS-A", "photos"].iloc[0] == 2
+
+
+def test_surge_states_give_the_worst_months_loss_and_the_plans_cost_in_each(small_settings):
+    with Warehouse(small_settings.warehouse_path, read_only=True) as warehouse:
+        states = data.surge_states(warehouse, NEW)
+    assert states["surge_m"].tolist() == [0.0, 3.0]
+    assert states["probability"].tolist() == [0.9, 0.1]
+    assert states["peaking_lost"].tolist() == [0.0, 0.6]
+    assert states["expected_cost_musd"].tolist() == [18.0, 30.0]
+
+
+def test_strategies_of_a_run_from_before_flood_risk_read_with_no_premium():
+    with Warehouse() as warehouse:
+        old = {"run_id": ["r"], "strategy": ["optimised"], "expected_cost_musd": [1.0], "served_fraction": [1.0]}
+        warehouse.replace("art_plan_strategies", pd.DataFrame(old))
+        strategies = data.strategies(warehouse, "r")
+        assert data.flood_risk_premium_musd(strategies) is None
+        assert data.surge_states(warehouse, "r").empty

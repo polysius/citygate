@@ -63,8 +63,23 @@ def test_plan_lists_months_peaking_months_strategies_and_program_reduction(clien
     plan = client.get("/plan").json()
     assert [m["month"] for m in plan["months"]] == ["2027-01-01", "2027-02-01", "2027-03-01"]
     assert plan["peaking_months"] == ["2027-02-01"]
-    assert [s["strategy"] for s in plan["strategies"]] == ["stochastic", "deterministic"]
+    assert [s["strategy"] for s in plan["strategies"]] == ["optimised", "rule_of_thumb"]
     assert plan["program_reduction_mmcf"] == 12.0  # (1 + 2 + 3) * 2 for the latest run
+
+
+def test_plan_prices_flood_risk_and_lists_the_surge_states(client):
+    plan = client.get("/plan").json()
+    assert plan["flood_risk_premium_musd"] == 0.5
+    assert plan["strategies"][0]["expected_cost_without_flood_risk_musd"] == 19.5
+    assert plan["surge_states"][1] == {
+        "surge_m": 3.0,
+        "probability": 0.1,
+        "pipeline_lost": 0.0,
+        "peaking_lost": 0.6,
+        "storage_lost": 0.0,
+        "expected_cost_musd": 30.0,
+        "served_fraction": 0.98,
+    }
 
 
 def test_plan_lists_the_month_chosen_for_each_overhaul(client):

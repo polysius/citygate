@@ -134,15 +134,20 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
     @app.get("/plan", response_model=models.PlanResponse)
     def plan(scope: Scope) -> models.PlanResponse:
         months = records(data.plan_by_month(scope.warehouse, scope.run_id))
+        strategies = data.strategies(scope.warehouse, scope.run_id)
         return models.PlanResponse(
             run_id=scope.run_id,
             months=[models.PlanMonth(**month) for month in months],
             peaking_months=[month["month"] for month in months if month["peaking_active"]],
-            strategies=[models.Strategy(**s) for s in records(data.strategies(scope.warehouse, scope.run_id))],
+            strategies=[models.Strategy(**s) for s in records(strategies)],
             maintenance=[
                 models.Overhaul(**job) for job in records(data.maintenance_schedule(scope.warehouse, scope.run_id))
             ],
             program_reduction_mmcf=data.program_reduction_mmcf(scope.warehouse, scope.run_id),
+            flood_risk_premium_musd=data.flood_risk_premium_musd(strategies),
+            surge_states=[
+                models.SurgeState(**s) for s in records(data.surge_states(scope.warehouse, scope.run_id))
+            ],
         )
 
     @app.get("/capacity", response_model=models.CapacityResponse)
