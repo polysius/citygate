@@ -102,6 +102,10 @@ uv run citygate graph palette
 The plan is compared with a rule of thumb and, when an overhaul can move, with the same optimiser held to
 the usual overhaul dates. Each strategy is also costed on weather years it was not fitted to.
 
+What choosing the overhaul months saves is a gross figure. The optimiser sets no limit on how many overhauls
+share a month, so it assumes enough crews. It also charges nothing for bringing an overhaul forward, though an
+earlier overhaul brings the next one forward too.
+
 `tests/integration` proves each link. Each test changes one upstream artifact and asserts that the plan
 moves. Without the programs the plan costs more. A 3 m surge cuts January peaking. The plan obeys the
 pipeline capacity read from the filing. It moves a winter overhaul to a cheaper month, and a turbine closer
