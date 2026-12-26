@@ -13,7 +13,7 @@ PLAN_TIME_LIMIT_SECONDS = 25.0
 
 
 def _run_plan(ctx) -> None:
-    ctx.input("lakehouse")  # orders the run after the build and records lineage
+    ctx.input("lakehouse")  # records lineage and fails if the build has not run; exec wires order the run
     gas_monthly = ctx.run.warehouse.query("SELECT month, citygate_price FROM fct_gas_monthly ORDER BY month")
     plan = plan_supply(
         scenarios=ctx.input("scenarios"),

@@ -20,7 +20,7 @@ from tests.agent.fakes import ScriptedLLM
 from tests.agent.world import add_run
 
 QUESTIONS = load_questions()
-LATEST_RUN_FILTER = "run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)"
+LATEST_RUN_FILTER = "run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)"
 
 
 def offline_agent(warehouse):

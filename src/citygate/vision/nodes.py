@@ -49,7 +49,7 @@ def inspect_photos(
 
 
 def _run(ctx) -> None:
-    ctx.input("lakehouse")  # orders the run after the gold build; the tables come from the warehouse
+    ctx.input("lakehouse")  # records lineage and fails if the build has not run; the tables come from the warehouse
     warehouse = ctx.run.warehouse
     inspections = warehouse.query("SELECT image_id, asset_id, taken_on, path FROM fct_inspections ORDER BY image_id")
     library = warehouse.query("SELECT image_id, label, path FROM dim_defect_library ORDER BY image_id")

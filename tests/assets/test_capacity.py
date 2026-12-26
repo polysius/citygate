@@ -263,25 +263,38 @@ def test_an_overhaul_due_in_the_first_two_weeks_still_lasts_twenty_one_days(
 # --- floods ----------------------------------------------------------------------------------------------
 
 
-def test_a_shallow_flood_takes_the_asset_out_for_twenty_days_from_the_start_of_the_storm_month(
+def test_a_flood_at_the_shallow_threshold_takes_the_asset_out_for_twenty_days_from_the_start_of_the_storm_month(
     assets, months, real_gold
 ):
     january = months[4]
 
-    result = compute(assets, months, real_gold, depths={"LNG-A": 0.5}, storm_month=january)
+    result = compute(assets, months, real_gold, depths={"LNG-A": 0.3}, storm_month=january)
 
     assert lost(result, "LNG-A").index.tolist() == [january]
     assert lost(result, "LNG-A")[january] == pytest.approx(20 / days_in(months, 4))
 
 
-def test_a_deep_flood_takes_the_asset_out_for_forty_five_days_into_the_next_month(assets, months, real_gold):
+def test_a_metre_of_water_takes_the_asset_out_for_forty_five_days_into_the_next_month(assets, months, real_gold):
     january = months[4]
 
-    result = compute(assets, months, real_gold, depths={"LNG-A": 1.4}, storm_month=january)
+    result = compute(assets, months, real_gold, depths={"LNG-A": 1.0}, storm_month=january)
 
     by_month = lost(result, "LNG-A")
     assert by_month[january] == pytest.approx(1.0)
     assert by_month[months[5]] == pytest.approx((45 - days_in(months, 4)) / days_in(months, 5))
+
+
+def test_deeper_water_never_shortens_the_outage_and_two_metres_more_lasts_longer(assets, months, real_gold):
+    def days_out(depth: float) -> float:
+        result = compute(assets, months, real_gold, depths={"LNG-A": depth}, storm_month=months[0])
+        return float((lost(result, "LNG-A") * [days_in(months, m) for m in range(len(lost(result, "LNG-A")))]).sum())
+
+    depths = [0.3, 0.6, 1.0, 1.1, 1.5, 2.0, 2.1, 3.0, 4.0]
+    outages = [days_out(d) for d in depths]
+
+    assert outages == sorted(outages)
+    assert days_out(2.1) > days_out(1.1)  # a 3 m surge leaves about 2.1 m at LNG-A, a 2 m surge about 1.1 m
+    assert days_out(4.0) == days_out(3.0)  # restoration time levels off
 
 
 def test_a_flood_below_the_threshold_does_nothing(assets, months, real_gold):
@@ -290,8 +303,8 @@ def test_a_flood_below_the_threshold_does_nothing(assets, months, real_gold):
     assert result.detail.empty
 
 
-def test_a_three_metre_surge_in_january_lowers_peaking_availability_in_january(assets, months, real_gold):
-    january = months[4]
+def test_a_three_metre_surge_in_january_takes_the_estuary_plant_out_through_february(assets, months, real_gold):
+    january, february = months[4], months[5]
     surge = FloodImpact(surge_m=3.0, storm_month=january, frame=flood_depths(assets, 3.0))
 
     calm = build_capacity(
@@ -300,9 +313,10 @@ def test_a_three_metre_surge_in_january_lowers_peaking_availability_in_january(a
     stormy = build_capacity(assets, months, make_health(real_gold), make_findings(), surge)
 
     assert calm.peaking[4] == 1.0
-    # LNG-A (60 percent of peaking capacity) is under more than a metre of water: out for 45 days.
+    # LNG-A (60 percent of peaking capacity) is under more than two metres of water: out for over 90 days.
     assert stormy.peaking[4] == pytest.approx(0.4)
-    assert stormy.peaking[5] == pytest.approx(1 - 0.6 * (45 - days_in(months, 4)) / days_in(months, 5))
+    assert stormy.peaking[5] == pytest.approx(0.4)
+    assert lost(stormy, "LNG-A")[february] == pytest.approx(1.0)
     assert np.array_equal(stormy.pipeline, calm.pipeline)
 
 

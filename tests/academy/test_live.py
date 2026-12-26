@@ -121,6 +121,23 @@ def test_an_empty_artifact_table_means_no_question(world):
     assert GENERATORS["top_ranked_offer"](world) is None
 
 
+def test_the_strategy_question_compares_out_of_sample_costs_when_the_run_has_them(world):
+    # In sample the optimised plan wins by construction; out of sample the rule of thumb wins here.
+    world.execute("DELETE FROM art_plan_strategies")
+    world.execute(
+        "INSERT INTO art_plan_strategies BY NAME SELECT * FROM (VALUES"
+        " ('run-new', 'optimised', 100.0), ('run-new', 'rule_of_thumb', 110.0),"
+        " ('run-new', 'optimised_out_of_sample', 112.0), ('run-new', 'rule_of_thumb_out_of_sample', 111.0))"
+        " AS t(run_id, strategy, expected_cost_musd)"
+    )
+
+    question = GENERATORS["cheapest_strategy"](world)
+
+    assert right_answer(question) == "rule_of_thumb"
+    assert sorted(question.options) == ["optimised", "rule_of_thumb"]
+    assert "not fitted to" in question.prompt
+
+
 def test_a_tie_for_first_means_no_question(world):
     world.execute("UPDATE art_supply_plan SET nomination_mmcf = 5000 WHERE run_id = ? AND month = ?", [NEW, MONTHS[7]])
     assert GENERATORS["peak_nomination_month"](world) is None

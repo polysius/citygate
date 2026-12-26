@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-LATEST_RUN = "(SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)"
+LATEST_RUN = "(SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)"
 
 
 @dataclass(frozen=True)

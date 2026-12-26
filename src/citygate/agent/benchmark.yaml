@@ -135,7 +135,7 @@
   question: Which month of the plan has the highest nomination?
   gold_sql: >
     SELECT month, nomination_mmcf FROM art_supply_plan
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY nomination_mmcf DESC, month ASC LIMIT 1
 
 - id: q22
@@ -143,14 +143,14 @@
   question: Which assets lost capacity and why?
   gold_sql: >
     SELECT asset_id, reason, lost_fraction FROM art_capacity_derates
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND lost_fraction > 0
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1) AND lost_fraction > 0
 
 - id: q23
   difficulty: hard
   question: What is the top recommended offer category?
   gold_sql: >
     SELECT o.category FROM art_recommendations r JOIN dim_offer o ON o.offer_id = r.offer_id
-    WHERE r.run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND r.rank = 1
+    WHERE r.run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1) AND r.rank = 1
     GROUP BY o.category ORDER BY count(*) DESC, o.category ASC LIMIT 1
 
 - id: q24
@@ -158,7 +158,7 @@
   question: Which supply strategy has the lowest expected cost?
   gold_sql: >
     SELECT strategy, expected_cost_musd FROM art_plan_strategies
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY expected_cost_musd ASC, strategy ASC LIMIT 1
 
 - id: q25
@@ -166,26 +166,26 @@
   question: What fraction of demand does the plan serve in its worst weather scenario?
   gold_sql: >
     SELECT min(served_fraction) AS worst_served_fraction FROM art_plan_outcomes
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
 
 - id: q26
   difficulty: easy
   question: Which compressor units are in alert?
   gold_sql: >
     SELECT asset_id FROM art_asset_health
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND is_alert
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1) AND is_alert
 
 - id: q27
   difficulty: medium
   question: In which months of the plan is peaking gas active?
   gold_sql: >
     SELECT month FROM art_supply_plan
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1) AND peaking_active
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1) AND peaking_active
 
 - id: q28
   difficulty: hard
   question: Which month has the largest negative revenue variance?
   gold_sql: >
     SELECT month, total_variance_musd FROM art_revenue_variance
-    WHERE run_id = (SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY total_variance_musd ASC, month ASC LIMIT 1

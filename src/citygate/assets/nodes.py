@@ -10,7 +10,7 @@ from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_i
 
 
 def _run_health(ctx) -> None:
-    ctx.input("lakehouse")  # orders the run after the build and records lineage
+    ctx.input("lakehouse")  # records lineage and fails if the build has not run; exec wires order the run
     warehouse = ctx.run.warehouse
     readings = warehouse.query("SELECT * FROM fct_sensor_readings")
     history = readings[readings["fleet"] == "history"]
