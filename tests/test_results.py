@@ -128,6 +128,10 @@ def _tables(**replaced):
         }),
         "eval_inspection_truth": pd.DataFrame({"image_id": ["p1", "p2", "p3"], "true_class": ["clean", "crack",
                                                                                             "pitting"]}),
+        "art_recommendations": pd.DataFrame({
+            "customer_id": ["C00001", "C00002"], "offer_id": "O0001", "rank": 1, "enroll_probability": [0.012, 0.012],
+        }),
+        "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -137,7 +141,7 @@ def _tables(**replaced):
             "mix_effect_musd": 1.0, "price_effect_musd": 4.0, "total_variance_musd": 10.0,
         }),
         "art_brief_claims": pd.DataFrame({"method": ["recomputes", "reads", "reads"]}),
-        "dim_customer": pd.DataFrame({"customer_id": ["a", "b"]}),
+        "dim_customer": pd.DataFrame({"customer_id": ["C00001", "C00002"], "segment": "residential"}),
         "dim_offer": pd.DataFrame({"offer_id": ["o"]}),
         "fct_interactions": pd.DataFrame({"offer_id": ["o"] * 5}),
     }
@@ -295,6 +299,18 @@ def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
 
     assert "matches the seeded truth on 2 of 3 asset photos" in text
     assert "| Colour histogram (baseline) | 0.613 | 0.330 |" in text
+
+
+@pytest.mark.parametrize(
+    ("probability", "comparison"), [(0.012, "20% below the truth"), (0.018, "20% above the truth")]
+)
+def test_the_uptake_sentence_reports_the_estimate_the_truth_and_the_error(probability, comparison):
+    recommendations = _tables()["art_recommendations"].assign(enroll_probability=probability)
+
+    text = _flat(_render(_tables(art_recommendations=recommendations)))
+
+    assert f"estimated to cause {probability:.2%} incremental enrolment" in text
+    assert f"put it at 1.50%, so the estimate is {comparison}." in text
 
 
 def test_the_brief_section_separates_recomputed_claims_from_read_ones():

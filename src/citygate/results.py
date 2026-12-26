@@ -33,6 +33,8 @@ from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROV
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
+from citygate.recsys.synth import true_enrolment_probability
+from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
@@ -42,8 +44,8 @@ RUN_TABLES = (
     "art_plan_strategies", "art_supply_plan", "art_maintenance_schedule", "art_capacity", "art_capacity_derates",
     "art_demand_scenarios", "art_demand_adjustment", "art_forecast_backtest", "art_forecast_points",
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
-    "art_recsys_metrics", "art_revenue_variance", "art_brief_claims", "art_plan_strategy_outcomes",
-    "art_plan_surge_outcomes", "art_capacity_surge_states",
+    "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
+    "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -179,6 +181,8 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 {holdout_one_in} who is never shown one. Over the plan year the offers are expected to cause {enrolments} extra
 enrolments, scaled to Massachusetts customer counts. They remove {reduction} MMcf of residential demand.
 
+{uptake_error_sentence}
+
 ## Revenue variance
 
 Real data.
@@ -221,9 +225,20 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
 
     with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
         baseline = read_run(warehouse, baseline_id)
+        baseline = {**baseline, "eval_uptake_truth": _uptake_truth(baseline, settings.seed)}
         what_ifs = [(label, read_run(warehouse, run_id)) for label, run_id in what_if_ids]
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _uptake_truth(tables: Tables, seed: int) -> pd.DataFrame:
+    """The simulator's own enrolment probability for every offer the run shows.
+
+    It is computed here from the seed, not stored by the run, so that the recommender never holds the
+    answer it is judged against.
+    """
+    shown = shown_offers(tables["art_recommendations"], tables["dim_customer"])[["customer_id", "offer_id"]]
+    return shown.assign(true_enroll_probability=true_enrolment_probability(seed, shown))
 
 
 def _run(settings: Settings, variables: dict[str, str]) -> str:
@@ -285,6 +300,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         holdout_one_in=HOLDOUT_ONE_IN,
         enrolments=f"{adjustment['expected_enrollments'].sum():,.0f}",
         reduction=f"{adjustment['reduction_mmcf'].sum():,.0f}",
+        uptake_error_sentence=_uptake_error_sentence(baseline),
         variance_sentence=_variance_sentence(baseline["art_revenue_variance"]),
         benchmark_questions=benchmark_questions,
         claim_count=len(claims),
@@ -786,6 +802,21 @@ def _ranker_sentence(metrics: pd.DataFrame) -> str:
         return "No model beats popularity on NDCG@10."
     lift = ndcg[best] / ndcg["popularity"] - 1
     return f"By NDCG@10 the best model is {_label_of(best)}, {lift:.0%} above popularity."
+
+
+def _uptake_error_sentence(tables: Tables) -> str:
+    """How far the estimated uptake is from the simulated one, both per offered customer in the sample."""
+    customers = tables["dim_customer"]
+    offered = len(offered_customers(customers))
+    estimate = shown_offers(tables["art_recommendations"], customers)["enroll_probability"].sum() / offered
+    truth = tables["eval_uptake_truth"]["true_enroll_probability"].sum() / offered
+    error = estimate / truth - 1
+    gap = f"{abs(error):.0%} {'above' if error > 0 else 'below'}"
+    return (
+        f"Showing each offered customer their top {TOP_OFFERS} offers is estimated to cause {estimate:.2%} "
+        "incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at "
+        f"{truth:.2%}, so the estimate is {gap} the truth."
+    )
 
 
 def _variance_sentence(variance: pd.DataFrame) -> str:

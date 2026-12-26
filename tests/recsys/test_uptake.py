@@ -11,6 +11,8 @@ from citygate.graph.testing import run_node
 from citygate.recsys import uptake
 from citygate.recsys.domain import in_holdout
 from citygate.recsys.nodes import register
+from citygate.recsys.synth import true_enrolment_probability
+from tests.recsys.conftest import SEED
 
 THERMS_PER_MMCF = 10_370.0
 
@@ -135,3 +137,14 @@ def test_uptake_runs_inside_the_time_budget(program):
     started = time.perf_counter()
     run_uptake(program)
     assert time.perf_counter() - started < 5
+
+
+def test_estimated_uptake_lands_near_what_the_simulator_would_cause(world, full_result):
+    """The estimate rests on about 20 enrolments in the holdout, so counting noise alone moves it by about
+    a fifth of its size. The tolerance is two of those, and seed 7 sits 30% below the truth.
+    """
+    customers, _, _ = world
+    shown = uptake.shown_offers(full_result.recommendations, customers)
+    truth = true_enrolment_probability(SEED, shown).sum()
+
+    assert shown["enroll_probability"].sum() == pytest.approx(truth, rel=0.4)
