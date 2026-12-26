@@ -382,6 +382,30 @@ def test_the_uptake_sentence_reports_the_estimate_the_truth_and_the_error(probab
     assert "which rests on 1 enrolment; counting noise in those alone moves the estimate by about 50%" in text
 
 
+def _programs_off(cost=101.2):
+    """The run without programs: nothing removed, and the plan costs more for it."""
+    return _tables(
+        art_plan_strategies=_strategies(optimised=(cost, cost)),
+        art_demand_adjustment=pd.DataFrame({"month": MONTHS, "expected_enrollments": 0.0, "reduction_mmcf": 0.0}),
+    )
+
+
+def test_the_holdout_table_weighs_precision_against_the_gas_the_holdout_keeps():
+    text = _flat(_render(what_ifs=[("uptake_scale=0", _programs_off())]))
+
+    # Holdout 1 of 3 enrol, offered 2 of 2, so 60 MMcf removed with 2 of 5 shown offers is 150 MMcf per whole
+    # population. $1.2M more without the 60 MMcf is $0.02M per MMcf.
+    assert "### How big should the holdout be?" in text
+    assert "| 1 in 2 | 2 | 45% | 75.0 | 1.50 |" in text
+    assert "| 1 in 5 (current) | 1 | 71% | 30.0 | 0.60 |" in text
+    assert "| 1 in 20 |" in text
+    assert "$20,000 per MMcf, a linear approximation from two runs" in text
+
+
+def test_there_is_no_holdout_table_without_a_run_without_programs_to_price_it():
+    assert "How big should the holdout be?" not in _render()
+
+
 def test_the_brief_section_separates_recomputed_claims_from_read_ones():
     text = _flat(_render())
 

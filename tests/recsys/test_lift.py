@@ -42,6 +42,7 @@ def test_the_holdout_noise_is_one_standard_error_of_the_extra_enrolments():
     events = log(enrolments(HOLDOUT[:4]) + enrolments(OFFERED[:40]) + clicks(OFFERED[:100]))
     lift = estimate_lift(customers(HOLDOUT + OFFERED), events)
     assert lift.holdout_enrolments == 4
+    assert (lift.offered_enrolments, lift.holdout_customers, lift.offered_customers) == (40, 40, 160)
     assert lift.holdout_noise == pytest.approx(8 / 24)
 
 

@@ -39,6 +39,7 @@ from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
+from citygate.recsys.holdout_design import compare_holdouts
 from citygate.recsys.lift import estimate_lift
 from citygate.recsys.synth import true_enrolment_probability
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
@@ -58,9 +59,13 @@ RUN_TABLES = (
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
+PROGRAMS_OFF = {"uptake_scale": "0"}
+# The holdout sizes RESULTS compares, as one customer in so many. The current one must be among them.
+HOLDOUT_SIZES = (2, 5, 10, 20)
+
 WHAT_IFS: tuple[dict[str, str], ...] = (
     {"storm_surge_m": "3"},
-    {"uptake_scale": "0"},
+    PROGRAMS_OFF,
     {"temperature_shift_f": "-3"},
     # Half the default window: it takes about a quarter off the scenarios' warm bias. Ten years takes off
     # more, but then the plan holds only one weather year per held-out fold.
@@ -199,7 +204,7 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 {holdout_one_in} who is never shown one. Over the plan year the offers are expected to cause {enrolments} extra
 enrolments, scaled to Massachusetts customer counts. They remove {reduction} MMcf of residential demand.
 
-{uptake_error_sentence}
+{uptake_error_sentence}{holdout_section}
 
 ## Revenue variance
 
@@ -339,6 +344,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         enrolments=f"{adjustment['expected_enrollments'].sum():,.0f}",
         reduction=f"{adjustment['reduction_mmcf'].sum():,.0f}",
         uptake_error_sentence=_uptake_error_sentence(baseline),
+        holdout_section=_holdout_section(baseline, dict(what_ifs).get(_label(PROGRAMS_OFF))),
         variance_sentence=_variance_sentence(baseline["art_revenue_variance"]),
         benchmark_questions=benchmark_questions,
         claim_count=len(claims),
@@ -1039,6 +1045,50 @@ def _uptake_error_sentence(tables: Tables) -> str:
         f"{truth:.2%}, so the estimate {verdict}. The estimate subtracts the holdout's own enrolment rate, which "
         f"rests on {holdout_count}{noise}."
     )
+
+
+def _holdout_section(baseline: Tables, programs_off: Tables | None) -> str:
+    """What other holdout sizes would cost and how well they would measure. Empty when there is no run without
+    programs to price gas with, or no lift to measure."""
+    if programs_off is None:
+        return ""
+    lift = estimate_lift(baseline["dim_customer"], baseline["fct_interactions"])
+    reduction = baseline["art_demand_adjustment"]["reduction_mmcf"].sum()
+    reduction_removed = reduction - programs_off["art_demand_adjustment"]["reduction_mmcf"].sum()
+    if not math.isfinite(lift.holdout_noise) or reduction_removed <= 0:
+        return ""
+    cost_added = (
+        _reference_figure(programs_off, "expected_cost_musd") - _reference_figure(baseline, "expected_cost_musd")
+    )
+    musd_per_mmcf = cost_added / reduction_removed
+    customers = lift.holdout_customers + lift.offered_customers
+    designs = compare_holdouts(
+        HOLDOUT_SIZES,
+        customers=customers,
+        offered_rate=lift.offered_enrolments / lift.offered_customers,
+        holdout_rate=lift.holdout_enrolments / lift.holdout_customers,
+        reduction_mmcf=reduction,
+        offered_share=lift.offered_customers / customers,
+    )
+    rows = [
+        [
+            f"1 in {design.one_in}" + (" (current)" if design.one_in == HOLDOUT_ONE_IN else ""),
+            f"{design.holdout_customers:,.0f}",
+            f"{design.relative_standard_error:.0%}",
+            f"{design.forgone_reduction_mmcf:,.1f}",
+            f"{design.forgone_reduction_mmcf * musd_per_mmcf:,.2f}",
+        ]
+        for design in designs
+    ]
+    header = ["Holdout", "Holdout customers", "Relative standard error", "Forgone reduction (MMcf a year)",
+              "Value ($M a year)"]
+    note = (
+        f"Value prices the forgone gas at ${musd_per_mmcf * 1e6:,.0f} per MMcf, a linear approximation from two "
+        f"runs, with and without programs. Customers and error are for the {customers:,} residential customers "
+        "measured here, while the forgone gas is for all of Massachusetts; the rates are this run's own noisy "
+        "estimates, and the binomial error leaves out how far the estimate moves from seed to seed."
+    )
+    return "\n\n" + "\n\n".join(["### How big should the holdout be?", _table(header, rows), note])
 
 
 def _variance_sentence(variance: pd.DataFrame) -> str:
