@@ -316,7 +316,7 @@
           "title": "Intervals and drift",
           "teach": [
             "A forecast needs a range, not only a point. A split-conformal interval takes the absolute errors on a calibration window, here relative to the forecast, and uses their quantile as the half-width: for an 80 percent interval, the 80th percentile. Each horizon gets its own width. Coverage is the share of test days that land inside; it should be close to 80 percent.",
-            "Drift means today's inputs no longer look like the inputs seen before. The twin compares the last 90 days of heating degree days with the same season in earlier years using the population stability index. A common rule of thumb reads below 0.1 as stable, 0.1 to 0.25 as worth watching and above 0.25 as shifted.",
+            "Drift means today's inputs no longer look like the inputs seen before. The twin compares the daily heating degree days of the latest complete heating season, October to April, with earlier heating seasons using the population stability index. Summer is left out because most summer days have no heating degree days, so a summer with no cool days would read as a large shift that moves almost no gas. A common rule of thumb reads below 0.1 as stable, 0.1 to 0.25 as worth watching and above 0.25 as shifted.",
             "The champion is the model that makes the 30-day forecast. Models are tried from simplest to most complex. A challenger takes over only if its mean MASE is at least 5 percent lower than the champion's and its 80 percent intervals cover at least 70 percent of test days at every horizon. So the champion is not always the model with the lowest MASE."
           ],
           "exercises": [

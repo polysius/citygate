@@ -558,8 +558,8 @@ def _drift_sentence(backtest: pd.DataFrame) -> str:
     psi = float(backtest["drift_psi"].iloc[0])
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
     return (
-        f"The population stability index of recent heating degree days against the same season in earlier "
-        f"years is {psi:.2f}, which is {band} by the usual bands."
+        "The population stability index of the latest complete heating season's degree days (October to April) "
+        f"against earlier heating seasons is {psi:.2f}, which is {band} by the usual bands."
     )
 
 

@@ -39,7 +39,7 @@ def hdd_drift_psi(hdd: pd.Series) -> float:
     """PSI of the latest complete heating season's HDD against all earlier complete ones.
 
     Summer is left out on purpose. Most summer days have no heating degree days, so the quantile bins
-    collapse to "none" and "some", and one mild-free summer then reads as a large shift although it
+    collapse to "none" and "some", and a summer with no cool days then reads as a large shift although it
     moves almost no gas demand. A part season is left out too, because it would score the calendar.
     """
     seasons = complete_heating_seasons(hdd)
