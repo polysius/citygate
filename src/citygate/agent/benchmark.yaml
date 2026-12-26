@@ -240,3 +240,12 @@
     SELECT model FROM art_forecast_backtest
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY month_ahead_mape ASC, model ASC LIMIT 1
+
+- id: q35
+  difficulty: medium
+  question: Which flooded site is most worth protecting, and how much does protecting it save a year?
+  gold_sql: >
+    SELECT asset_id, value_musd FROM art_site_protection
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+      AND asset_id <> 'every site'
+    ORDER BY value_musd DESC, asset_id ASC LIMIT 1

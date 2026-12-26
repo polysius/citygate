@@ -171,12 +171,23 @@ def add_run(
         "chosen_month": [MONTHS[1], MONTHS[3]],
         "share": [0.08, 0.08],
     })
+    # Every site together is worth more than any one, so a query that keeps that row gets the wrong answer. The
+    # site worth most differs between the runs.
+    other_site_value = 0.90 if run_id == OLD_RUN else 0.10
+    site_protection = pd.DataFrame({
+        "asset_id": ["LNG-A", "LNG-B", "every site"],
+        "resource": ["peaking", "peaking", None],
+        "protected_cost_musd": [99.5, 100.0 - other_site_value, 99.0],
+        "value_musd": [0.50, other_site_value, 1.50],
+        "lowest_served_fraction": [0.99, 0.98, 0.99],
+    })
     frames = {
         "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
         "art_recommendations": recommendations,
         "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
         "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
         "art_plan_surge_outcomes": surge_outcomes, "art_forecast_backtest": backtest,
+        "art_site_protection": site_protection,
     }
     for table, frame in frames.items():
         stamped = frame.copy()

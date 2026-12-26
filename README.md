@@ -76,6 +76,9 @@ uv run citygate graph palette
 - `citygate serve` starts an HTTP API on `127.0.0.1` with routes for the plan, capacity, forecast,
   recommendations, lineage, questions and the brief. `GET /plan` includes a `maintenance` list with the
   chosen month of each overhaul that can move, each strategy's single worst case and the capacity ceiling.
+  It also lists the value of protecting each flooded site, and each strategy's cost and worst case on the latest
+  30 weather years. The console's Plan tab shows the protection table, and the 30-year figures when a run used
+  another window.
   `GET /forecast` includes each model's month-ahead MAPE and signed bias. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 
@@ -134,6 +137,11 @@ it is judged on the single worst case, not on averages. For each case the plan a
 any commitment could serve, ignoring cost. On seed 7 the worst case sits at that ceiling for both the optimised
 plan and the rule of thumb. R2 therefore fails for lack of capacity, not because of a planning choice.
 [RESULTS.md](RESULTS.md) gives how much more gas the target would need and which resources are at their limit.
+
+The twin also solves the plan again with each flooded site protected. On seed 7 only LNG-A floods, and protecting
+it saves about $0.40M of expected cost a year and lifts the worst case from 97.96% to 98.82%. That saving rests
+on the assumed probabilities and is a lower bound on what protection is worth, because unserved gas costs the
+filed penalty only and repair costs and safety are left out.
 
 The console's Plan tab shows each surge state beside the premium, and each strategy's worst case beside the
 ceiling. `GET /plan` returns all of these, `citygate ask` can answer what flood risk adds, and the Academy's

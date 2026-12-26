@@ -73,6 +73,10 @@ def add_run(
         "capacity_bound_unserved_mmcf": [0.0, 300.0 if model == "gbm" else 100.0],
         "capacity_bound_limits": ["", "pipeline, peaking"],
     })
+    saving = 0.4012 if model == "gbm" else 0.20
+    tables["art_site_protection"] = pd.DataFrame({
+        "asset_id": ["LNG-A", "every site"], "value_musd": [saving, saving + 1],
+    })
     for name, frame in tables.items():
         warehouse.append(name, frame.assign(run_id=run_id))
 
@@ -103,6 +107,7 @@ def test_each_generator_answers_from_the_latest_run(world):
         "surge_capacity_loss_chance": "4.0%",
         "worst_case_cause": "A capacity limit: even ignoring cost, no commitment could raise the worst case",
         "champion_month_ahead_bias": "It forecasts months too high",
+        "protection_lower_bound": "Unserved gas costs the filed penalty only, and repair costs and safety are left out",
     }
     assert set(expected) == set(GENERATORS)
     for name, answer in expected.items():
@@ -325,3 +330,16 @@ def test_the_bias_question_follows_the_champion_and_needs_a_visible_lean(world):
     assert right_answer(GENERATORS["champion_month_ahead_bias"](world)) == "It forecasts months too low"
     world.execute("UPDATE art_forecast_backtest SET month_ahead_bias = 0.0001")
     assert GENERATORS["champion_month_ahead_bias"](world) is None
+
+
+def test_the_protection_question_quotes_the_latest_runs_saving(world):
+    question = GENERATORS["protection_lower_bound"](world)
+    assert "protecting LNG-A from flood saves $0.40M" in question.prompt
+    assert right_answer(question).startswith("Unserved gas costs the filed penalty only")
+
+
+def test_protection_that_saves_nothing_or_was_never_valued_makes_no_question(world):
+    world.execute("UPDATE art_site_protection SET value_musd = 0 WHERE run_id = ?", [NEW])
+    assert GENERATORS["protection_lower_bound"](world) is None
+    world.execute("DROP TABLE art_site_protection")
+    assert GENERATORS["protection_lower_bound"](world) is None

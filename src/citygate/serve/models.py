@@ -35,6 +35,22 @@ class Strategy(BaseModel):
     # True when that worst case misses the service target and sits at the capacity ceiling: the listed
     # resources are at their limits, so no commitment could do better. None without a worst case or ceiling.
     worst_case_is_capacity_limit: bool | None
+    # The expected cost and single worst case of the same commitments on the latest 30 weather years, so that
+    # runs fitted to different windows can be compared. None on the held-out rows and for older runs.
+    reference_expected_cost_musd: float | None
+    reference_lowest_served_fraction: float | None
+
+
+class SiteProtection(BaseModel):
+    """The optimised plan re-solved with one flooded site protected from flood."""
+
+    asset_id: str  # "every site" for the row that protects all of them at once
+    resource: str | None  # what the site feeds; None for "every site"
+    protected_cost_musd: float | None  # expected cost with the protection
+    # Expected cost saved in the plan year, under assumed surge probabilities. A lower bound on what protection
+    # is worth: unserved gas costs the filed penalty only, and repair costs and safety are left out.
+    value_musd: float | None
+    lowest_served_fraction: float | None  # single worst case with the protection
 
 
 class CapacityCeiling(BaseModel):
@@ -103,6 +119,7 @@ class PlanResponse(BaseModel):
     program_reduction_mmcf: float | None
     flood_risk_premium_musd: float | None  # what flood risk adds to the optimised plan's expected cost
     surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
+    site_protection: list[SiteProtection]  # most valuable first; empty for a run that did not value it
     capacity_ceiling: CapacityCeiling | None  # None for runs written before ceilings were stored
     capacity_bound_cases: list[CapacityBoundCase]  # empty for runs written before ceilings were stored
 
