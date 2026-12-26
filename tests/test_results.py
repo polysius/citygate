@@ -134,6 +134,14 @@ def test_the_saving_sentence_says_more_when_the_optimised_plan_costs_more():
     assert "$10.0M (7.6%) more than the rule of thumb on held-out weather years" in _flat(text)
 
 
+def test_a_cost_gap_smaller_than_the_printed_precision_reads_as_the_same_cost():
+    strategies = _strategies(optimised=(130.02, 131.03), fixed=(130.0, 131.0))
+    text = _flat(_render(_tables(art_plan_strategies=strategies)))
+
+    assert "costs the same as the rule of thumb on held-out weather years" in text
+    assert "$0.0M" not in text
+
+
 @pytest.mark.parametrize(
     ("months", "sentence"),
     [

@@ -73,6 +73,7 @@ REPORTED_HORIZON_DAYS = 7
 # Differences smaller than these are solver noise, not a change in the plan.
 SHARE_TOLERANCE = 1e-6
 VOLUME_TOLERANCE_MMCF = 0.5
+NO_DIFFERENCE_MUSD = 0.05  # cost gaps that would print as $0.0M
 
 Tables = Mapping[str, pd.DataFrame]
 
@@ -309,6 +310,22 @@ def _percent_change(amount: float, base: float) -> str:
     return f"{abs(amount) / base:.1%}"
 
 
+def _is_tie(gap_musd: float) -> bool:
+    return abs(gap_musd) < NO_DIFFERENCE_MUSD
+
+
+def _cheaper_than(gap_musd: float, base_musd: float | None = None) -> str:
+    """'$X.XM (P%) less than', 'more than', or 'the same as' when the gap would print as $0.0M."""
+    if _is_tie(gap_musd):
+        return "the same as"
+    percent = f" ({_percent_change(gap_musd, base_musd)})" if base_musd is not None else ""
+    return f"${abs(gap_musd):,.1f}M{percent} {'less' if gap_musd > 0 else 'more'} than"
+
+
+def _change_or_none(amount_musd: float) -> str:
+    return "less than $0.1M" if _is_tie(amount_musd) else _signed_musd(amount_musd)
+
+
 # --- Supply plan and maintenance ---------------------------------------------------------------
 
 
@@ -345,9 +362,8 @@ def _saving_sentence(tables: Tables) -> str:
     fitted_rule = _cost(tables, RULE_OF_THUMB)
     fitted = fitted_rule - _cost(tables, OPTIMISED)
     return (
-        f"The optimised plan costs ${abs(held_out):,.1f}M ({_percent_change(held_out, held_out_rule)}) "
-        f"{'less' if held_out >= 0 else 'more'} than the rule of thumb on held-out weather years, and "
-        f"${abs(fitted):,.1f}M {'less' if fitted >= 0 else 'more'} on the fitted years."
+        f"The optimised plan costs {_cheaper_than(held_out, held_out_rule)} the rule of thumb on held-out weather "
+        f"years, and {_cheaper_than(fitted)} it on the fitted years."
     )
 
 
@@ -387,14 +403,14 @@ def _maintenance_section(tables: Tables) -> str:
 
 def _maintenance_worth(fitted: float, held_out: float) -> str:
     """What choosing the months saves against the same plan with every overhaul on its usual date."""
-    if fitted >= 0 and held_out >= 0:
+    if not _is_tie(fitted) and not _is_tie(held_out) and fitted > 0 and held_out > 0:
         return (
             f"Against the same plan with usual dates, choosing the months saves ${fitted:,.1f}M in sample "
             f"and ${held_out:,.1f}M on held-out weather years."
         )
     return (
         f"Against the same plan with usual dates, choosing the months changes expected cost by "
-        f"{_signed_musd(-fitted)} in sample and {_signed_musd(-held_out)} on held-out weather years."
+        f"{_change_or_none(-fitted)} in sample and {_change_or_none(-held_out)} on held-out weather years."
     )
 
 
