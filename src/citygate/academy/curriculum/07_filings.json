@@ -270,7 +270,7 @@
           "id": "filings-sql",
           "title": "Read-only SQL guards",
           "teach": [
-            "The agent answers questions about the twin with SQL. With a model it writes the query. Offline it has no model: it answers only a question that means the same as a stored benchmark question, using that question's query, and declines otherwise. Before any query runs, a guard parses it and checks that it is a single SELECT over tables and functions on an allowlist. The database itself can read files and change settings from SQL, so the guard has to refuse everything it does not recognise.",
+            "The agent answers questions about the twin with SQL. With a model it writes the query. Offline it has no model: it answers a data question only when it means the same as a stored benchmark question, using that question's query, and declines otherwise. Before any query runs, a guard parses it and checks that it is a single SELECT over tables and functions on an allowlist. The database itself can read files and change settings from SQL, so the guard has to refuse everything it does not recognise.",
             "The guard decides what a query is. A row cap and a timeout limit what it costs. Both are needed: a harmless SELECT can still return a billion rows.",
             "In SQL, max() returns the largest value of a column, and ORDER BY year DESC LIMIT 1 returns the row with the latest year. dim_customer_counts has one row per year: year, residential_customers, commercial_customers and source."
           ],
