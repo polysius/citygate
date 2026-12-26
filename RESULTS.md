@@ -61,7 +61,7 @@ Weighing storm surges adds $0.40M to the expected cost of the optimised plan on 
 | 2 m surge | 3% | 60% of peaking | 97.96% |
 | 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge.
+The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short (any of these would supply it: pipeline, storage withdrawal, peaking).
 
 Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
@@ -85,7 +85,8 @@ before the day it is made, and weather known up to that day. MASE divides each e
 data, of repeating the value of one week before. The seasonal naive forecast repeats the latest known week, which
 can be weeks old, so compare a model with its row rather than with 1. The score given the actual weather of the
 target days is a diagnostic and plays no part in choosing the champion. The month ahead error forecasts each
-calendar month whole and compares it with the published EIA total.
+calendar month whole from the day before it starts, with the model refitted every third month, and compares it
+with the published EIA total.
 
 Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
 MASE by at least 5% and its 80% intervals cover at least 70% of backtest days.
@@ -93,11 +94,11 @@ MASE by at least 5% and its 80% intervals cover at least 70% of backtest days.
 | Model | MASE, 1 day | MASE, 7 days | MASE, 30 days | 80% interval coverage, 7 days | MASE given actual weather, 7 days (diagnostic) | Month-ahead error against EIA totals (MAPE) | Month-ahead bias |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Seasonal naive | 1.388 | 1.541 | 2.244 | 0.784 | 1.541 | 25.8% | +3.3% |
-| HDD regression (champion) | 0.914 | 0.914 | 0.914 | 0.731 | 0.412 | 18.4% | +9.3% |
-| LightGBM, weather only | 0.915 | 0.915 | 0.915 | 0.799 | 0.363 | 17.3% | +15.7% |
-| LightGBM, weather and lags | 0.902 | 0.899 | 0.900 | 0.796 | 0.353 | 16.0% | +14.2% |
+| HDD regression (champion) | 0.914 | 0.914 | 0.914 | 0.731 | 0.412 | 10.7% | +4.0% |
+| LightGBM, weather only | 0.915 | 0.915 | 0.915 | 0.799 | 0.363 | 13.0% | +8.6% |
+| LightGBM, weather and lags | 0.902 | 0.899 | 0.900 | 0.796 | 0.353 | 11.0% | +7.6% |
 
-The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. On average the month-ahead forecasts run high for Seasonal naive (by 3.3%), HDD regression (by 9.3%), LightGBM, weather only (by 15.7%) and LightGBM, weather and lags (by 14.2%). The population stability index of the latest complete heating season's degree days (October to April) against earlier heating seasons is 0.04, which is small by the usual bands.
+The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. On average the month-ahead forecasts run high for Seasonal naive (by 3.3%), HDD regression (by 4.0%), LightGBM, weather only (by 8.6%) and LightGBM, weather and lags (by 7.6%). The population stability index of the latest complete heating season's degree days (October to April) against earlier heating seasons is 0.04, which is small by the usual bands.
 
 ## Turbine health
 
@@ -140,7 +141,7 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 5 who is never shown one. Over the plan year the offers are expected to cause 13,836 extra
 enrolments, scaled to Massachusetts customer counts. They remove 35 MMcf of residential demand.
 
-Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below the truth. The estimate subtracts the holdout's own enrolment rate, and that rests on 21 enrolments, so this error changes a lot from one seed to the next.
+Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below it. The estimate subtracts the holdout's own enrolment rate, which rests on 21 enrolments; counting noise in those alone moves the estimate by about 14% (one standard error).
 
 ## Revenue variance
 
@@ -156,5 +157,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 166 claims, each with its SQL and value stored. 90
-recompute their value from lower-level rows and 76 read back a stored row.
+The baseline brief makes 169 claims, each with its SQL and value stored. 92
+recompute their value from lower-level rows and 77 read back a stored row.
