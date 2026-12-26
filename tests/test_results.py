@@ -148,6 +148,22 @@ def _model_value(default_added=0.0):
     )
 
 
+def _sensitivity(price_down=0.98, overhauls=()):
+    """A baseline at 100 that misses the target, then two inputs, the second with the larger swing."""
+    unmoved = ((), (), (), 0, 0.0)
+    rows = [
+        ("baseline", "", 0.0, 100.0, 0.9796, *unmoved),
+        ("Peaking capacity", "synthetic", -0.1, 101.0, 0.97, *unmoved),
+        ("Peaking capacity", "synthetic", 0.1, 99.5, 0.985, (MONTHS[JANUARY],), (), overhauls, 2, 0.0),
+        ("Citygate price level", "real", -0.1, 92.0, price_down, *unmoved),
+        ("Citygate price level", "real", 0.1, 108.0, 0.9796, *unmoved),
+    ]
+    return pd.DataFrame(rows, columns=[
+        "input", "source", "step", "expected_cost_musd", "lowest_served_fraction", "peaking_added",
+        "peaking_dropped", "overhauls_moved", "nomination_months_moved", "relative_gap",
+    ])
+
+
 def _tables(**replaced):
     tables = {
         "art_plan_strategies": _strategies(),
@@ -193,6 +209,7 @@ def _tables(**replaced):
         }),
         "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
         "eval_model_value": _model_value(),
+        "eval_sensitivity": _sensitivity(price_down=0.9796),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -666,6 +683,8 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
     monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
     monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
+    monkeypatch.setattr(results, "plan_inputs_of", lambda *args: None)
+    monkeypatch.setattr(results, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)
@@ -769,3 +788,24 @@ def test_a_certain_storm_is_not_described_with_assumed_probabilities():
 
     assert "The storm is certain in this run." in text
     assert "surge probabilities above" not in text
+
+
+def test_the_sensitivity_table_lists_the_largest_cost_swing_first_with_its_data_source():
+    text = _render(_tables(eval_sensitivity=_sensitivity(overhauls=("CS-C-4",))))
+
+    price = "| Citygate price level | real | 92.0 | 108.0 | 98.0% | 97.96% | none |"
+    peaking = (
+        "| Peaking capacity | synthetic | 101.0 | 99.5 | 97.0% | 98.5% | "
+        "+10%: peaking added in January 2027, CS-C-4 overhaul, nominations in 2 months |"
+    )
+    assert text.index(price) < text.index(peaking)
+    assert "Cost moves most with citygate price level (real, -$8.0M at -10% and +$8.0M at +10%)" in text
+
+
+def test_the_sensitivity_section_names_the_moves_that_reach_the_service_target():
+    text = _flat(_render(_tables(eval_sensitivity=_sensitivity(price_down=0.98))))
+
+    assert (
+        "The unmoved plan misses the 98% worst-case target (R2). Each of these moves alone makes it meet the target: "
+        "-10% citygate price level and +10% peaking capacity." in text
+    )

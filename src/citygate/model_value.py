@@ -50,6 +50,7 @@ from citygate.decision.optimisation import (
     solve_supply_plan,
 )
 from citygate.decision.planning import assumptions_from_terms, citygate_prices_for_plan, lowest_served_fraction
+from citygate.decision.sensitivity import PlanInputs
 from citygate.hazard.nodes import flood_impact
 from citygate.pipeline import VARIABLES
 from citygate.vision.embedders import ColourHistogramEmbedder, HandcraftedEmbedder, RawPixelEmbedder
@@ -196,16 +197,8 @@ def value_views(decision: Decision, truth: AssetReading, views: Mapping[tuple[st
 def value_models(warehouse: Warehouse, run_id: str, settings: Settings) -> pd.DataFrame:
     """``value_views`` for the run ``run_id``, whose warehouse and photos are under ``settings``."""
     decision = _decision_of(warehouse, run_id)
-    stored_health = _rows(warehouse, "art_asset_health", run_id)
-    predicted = AssetHealth(
-        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
-        frame=stored_health[list(AssetHealth.COLUMNS)],
-        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
-    )
-    default_findings = InspectionFindings(
-        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
-        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
-    )
+    reported = _reading_of(warehouse, run_id)
+    predicted, default_findings = reported.health, reported.findings
     truth = AssetReading(_true_health(warehouse, predicted), _true_findings(warehouse, default_findings))
 
     inspection_findings = {
@@ -224,17 +217,26 @@ def value_models(warehouse: Warehouse, run_id: str, settings: Settings) -> pd.Da
     return value_views(decision, truth, views)
 
 
+def plan_inputs_of(warehouse: Warehouse, run_id: str) -> PlanInputs:
+    """What the supply plan of the run ``run_id`` was fitted from."""
+    decision = _decision_of(warehouse, run_id)
+    return PlanInputs(
+        months=decision.months,
+        demand_before_programs=_demand_before_programs(warehouse, run_id),
+        program_reduction=_program_reduction(warehouse, run_id),
+        prices=decision.prices,
+        terms=decision.terms,
+        capacity=decision.capacity(_reading_of(warehouse, run_id)),
+    )
+
+
 def _rows(warehouse: Warehouse, table: str, run_id: str) -> pd.DataFrame:
     return warehouse.query(f"SELECT * FROM {table} WHERE run_id = ?", [run_id])
 
 
 def _decision_of(warehouse: Warehouse, run_id: str) -> Decision:
     months = plan_year(warehouse)
-    scenarios = _rows(warehouse, "art_demand_scenarios", run_id)
-    by_year = scenarios.assign(total=scenarios["residential_mmcf"] + scenarios["commercial_mmcf"]).pivot(
-        index="scenario", columns="month", values="total"
-    )
-    reduction = _rows(warehouse, "art_demand_adjustment", run_id).groupby("month")["reduction_mmcf"].sum()
+    demand = _demand_before_programs(warehouse, run_id) - _program_reduction(warehouse, run_id)
     terms = _rows(warehouse, "art_supply_terms", run_id)
 
     stored_variables = warehouse.query("SELECT variables_json FROM runs WHERE run_id = ?", [run_id])
@@ -253,9 +255,37 @@ def _decision_of(warehouse: Warehouse, run_id: str) -> Decision:
             float(variables["flood_risk_scale"]),
         ),
         terms=SupplyTerms(values=dict(zip(terms["term"], terms["value"], strict=True)), citations={}),
-        demand=np.maximum(by_year.to_numpy() - reduction.to_numpy(), 0.0),
+        demand=np.maximum(demand, 0.0),
         prices=citygate_prices_for_plan(gas_monthly, months),
     )
+
+
+def _demand_before_programs(warehouse: Warehouse, run_id: str) -> np.ndarray:
+    """(weather years, 12) MMcf."""
+    scenarios = _rows(warehouse, "art_demand_scenarios", run_id)
+    total = scenarios["residential_mmcf"] + scenarios["commercial_mmcf"]
+    return scenarios.assign(total=total).pivot(index="scenario", columns="month", values="total").to_numpy()
+
+
+def _program_reduction(warehouse: Warehouse, run_id: str) -> np.ndarray:
+    """(12,) MMcf the efficiency programs remove from each plan month."""
+    adjustment = _rows(warehouse, "art_demand_adjustment", run_id)
+    return adjustment.groupby("month")["reduction_mmcf"].sum().to_numpy()
+
+
+def _reading_of(warehouse: Warehouse, run_id: str) -> AssetReading:
+    """The asset state the run's models reported, which its plan took for the truth."""
+    stored_health = _rows(warehouse, "art_asset_health", run_id)
+    health = AssetHealth(
+        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
+        frame=stored_health[list(AssetHealth.COLUMNS)],
+        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
+    )
+    findings = InspectionFindings(
+        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
+        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
+    )
+    return AssetReading(health, findings)
 
 
 def _true_health(warehouse: Warehouse, predicted: AssetHealth) -> AssetHealth:
