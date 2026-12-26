@@ -41,3 +41,10 @@ def test_offers_that_cause_nothing_cannot_be_measured():
     (design,) = compare((5,), offered_rate=0.1, holdout_rate=0.1)
 
     assert design.relative_standard_error == math.inf
+
+
+def test_a_holdout_of_everyone_is_refused():
+    with pytest.raises(ValueError, match="no customer to show offers to"):
+        compare_holdouts(
+            [1], customers=100, offered_rate=0.1, holdout_rate=0.05, reduction_mmcf=10.0, offered_share=0.8,
+        )

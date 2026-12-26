@@ -319,11 +319,17 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     missed = f"The plan misses {requirement}: the worst case serves {worst.cited}"
     bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
     if bound is not None and not bound.is_reached_by(worst.served):
+        # The ceiling chooses commitments for each case alone, knowing it, so it is an upper bound on what any
+        # plan could serve there, not a level one set of commitments is shown to reach in every case.
         ceiling = _cite_ceiling(bound, scope, book)
-        short = ", which is still short of the target" if bound.lowest_served_fraction < SERVICE_TARGET else ""
+        if bound.lowest_served_fraction < SERVICE_TARGET:
+            return (
+                f"<li>{missed}. No commitment could serve more than {ceiling} in the worst case, so capacity rules "
+                "out the target there, and the plan falls short even of that ceiling.</li>"
+            )
         return (
-            f"<li>{missed}. Planning choices cost service here: a commitment could serve at least {ceiling} in "
-            f"every case{short}.</li>"
+            f"<li>{missed}. Commitments chosen for each case alone, knowing it, could serve up to {ceiling} in "
+            "the worst case, so capacity alone does not explain the miss.</li>"
         )
 
     at_ceiling = bound is not None and bound.lowest_served_fraction < SERVICE_TARGET
@@ -618,6 +624,23 @@ def requirement_matrix(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook)
 
 
 
+def _codes_with(cells: list[Cell], verdict: str) -> list[str]:
+    return [code for (code, _), cell in zip(REQUIREMENTS, cells, strict=True) if cell.verdict == verdict]
+
+
+def _partial_summary(cells: list[Cell]) -> str:
+    """A strategy that fails nothing outright: which requirements it misses narrowly, could not be checked, or meets."""
+    parts = []
+    if narrow := _codes_with(cells, "P"):
+        parts.append(f"misses {joined(narrow)} by less than three points")
+    if unknown := _codes_with(cells, "unknown"):
+        parts.append(f"{joined(unknown)} could not be checked")
+    if met := _codes_with(cells, "Y"):
+        parts.append(f"meets {joined(met)}")
+    summary = "; ".join(parts)
+    return summary[0].upper() + summary[1:] + "."
+
+
 def _verdict_summary(cells: list[Cell]) -> str:
     verdicts = {c.verdict for c in cells}
     if "N" in verdicts:
@@ -670,16 +693,12 @@ def candidates(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
         meta = _card_figures(plan, scope, book, name)
         meta.append(_costliest_year(plan, scope, book, name))
         verdict = _verdict_summary(cells[name])
-        failed = [code for (code, _), c in zip(REQUIREMENTS, cells[name], strict=True) if c.verdict == "N"]
-        unknown = [code for (code, _), c in zip(REQUIREMENTS, cells[name], strict=True) if c.verdict == "unknown"]
         if verdict == "Y":
             summary = "Meets every requirement."
         elif verdict == "N":
-            summary = f"Fails {', '.join(failed)}."
+            summary = f"Fails {', '.join(_codes_with(cells[name], 'N'))}."
         else:
-            summary = "Meets the requirements it was checked against" + (
-                f"; {', '.join(unknown)} could not be checked." if unknown else " with a partial pass."
-            )
+            summary = _partial_summary(cells[name])
         meta_html = "".join(f"<div>{item}</div>" for item in meta)
         cards.append(f"""<div class="card" id="strategy-{esc(name)}">
 <h3>{esc(STRATEGY_TITLES[name])} {tag(verdict)}</h3>

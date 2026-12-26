@@ -166,3 +166,4 @@ def test_the_weather_year_count_is_the_years_replayed_not_the_years_asked_for(sm
         assert data.weather_year_count(warehouse, NEW) == 3
         # A run that stored no scenarios still has the number it was given.
         assert data.weather_year_count(warehouse, OLD) == 30
+

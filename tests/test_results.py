@@ -407,6 +407,13 @@ def test_the_holdout_table_weighs_precision_against_the_gas_the_holdout_keeps():
     assert "a utility measuring on all its residential customers would see a far smaller error" in text
 
 
+def test_there_is_no_holdout_table_when_the_run_without_programs_costs_no_more():
+    # Gas the programs remove costs nothing to buy back here, so the trade has no price.
+    text = _render(what_ifs=[("uptake_scale=0", _programs_off(cost=100.0))])
+
+    assert "How big should the holdout be?" not in text
+
+
 def test_there_is_no_holdout_table_without_a_run_without_programs_to_price_it():
     assert "How big should the holdout be?" not in _render()
 

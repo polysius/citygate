@@ -265,8 +265,9 @@ class CitygateConsole(App):
             ]
             for r in view.strategies.itertuples()
         ]
-        # On the default window the reference figures repeat the run's own, so they appear only on another one.
-        other_window = view.weather_year_count != DEFAULT_WEATHER_YEARS
+        # The plan scores on the default window only when the run asked for another one. Data with fewer complete
+        # years than the default can replay fewer than asked, so the stored count alone cannot decide this.
+        other_window = view.requested_weather_year_count != DEFAULT_WEATHER_YEARS
         if other_window:
             columns += [f"{DEFAULT_WEATHER_YEARS}-year cost ($M)", f"{DEFAULT_WEATHER_YEARS}-year worst case"]
             for row, r in zip(rows, view.strategies.itertuples(), strict=True):

@@ -215,6 +215,13 @@ def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return pd.concat([sites_by_value(found), found[found["asset_id"] == EVERY_SITE]], ignore_index=True)
 
 
+def requested_weather_year_count(warehouse: Warehouse, run_id: str) -> int:
+    """The weather window the run asked for. The plan scores on the default window only when this differs from it."""
+    run = find_run(warehouse, run_id)
+    variables = {} if run is None else json.loads(run["variables_json"])
+    return int(variables.get("weather_year_count", DEFAULT_WEATHER_YEARS))
+
+
 def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
     """How many weather years the run's scenarios replay, one scenario each.
 
@@ -224,9 +231,7 @@ def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
     stored = _read(warehouse, "art_demand_scenarios", SCENARIO_COUNT_SQL, run_id)
     if not stored.empty and stored["total"].iloc[0] > 0:
         return int(stored["total"].iloc[0])
-    run = find_run(warehouse, run_id)
-    variables = {} if run is None else json.loads(run["variables_json"])
-    return int(variables.get("weather_year_count", DEFAULT_WEATHER_YEARS))
+    return requested_weather_year_count(warehouse, run_id)
 
 
 def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -384,7 +389,8 @@ class RunView:
     surge_states: pd.DataFrame
     capacity_ceiling: BoundSummary | None
     site_protection: pd.DataFrame
-    weather_year_count: int
+    weather_year_count: int  # the years the scenarios replayed
+    requested_weather_year_count: int
     lineage: Lineage
 
 
@@ -405,5 +411,6 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
         site_protection=site_protection(warehouse, run_id),
         weather_year_count=weather_year_count(warehouse, run_id),
+        requested_weather_year_count=requested_weather_year_count(warehouse, run_id),
         lineage=load_lineage(warehouse, run_id),
     )
