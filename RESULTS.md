@@ -46,7 +46,7 @@ at the usual date, or on the usual dates.
 | CS-N-1 | September 2026 to June 2027 | 16 June 2027 | June 2027 | yes |
 | CS-N-3 | September 2026 to October 2026 | 5 October 2026 | October 2026 | yes |
 
-The plan moves 2 of 4 overhauls off the usual dates. Against the same plan with usual dates, choosing the months saves $3.2M in sample and $3.4M on held-out weather years.
+The plan moves 2 of 4 overhauls off the usual dates. Against the same plan with usual dates, choosing the months saves $3.2M in sample and $3.4M on held-out weather years. The saving is gross: the plan assumes enough crews for any number of overhauls in a month, and it charges nothing for bringing an overhaul forward, though the next one then comes sooner too.
 
 ## Flood risk
 
@@ -61,7 +61,7 @@ Weighing storm surges adds $0.40M to the expected cost of the optimised plan on 
 | 2 m surge | 3% | 60% of peaking | 97.96% |
 | 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The probabilities are assumptions of the twin, not measured. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge.
+The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge.
 
 Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
@@ -154,5 +154,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 165 claims, each with its SQL and value stored. 91
-recompute their value from lower-level rows and 74 read back a stored row.
+The baseline brief makes 165 claims, each with its SQL and value stored. 90
+recompute their value from lower-level rows and 75 read back a stored row.
