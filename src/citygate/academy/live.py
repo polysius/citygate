@@ -163,7 +163,8 @@ def moved_overhaul(warehouse: Warehouse) -> ChoiceExercise | None:
         f"The usual rule puts the overhaul of {job['asset_id']} in {usual}. "
         "Which month did the latest supply plan choose instead?",
         chosen, [_month_label(m) for m in others],
-        f"The plan moved {job['asset_id']} to {chosen} because that gives a lower expected cost than {usual}.",
+        f"The plan moved {job['asset_id']} from {usual} to {chosen}, inside its window, "
+        "as part of the cheapest plan the solver found.",
     )
 
 
