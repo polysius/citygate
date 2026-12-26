@@ -38,11 +38,22 @@ class PlanMonth(BaseModel):
     storage_cap_mmcf: float | None
 
 
+class Overhaul(BaseModel):
+    """When one turbine overhaul may be done and when the plan does it; months are first-of-month dates."""
+
+    asset_id: str
+    earliest_month: str
+    latest_month: str
+    rule_month: str  # where the planner's usual date falls
+    chosen_month: str
+
+
 class PlanResponse(BaseModel):
     run_id: str
     months: list[PlanMonth]
     peaking_months: list[str]
     strategies: list[Strategy]
+    maintenance: list[Overhaul]  # empty when no overhaul could be moved
     program_reduction_mmcf: float | None
 
 

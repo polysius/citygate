@@ -189,3 +189,11 @@
     SELECT month, total_variance_musd FROM art_revenue_variance
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
     ORDER BY total_variance_musd ASC, month ASC LIMIT 1
+
+- id: q29
+  difficulty: medium
+  question: In which month does the plan schedule each turbine overhaul?
+  gold_sql: >
+    SELECT asset_id, chosen_month FROM art_maintenance_schedule
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+    ORDER BY asset_id

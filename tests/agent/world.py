@@ -132,8 +132,18 @@ def add_run(
         "weather_effect_musd": variance_values, "volume_effect_musd": [0.0] * 4, "mix_effect_musd": [0.0] * 4,
         "price_effect_musd": [0.0] * 4, "total_variance_musd": variance_values,
     })
+    # CS-N-1 stays in its usual month; the plan moves CS-C-2 two months earlier.
+    maintenance = pd.DataFrame({
+        "asset_id": ["CS-N-1", "CS-C-2"],
+        "earliest_month": [MONTHS[0], MONTHS[2]],
+        "latest_month": [MONTHS[1], MONTHS[5]],
+        "rule_month": [MONTHS[1], MONTHS[5]],
+        "chosen_month": [MONTHS[1], MONTHS[3]],
+        "share": [0.08, 0.08],
+    })
     frames = {
-        "art_supply_plan": plan, "art_capacity_derates": derates, "art_recommendations": recommendations,
+        "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
+        "art_recommendations": recommendations,
         "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
         "art_revenue_variance": variance,
     }

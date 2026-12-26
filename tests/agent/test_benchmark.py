@@ -17,7 +17,7 @@ from citygate.agent.failures import classify_failure
 from citygate.agent.guard import validate_select
 from citygate.agent.regression import BASELINE_PATH, baseline_from, check
 from tests.agent.fakes import ScriptedLLM
-from tests.agent.world import add_run
+from tests.agent.world import MONTHS, add_run
 
 QUESTIONS = load_questions()
 LATEST_RUN_FILTER = "run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)"
@@ -57,6 +57,7 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
     assert gold("q21")[0][1] == 5000.0  # the plan's peak nomination in the latest run
     assert {row[0] for row in gold("q22")} == {"CS-N-1", "LNG-A"}
     assert gold("q23") == (("thermostat",),)
+    assert gold("q29") == (("CS-C-2", MONTHS[3]), ("CS-N-1", MONTHS[1]))  # each overhaul's chosen month
 
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
@@ -78,7 +79,7 @@ def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):
     report = evaluate(Agent(real_gold, llm), real_gold, QUESTIONS, llm.mode)
 
     assert report["summary"]["questions"] == 16
-    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 29)}
+    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 30)}
     assert report["summary"]["execution_accuracy"] == 1.0
 
 

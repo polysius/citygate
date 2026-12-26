@@ -12,9 +12,9 @@
           "id": "assets-rul",
           "title": "Remaining useful life",
           "teach": [
-            "Remaining useful life, RUL, is the number of operating cycles a compressor unit has left before it fails. A model learns it from run-to-failure histories: sensor readings over the whole life of units that were run until they broke.",
+            "Remaining useful life, RUL, is the number of operating cycles a compressor turbine has left before it fails. A model learns it from run-to-failure histories: sensor readings over the whole life of units that were run until they broke. The twin assumes one cycle is one dispatch run lasting four days.",
             "Early in life a healthy unit shows no wear, so the target is capped at a ceiling. The score also treats the two directions of error differently. Predicting too much life is worse than too little, because it means a failure nobody planned for.",
-            "A prediction close to the cap is read as no datable wear yet, and not as failure on the day of the cap."
+            "The cap is 125 cycles, which is 500 days. A prediction close to it is read as no datable wear yet, and not as failure on the day of the cap. A predicted end of life inside the plan year calls for an overhaul, in a window of months that ends at the usual date, 14 days before that end. The supply plan chooses the month, so work can be brought forward but not pushed back."
           ],
           "exercises": [
             {
@@ -53,7 +53,7 @@
             {
               "id": "assets-rul-q3",
               "prompt": "A prediction close to the cap means what?",
-              "explain": "The twin schedules no overhaul for a unit in the healthy band.",
+              "explain": "The cap is 500 days, past the end of the plan year, so a unit predicted there gets no overhaul.",
               "concepts": [
                 "rul-cap"
               ],
@@ -129,6 +129,17 @@
                 "Random windows have no labels"
               ],
               "answer": 1
+            },
+            {
+              "id": "assets-rul-q8",
+              "prompt": "Which month did the latest plan move a turbine overhaul to?",
+              "explain": "The answer is read from the latest run's maintenance schedule.",
+              "concepts": [
+                "rul",
+                "maintenance-window"
+              ],
+              "type": "live",
+              "generator": "moved_overhaul"
             }
           ]
         },
@@ -260,8 +271,9 @@
           "id": "assets-alarms",
           "title": "False alarms and derates",
           "teach": [
-            "An alert threshold trades two mistakes. Set it low and the detector flags healthy units, costing needless inspections. Set it high and it misses a unit that is failing. Neither error is free, so the threshold is chosen against their costs.",
-            "A unit that is down removes part of its resource's capacity. The capacity share says how much of the resource it carries. The lost fraction is the days down in a month as a share of the month. Overhauls, floods, inspection findings and alerts all add days. An overhaul takes 21 days, starting 14 days before the predicted end of life, and only when that end falls inside the plan year.",
+            "An alert threshold trades two mistakes. Set it low and the detector flags healthy units, costing needless inspections. Set it high and it misses a unit that is failing. The twin sets it at the anomaly score that 5 percent of healthy held-out windows exceed.",
+            "A unit that is down removes part of its resource's capacity. The capacity share says how much of the resource it carries. The lost fraction is the days down in a month as a share of the month. Floods, inspection findings, alerts and overhauls all take days. An overhaul takes 21 days, and the supply plan picks its month inside the window. One with no slack left starts on the first day of the plan.",
+            "Flood damage follows a depth-damage curve. Below 0.3 m of water a site keeps running. It is out 20 days at 0.3 m, 45 at 1 m, 90 at 2 m and 120 at 3 m or more, with straight lines in between. The water comes from a 12.4-hour storm tide run over the terrain, where Manning friction slows the flow more on land than at sea.",
             "In SQL, sum() adds a column up and GROUP BY gives one row per group. dim_asset has one row per asset: asset_id, kind, station, resource, capacity_share, x_km, y_km, elevation_m and source."
           ],
           "exercises": [
@@ -285,7 +297,7 @@
             {
               "id": "assets-alarms-q2",
               "prompt": "What is the cost of a false alarm?",
-              "explain": "False alarms waste crew days and missed failures cost outages, so the threshold is set against both.",
+              "explain": "False alarms waste crew days and missed failures cost outages. The threshold fixes the rate of false alarms.",
               "concepts": [
                 "false-alarm",
                 "alert-threshold"
@@ -328,10 +340,10 @@
             },
             {
               "id": "assets-alarms-q5",
-              "prompt": "A unit's predicted end of life is 3 years away. Does it get an overhaul in this plan year?",
-              "explain": "The overhaul rule looks only at ends of life that fall inside the plan year.",
+              "prompt": "A unit's predicted end of life falls after the plan year. Does it get an overhaul in this plan year?",
+              "explain": "Only ends of life that fall inside the plan year call for an overhaul.",
               "concepts": [
-                "capacity-derate",
+                "maintenance-window",
                 "rul"
               ],
               "type": "choice",
@@ -363,6 +375,22 @@
               ],
               "type": "live",
               "generator": "derate_reason"
+            },
+            {
+              "id": "assets-alarms-q8",
+              "prompt": "A flood surge grows, so the water at a flooded supply site goes from 2 m to 3 m deep. What happens to its outage?",
+              "explain": "Deeper water floods more equipment and takes longer to restore, so the curve rises with depth until it levels off at 3 m.",
+              "concepts": [
+                "capacity-derate"
+              ],
+              "type": "choice",
+              "options": [
+                "It stays the same, any flood past 1 m is equal",
+                "It grows from 90 to 120 days",
+                "It halves, deep water drains faster",
+                "It drops to zero above 2 m"
+              ],
+              "answer": 1
             }
           ]
         }

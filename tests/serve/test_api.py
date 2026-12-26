@@ -67,6 +67,18 @@ def test_plan_lists_months_peaking_months_strategies_and_program_reduction(clien
     assert plan["program_reduction_mmcf"] == 12.0  # (1 + 2 + 3) * 2 for the latest run
 
 
+def test_plan_lists_the_month_chosen_for_each_overhaul(client):
+    assert client.get("/plan").json()["maintenance"] == [{
+        "asset_id": "CS-B",
+        "earliest_month": "2027-01-01",
+        "latest_month": "2027-03-01",
+        "rule_month": "2027-03-01",
+        "chosen_month": "2027-02-01",
+    }]
+    older = client.get("/plan", params={"run_id": OLD}).json()["maintenance"]
+    assert older[0]["chosen_month"] == "2027-01-01"
+
+
 def test_capacity_sums_derates_by_asset_and_reason(client):
     capacity = client.get("/capacity").json()
     derates = {(d["asset_id"], d["reason"]): d["lost"] for d in capacity["derates"]}

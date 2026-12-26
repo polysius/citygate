@@ -129,7 +129,8 @@
           "title": "Nearest neighbours and recall",
           "teach": [
             "Brute-force search compares the query with every stored vector and sorts by similarity. That is exact and fast enough for thousands of photos. Approximate indexes trade a little accuracy for speed when there are millions.",
-            "Here recall at k is the share of queries that have a photo of the same defect class somewhere in their top k results. When the query photo is itself in the index, leave it out of its own results, or every query would find itself first."
+            "Here recall at k is the share of queries that have a photo of the same defect class somewhere in their top k results. When the query photo is itself in the index, leave it out of its own results, or every query would find itself first.",
+            "A score means little alone, so the twin scores its own hand-built embedder beside two plain baselines on the same library: the raw pixels, and a colour histogram that only counts how much of each colour a photo holds. An embedder earns its place by beating both."
           ],
           "exercises": [
             {
@@ -225,6 +226,46 @@
                 "Sort by similarity",
                 "Return the top k, leaving out the query itself"
               ]
+            },
+            {
+              "id": "inspection-search-q7",
+              "prompt": "Why is a colour histogram scored beside the raw pixels and the twin's own embedder?",
+              "explain": "If counting colours scored as well as the embedder, the embedder's extra work would have bought nothing.",
+              "concepts": [
+                "recall-at-k",
+                "baseline-embedder"
+              ],
+              "type": "choice",
+              "options": [
+                "It is needed to build the index",
+                "It is a cheap baseline that shows how much colour alone explains",
+                "It replaces leave-one-out",
+                "It makes the photos smaller on disk"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "inspection-search-q8",
+              "prompt": "Match each descriptor to what it looks at.",
+              "explain": "The two plain descriptors are baselines for the one built for defects.",
+              "concepts": [
+                "baseline-embedder"
+              ],
+              "type": "match",
+              "pairs": [
+                [
+                  "Raw pixels",
+                  "Every pixel value in its place"
+                ],
+                [
+                  "Colour histogram",
+                  "How much of each colour, wherever it is"
+                ],
+                [
+                  "The twin's embedder",
+                  "Off-surface colour, edges, lines and texture"
+                ]
+              ]
             }
           ]
         }
@@ -238,7 +279,7 @@
           "id": "inspection-findings",
           "title": "From photos to findings",
           "teach": [
-            "A finding is a defect class predicted for an inspection photo, with a confidence. One way to get it is a vote: take the k nearest stored photos of known class and predict the majority class.",
+            "A finding is a defect class predicted for an inspection photo, with a confidence. The twin takes the 5 nearest stored photos of known class and lets each vote for its class with a weight equal to its similarity. The class with the most weight wins, and its share of the total weight is the confidence.",
             "The confidence decides what happens next. A finding at or above 0.5 orders a repair, and the repair takes as many days as its class needs. A finding below 0.5 only orders a two-day reinspection, because a wrong repair on a guess could take an asset down for a month."
           ],
           "exercises": [
@@ -278,7 +319,7 @@
             {
               "id": "inspection-findings-q3",
               "prompt": "How does a nearest-neighbour vote pick a class?",
-              "explain": "A larger k smooths out odd photos but blurs rare classes.",
+              "explain": "A closer photo counts for more. A larger k smooths out odd photos but blurs rare classes.",
               "concepts": [
                 "nearest-neighbour"
               ],
@@ -286,7 +327,7 @@
               "options": [
                 "It averages the class names",
                 "It takes the class of the farthest photo",
-                "It takes the majority class among the k nearest stored photos",
+                "It takes the class with the most similarity-weighted votes among the k nearest stored photos",
                 "It takes the first photo in the index"
               ],
               "answer": 2
@@ -294,15 +335,15 @@
             {
               "id": "inspection-findings-q4",
               "prompt": "Finish the sentence.",
-              "explain": "Ties need a rule, such as taking the closest.",
+              "explain": "The winner's share of the total weight is reported as the confidence.",
               "concepts": [
                 "nearest-neighbour"
               ],
               "type": "fill",
-              "code": "In a nearest-neighbour vote the predicted class is the ___ class among the k neighbours.",
+              "code": "In the twin's nearest-neighbour vote each neighbour votes with a weight equal to its ___ to the query.",
               "accepted": [
-                "majority",
-                "most common"
+                "similarity",
+                "cosine similarity"
               ]
             },
             {

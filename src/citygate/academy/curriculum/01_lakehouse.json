@@ -12,7 +12,7 @@
           "id": "lakehouse-layers",
           "title": "Bronze, silver and gold",
           "teach": [
-            "The lakehouse keeps data in three layers. Bronze is a copy of each source exactly as it arrived. Silver holds the same rows with types fixed, duplicates dropped and names tidied. Gold holds the tables people actually query, such as fct_weather_daily or dim_asset.",
+            "The lakehouse keeps data in three layers. Bronze is a copy of each source exactly as it arrived. Silver holds the rows with types fixed, and sets aside the bad and repeated ones with the reason. Gold holds the tables people actually query, such as fct_weather_daily or dim_asset.",
             "Every gold table carries a source column that says whether a row is real, derived or synthetic. Anyone reading a number can tell how far to trust it.",
             "SQL queries on gold tables use a few pieces. count(*) counts rows, WHERE keeps the rows that match a condition, and GROUP BY gives one row per value of a column. fct_weather_daily has date, tmax_f, tmin_f, tavg_f, hdd65 and source. hdd65 is the day's heating degree days: how many degrees F the average temperature was below 65. fct_gas_monthly has month, residential_mmcf, commercial_mmcf, three prices and source."
           ],
@@ -252,8 +252,8 @@
           "id": "lakehouse-gates",
           "title": "Quality gates and quarantine",
           "teach": [
-            "Before gold is built, each source passes a gate: checks on row counts, value ranges, missing keys and freshness. A source that fails is quarantined. Its bronze and silver tables are kept so someone can review them, but the gold tables that need it are not rebuilt and keep their last good load.",
-            "An alert says which check failed and what was left untouched. The gate refuses bad data loudly instead of repairing it quietly, because a silent repair makes every later number harder to trust."
+            "Before gold is built, each source passes a gate. It checks the row count against recent good loads, looks for periods missing from the middle of a time series, limits the share of rejected rows to 5 percent and limits how often a required column is empty. Rules such as a plausible temperature range reject single rows on the way into silver. A source that fails is quarantined: its bronze and silver tables are kept for review, but the gold tables that need it are not rebuilt and keep their last good load.",
+            "An alert says which check failed and what was left untouched, and the decision cycle ends as a failed run without making a plan. The gate refuses bad data loudly instead of repairing it quietly, because a silent repair makes every later number harder to trust."
           ],
           "exercises": [
             {
@@ -298,27 +298,27 @@
               "type": "match",
               "pairs": [
                 [
-                  "Row-count floor",
+                  "Row count check",
                   "A file that arrived truncated"
                 ],
                 [
-                  "Range check",
+                  "Coverage check",
+                  "A month missing from the middle of a series"
+                ],
+                [
+                  "Required-column check",
+                  "Rows with no date"
+                ],
+                [
+                  "Range rule",
                   "A temperature of 900 F"
-                ],
-                [
-                  "Null check",
-                  "A row with no key"
-                ],
-                [
-                  "Freshness check",
-                  "A feed that stopped updating"
                 ]
               ]
             },
             {
               "id": "lakehouse-gates-q4",
-              "prompt": "Which of these is a range check?",
-              "explain": "A range check bounds the values a column may hold.",
+              "prompt": "Which of these is a range rule?",
+              "explain": "A range rule bounds the values a column may hold. A row outside it is rejected, and too many rejected rows fail the gate.",
               "concepts": [
                 "quality-gate"
               ],
