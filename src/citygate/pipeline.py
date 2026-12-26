@@ -27,6 +27,9 @@ DECISION_CYCLE = GRAPHS_DIR / "decision_cycle.json"
 VARIABLES: dict[str, tuple[str, Any, str]] = {
     "storm_surge_m": ("float", 0.0, "storm surge at the coast in metres; 0 means no storm"),
     "storm_month_index": ("int", 4, "plan month the storm hits, 0 = September; 4 is January"),
+    "flood_risk_scale": (
+        "float", 1.0, "multiplier on the chance of each storm-surge state; 0 means no flood risk",
+    ),
     "uptake_scale": ("float", 1.0, "multiplier on expected program enrolment; 0 turns the programs off"),
     "temperature_shift_f": ("float", 0.0, "degrees F added to every weather year in the scenarios; negative is colder"),
 }
@@ -74,6 +77,7 @@ STEPS: tuple[tuple[str, dict[str, tuple[str, str]]], ...] = (
 VARIABLE_INPUTS: dict[str, tuple[str, str]] = {
     "storm_surge_m": ("hazard.flood", "surge_m"),
     "storm_month_index": ("hazard.flood", "storm_month_index"),
+    "flood_risk_scale": ("hazard.flood", "flood_risk_scale"),
     "uptake_scale": ("recsys.uptake", "uptake_scale"),
     "temperature_shift_f": ("forecast.scenarios", "temperature_shift_f"),
 }

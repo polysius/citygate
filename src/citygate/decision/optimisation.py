@@ -35,7 +35,7 @@ never lowers the cost of the best plan:
   within that month's rate limit, is written off at no value.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from ortools.linear_solver import pywraplp
@@ -61,6 +61,17 @@ DEFAULT_RELATIVE_GAP = 1e-6
 # that nothing here prices. This tiny charge only settles ties: among equally cheap schedules a job stays
 # on its usual date, or else waits for the latest month. It is left out of every reported cost.
 OVERHAUL_TIE_BREAK_MUSD = 1e-4
+
+
+@dataclass(frozen=True)
+class SurgeSupply:
+    """What is available if one storm surge happens, and how likely that is."""
+
+    surge_m: float
+    probability: float
+    pipeline_capacity: float | np.ndarray  # MMcf per month
+    storage_capacity: float | np.ndarray  # MMcf of working gas
+    peaking_capacity: float | np.ndarray  # MMcf per month when contracted
 
 
 @dataclass(frozen=True)
@@ -93,6 +104,9 @@ class SupplyAssumptions:
     require_cyclic_storage: bool = False
     # Turbine overhauls still to be given a month. pipeline_capacity is what is available without them.
     maintenance: tuple[OverhaulJob, ...] = ()
+    # Storms that may or may not happen, known only after the commitments are made. Each replaces the three
+    # capacities above in the recourse; their probabilities sum to 1. Empty means no flood risk.
+    surge_states: tuple[SurgeSupply, ...] = ()
 
     def __post_init__(self) -> None:
         for name, available, contracted in (
@@ -101,6 +115,18 @@ class SupplyAssumptions:
         ):
             if contracted is None and np.ndim(available) > 0:
                 raise ValueError(f"Monthly {name} capacity needs contracted_{name}_capacity")
+        total = sum(state.probability for state in self.surge_states)
+        if self.surge_states and abs(total - 1.0) > 1e-9:
+            raise ValueError(f"Surge state probabilities must sum to 1, got {total}")
+
+    def states(self) -> tuple[SurgeSupply, ...]:
+        """The surge states that can happen; without flood risk, the one state these capacities describe."""
+        if not self.surge_states:
+            no_surge = SurgeSupply(
+                0.0, 1.0, self.pipeline_capacity, self.storage_capacity, self.peaking_capacity
+            )
+            return (no_surge,)
+        return tuple(state for state in self.surge_states if state.probability > 0)
 
     def monthly(self, capacity: float | np.ndarray, n_months: int) -> np.ndarray:
         """One value per month, whether the capacity was given as a number or as an array."""
@@ -160,7 +186,7 @@ class Outcome:
     total_cost_musd: float
     unserved_mmcf: float
     served_fraction: float
-    shortfall_months: int
+    shortfall_months: float  # a whole number for one surge state, an expectation over several
     peaking_mmcf: float
     storage_withdrawn_mmcf: float
     surplus_resold_mmcf: float
@@ -175,6 +201,8 @@ class SolvedPlan:
     # How far the expected cost may sit above the true optimum, as a share of it.
     # Zero when the solver proved optimality; positive when the time limit stopped it early.
     relative_gap: float = 0.0
+    # What each surge state does to each demand path; `outcomes` is their probability-weighted mean.
+    surge_outcomes: tuple[tuple[SurgeSupply, list[Outcome]], ...] = ()
 
 
 @dataclass
@@ -196,8 +224,13 @@ def _add_recourse(
     assumptions: SupplyAssumptions,
     nominations: list,
     peaking_active: list,
+    pipeline_limit: list | None,
 ) -> tuple[_RecourseVariables, pywraplp.LinearExpr]:
-    """Add one scenario's variables and constraints; return them with its cost."""
+    """Add one scenario's variables and constraints; return them with its cost.
+
+    `pipeline_limit` caps what arrives of each month's nomination when a storm has cut the pipeline
+    after the nomination was made. The nomination is still paid for. None means all of it arrives.
+    """
     a = assumptions
     n_months = len(demand)
     months = range(n_months)
@@ -222,11 +255,18 @@ def _add_recourse(
     # makes every plan that works with less storage also work with more.
     written_off = [solver.NumVar(0, solver.infinity(), "") for _ in months]
 
+    received = nominations
+    if pipeline_limit is not None:
+        received = [solver.NumVar(0, solver.infinity(), "") for _ in months]
+        for t in months:
+            solver.Add(received[t] <= nominations[t])
+            solver.Add(received[t] <= pipeline_limit[t])
+
     for t in months:
         # Gas delivered to customers: what is bought and withdrawn, less what
         # is injected or resold, plus peaking gas. Demand not met is unserved.
         solver.Add(
-            nominations[t] + v.withdraw[t] - v.inject[t] + v.peaking[t] - v.surplus[t]
+            received[t] + v.withdraw[t] - v.inject[t] + v.peaking[t] - v.surplus[t]
             + v.unserved[t]
             == float(demand[t])
         )
@@ -289,6 +329,50 @@ def _least_available(assumptions: SupplyAssumptions, n_months: int) -> np.ndarra
     return np.maximum(available, 0.0)
 
 
+def _surge_pipeline_limit(
+    supply: SurgeSupply, assumptions: SupplyAssumptions, available: list, n_months: int
+) -> list | None:
+    """What the pipeline can deliver in each month of a surge state, given what is `available` without it.
+
+    None when the surge does not reach the pipeline.
+    ASSUMPTION: a flood takes the same share of what the overhauls leave as of the whole capacity.
+    """
+    dry = assumptions.monthly(assumptions.pipeline_capacity, n_months)
+    flooded = assumptions.monthly(supply.pipeline_capacity, n_months)
+    if np.array_equal(dry, flooded):
+        return None
+    share_left = np.divide(flooded, dry, out=np.zeros(n_months), where=dry > 0)
+    return [float(share_left[t]) * available[t] for t in range(n_months)]
+
+
+def _capacity_key(supply: SurgeSupply, n_months: int) -> bytes:
+    return b"".join(
+        np.broadcast_to(np.asarray(capacity, dtype=float), (n_months,)).tobytes()
+        for capacity in (supply.pipeline_capacity, supply.storage_capacity, supply.peaking_capacity)
+    )
+
+
+def _group_by_capacity(states: tuple[SurgeSupply, ...], n_months: int) -> list[list[SurgeSupply]]:
+    """States that leave the same capacity share one set of recourse variables, which keeps the program small."""
+    groups: dict[bytes, list[SurgeSupply]] = {}
+    for state in states:
+        groups.setdefault(_capacity_key(state, n_months), []).append(state)
+    return list(groups.values())
+
+
+def _weighted_mean(weighted: list[tuple[float, Outcome]]) -> Outcome:
+    """The expected outcome of one demand path over the surge states, as (probability, outcome) pairs."""
+    if len(weighted) == 1:
+        return weighted[0][1]
+
+    def mean(name: str):
+        return float(sum(probability * getattr(outcome, name) for probability, outcome in weighted))
+
+    peaking_by_month = sum(p * np.array(o.peaking_by_month_mmcf) for p, o in weighted)
+    scalars = {f.name: mean(f.name) for f in fields(Outcome) if f.name != "peaking_by_month_mmcf"}
+    return Outcome(**scalars, peaking_by_month_mmcf=tuple(peaking_by_month.tolist()))
+
+
 def _chosen_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list]) -> tuple[Overhaul, ...]:
     return tuple(
         job.choices[int(np.argmax([pick.solution_value() for pick in job_picks]))]
@@ -305,6 +389,9 @@ def solve_supply_plan(
     relative_gap: float = DEFAULT_RELATIVE_GAP,
 ) -> SolvedPlan:
     """Minimise expected cost over the scenarios, optionally with commitments fixed.
+
+    Each demand scenario is crossed with every surge state of the assumptions, weighted by its probability.
+    The commitments are shared by all of them.
 
     With a time limit the solver returns its best plan when time runs out, and the
     result's `relative_gap` says how far from optimal that plan may be.
@@ -329,8 +416,9 @@ def solve_supply_plan(
         nominations = [solver.NumVar(float(lowest[t]), float(capacity[t]), "") for t in months]
         # Billed volume: what is nominated, but never less than the minimum take.
         paid = [solver.NumVar(take_or_pay, solver.infinity(), "") for _ in months]
+        available = [capacity[t] - _lost_to_overhauls(jobs, picks, t) for t in months]
         for t in months:
-            solver.Add(nominations[t] <= capacity[t] - _lost_to_overhauls(jobs, picks, t))
+            solver.Add(nominations[t] <= available[t])
             solver.Add(paid[t] >= nominations[t])
         peaking_active = [solver.BoolVar("") for _ in months]
         tie_break = _overhaul_tie_break(jobs, picks)
@@ -340,6 +428,7 @@ def solve_supply_plan(
         nominations = [float(volume) for volume in fixed.nominations]
         paid = [max(volume, take_or_pay) for volume in nominations]
         peaking_active = [int(active) for active in fixed.peaking_active]
+        available = assumptions.pipeline_available(fixed.overhauls, n_months).tolist()
         tie_break = 0
 
     first_stage_cost = (
@@ -347,13 +436,27 @@ def solve_supply_plan(
         + assumptions.peaking_standby_fee_musd * sum(peaking_active)
     )
 
-    recourse = [
-        _add_recourse(solver, demand, prices, assumptions, nominations, peaking_active)
-        for demand in demand_scenarios
-    ]
+    groups = _group_by_capacity(assumptions.states(), n_months)
+    blocks = []
+    for group in groups:
+        supply = group[0]
+        state_assumptions = replace(
+            assumptions,
+            storage_capacity=supply.storage_capacity,
+            peaking_capacity=supply.peaking_capacity,
+        )
+        pipeline_limit = _surge_pipeline_limit(supply, assumptions, available, n_months)
+        blocks.append([
+            _add_recourse(solver, demand, prices, state_assumptions, nominations, peaking_active, pipeline_limit)
+            for demand in demand_scenarios
+        ])
 
-    average_recourse = sum(cost for _, cost in recourse) * (1 / len(recourse))
-    solver.Minimize(first_stage_cost + average_recourse + tie_break)
+    probabilities = [sum(state.probability for state in group) for group in groups]
+    expected_recourse = sum(
+        probability * sum(cost for _, cost in block) * (1 / len(block))
+        for probability, block in zip(probabilities, blocks, strict=True)
+    )
+    solver.Minimize(first_stage_cost + expected_recourse + tie_break)
 
     parameters = pywraplp.MPSolverParameters()
     parameters.SetDoubleParam(pywraplp.MPSolverParameters.RELATIVE_MIP_GAP, relative_gap)
@@ -374,12 +477,22 @@ def solve_supply_plan(
         float(np.dot(prices, np.maximum(chosen.nominations, take_or_pay))) * MMCF_PRICE_TO_MUSD
         + assumptions.peaking_standby_fee_musd * int(chosen.peaking_active.sum())
     )
+    block_outcomes = [
+        [
+            _read_outcome(variables, cost.solution_value() + first_stage, demand)
+            for (variables, cost), demand in zip(block, demand_scenarios, strict=True)
+        ]
+        for block in blocks
+    ]
     outcomes = [
-        _read_outcome(variables, cost.solution_value() + first_stage, demand)
-        for (variables, cost), demand in zip(recourse, demand_scenarios, strict=True)
+        _weighted_mean(list(zip(probabilities, per_state, strict=True)))
+        for per_state in zip(*block_outcomes, strict=True)
     ]
     expected_cost = float(np.mean([outcome.total_cost_musd for outcome in outcomes]))
-    return SolvedPlan(chosen, expected_cost, outcomes, proven_gap)
+    surge_outcomes = tuple(
+        (state, block) for group, block in zip(groups, block_outcomes, strict=True) for state in group
+    )
+    return SolvedPlan(chosen, expected_cost, outcomes, proven_gap, surge_outcomes)
 
 
 def _relative_gap(solver: pywraplp.Solver) -> float:

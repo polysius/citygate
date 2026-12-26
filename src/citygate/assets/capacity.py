@@ -46,14 +46,21 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import numpy as np
 import pandas as pd
 
 from citygate.assets.data import DAYS_PER_CYCLE
-from citygate.core.contracts import RESOURCES, AssetHealth, Capacity, FloodImpact, InspectionFindings
+from citygate.core.contracts import (
+    RESOURCES,
+    AssetHealth,
+    Capacity,
+    FloodImpact,
+    InspectionFindings,
+    SurgeCapacity,
+)
 
 OVERHAUL_DAYS = 21
 OVERHAUL_LEAD_DAYS = 14
@@ -90,37 +97,63 @@ def build_capacity(
     findings: InspectionFindings,
     flood: FloodImpact,
 ) -> Capacity:
-    """Apply every rule to every asset in ``assets`` (``asset_id, resource, capacity_share``)."""
-    _require_known_assets(assets, health.frame, findings.frame, flood.frame)
+    """Apply every rule to every asset in ``assets`` (``asset_id, resource, capacity_share``).
+
+    The result holds the certain derates, a what-if storm among them. It also carries the capacity under
+    each of the flood's surge states and with no storm at all.
+    """
+    _require_known_assets(assets, health.frame, findings.frame, flood.frame, *(s.frame for s in flood.surge_states))
     calendar = _Calendar(months)
     repair_outages = _inspection_outages(findings.frame)
     overhaul_starts = _usual_overhaul_starts(health, calendar)
     overdue_overhauls = _fixed_overhaul_outages(overhaul_starts)
     alerted = set(health.frame.loc[health.frame["is_alert"].astype(bool), "asset_id"])
-    flood_outages = _flood_outages(flood, calendar)
 
+    def capacity_with(flood_outages: dict[str, list[Outage]]) -> Capacity:
+        detail = _derates(assets, calendar, months, [flood_outages, repair_outages, overdue_overhauls], alerted)
+        available = _available(assets, detail, months)
+        maintenance = _maintenance_jobs(assets, overhaul_starts, calendar)
+        return Capacity(months=months, detail=detail, maintenance=maintenance, **available)
+
+    certain = capacity_with(_flood_outages(flood.frame, flood.storm_month, calendar))
+    if not flood.surge_states:
+        return certain
+    surge_states = tuple(
+        SurgeCapacity(
+            state.surge_m, state.probability,
+            capacity_with(_flood_outages(state.frame, flood.risk_month, calendar)),
+        )
+        for state in flood.surge_states
+    )
+    return replace(certain, surge_states=surge_states, without_flood=capacity_with({}))
+
+
+def _derates(
+    assets: pd.DataFrame,
+    calendar: _Calendar,
+    months: tuple[date, ...],
+    outages_by_rule: list[dict[str, list[Outage]]],
+    alerted: set[str],
+) -> pd.DataFrame:
+    """One row per asset, month and reason it is down. Earlier rules win a day they share with later ones."""
     rows = []
     for asset in assets.itertuples():
         outages = [
-            *flood_outages.get(asset.asset_id, []),
-            *repair_outages.get(asset.asset_id, []),
-            *overdue_overhauls.get(asset.asset_id, []),
+            *(outage for rule in outages_by_rule for outage in rule.get(asset.asset_id, [])),
             *([Outage(REASON_ANOMALY_ALERT, 0, ANOMALY_ALERT_DAYS)] if asset.asset_id in alerted else []),
         ]
         for reason, month, lost in _lost_fractions(outages, calendar):
             rows.append((asset.asset_id, asset.resource, months[month], lost, reason))
-    detail = pd.DataFrame(rows, columns=list(Capacity.DETAIL_COLUMNS))
+    return pd.DataFrame(rows, columns=list(Capacity.DETAIL_COLUMNS))
 
+
+def _available(assets: pd.DataFrame, detail: pd.DataFrame, months: tuple[date, ...]) -> dict[str, np.ndarray]:
+    """Each resource's share still available in each month, never below zero."""
     available = {resource: np.ones(len(months)) for resource in RESOURCES}
     shares = assets.set_index("asset_id")["capacity_share"]
     for row in detail.itertuples():
         available[row.resource][months.index(row.month)] -= shares[row.asset_id] * row.lost_fraction
-    return Capacity(
-        months=months,
-        detail=detail,
-        maintenance=_maintenance_jobs(assets, overhaul_starts, calendar),
-        **{r: np.clip(available[r], 0.0, 1.0) for r in RESOURCES},
-    )
+    return {r: np.clip(available[r], 0.0, 1.0) for r in RESOURCES}
 
 
 def _require_known_assets(assets: pd.DataFrame, *inputs: pd.DataFrame) -> None:
@@ -220,12 +253,13 @@ def _maintenance_jobs(assets: pd.DataFrame, starts: dict[str, int], calendar: _C
     return pd.DataFrame(rows, columns=list(Capacity.MAINTENANCE_COLUMNS))
 
 
-def _flood_outages(flood: FloodImpact, calendar: _Calendar) -> dict[str, list[Outage]]:
-    if flood.storm_month is None:
+def _flood_outages(depths: pd.DataFrame, storm_month: date | None, calendar: _Calendar) -> dict[str, list[Outage]]:
+    """The outage each flooded site suffers from the start of ``storm_month``; none without a storm month."""
+    if storm_month is None:
         return {}
-    storm_day = calendar.day_of(flood.storm_month)
+    storm_day = calendar.day_of(storm_month)
     outages: dict[str, list[Outage]] = {}
-    for site in flood.frame.itertuples():
+    for site in depths.itertuples():
         days = flood_outage_days(site.max_depth_m)
         if days:
             outages[site.asset_id] = [Outage(REASON_FLOOD, storm_day, days)]

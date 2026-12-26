@@ -13,6 +13,10 @@ every strategy is planned without one fold and costed on it, and every year is h
 overhaul months chosen on the training years are kept on the held-out years.
 ASSUMPTION: only the commitments are refitted. Prices, capacities and the demand model that
 turned weather years into scenarios are the same in every fold.
+
+With flood risk the scenarios are weather year x storm-surge state (see SupplyAssumptions.surge_states).
+The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
+The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
 """
 
 from dataclasses import replace
@@ -21,13 +25,22 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from citygate.core.contracts import MONTHS_PER_PLAN, Capacity, DemandAdjustment, ScenarioSet, SupplyPlan, SupplyTerms
+from citygate.core.contracts import (
+    MONTHS_PER_PLAN,
+    RESOURCES,
+    Capacity,
+    DemandAdjustment,
+    ScenarioSet,
+    SupplyPlan,
+    SupplyTerms,
+)
 from citygate.decision.maintenance import OverhaulJob, maintenance_schedule, overhaul_jobs
 from citygate.decision.optimisation import (
     Commitments,
     Outcome,
     SolvedPlan,
     SupplyAssumptions,
+    SurgeSupply,
     rule_of_thumb_commitments,
     solve_supply_plan,
 )
@@ -75,7 +88,18 @@ def adjusted_demand(scenarios: ScenarioSet, adjustment: DemandAdjustment) -> np.
 
 def assumptions_from_terms(terms: SupplyTerms, capacity: Capacity) -> SupplyAssumptions:
     """The filed contract sizes, the share of them available each month, and the filed prices and fees."""
+    surge_states = tuple(
+        SurgeSupply(
+            state.surge_m,
+            state.probability,
+            pipeline_capacity=terms["pipeline_capacity_mmcf"] * state.capacity.pipeline,
+            storage_capacity=terms["storage_capacity_mmcf"] * state.capacity.storage,
+            peaking_capacity=terms["peaking_capacity_mmcf"] * state.capacity.peaking,
+        )
+        for state in capacity.surge_states
+    )
     return SupplyAssumptions(
+        surge_states=surge_states,
         maintenance=overhaul_jobs(capacity, terms["pipeline_capacity_mmcf"]),
         pipeline_capacity=terms["pipeline_capacity_mmcf"] * capacity.pipeline,
         storage_capacity=terms["storage_capacity_mmcf"] * capacity.storage,
@@ -168,10 +192,12 @@ def build_supply_plan(
     fitted: dict[str, SolvedPlan],
     held_out: dict[str, list[Outcome]],
     maintenance: pd.DataFrame,
+    without_flood: dict[str, SolvedPlan] | None = None,
 ) -> SupplyPlan:
     """Fill every SupplyPlan column from the strategies fitted to all scenarios.
 
     `held_out` adds one row per strategy to the comparison, in the order given.
+    `without_flood` holds the in-sample strategies fitted as if no storm could happen.
     """
     n_months = len(scenarios.months)
     optimised = fitted[OPTIMISED]
@@ -207,6 +233,7 @@ def build_supply_plan(
         }
         for name, scored in compared.items()
     ])
+    _add_risk_premium(strategies, without_flood or {})
     return SupplyPlan(
         months=scenarios.months,
         by_month=by_month,
@@ -215,6 +242,58 @@ def build_supply_plan(
         expected_cost_musd=optimised.expected_cost_musd,
         served_fraction=float(outcomes["served_fraction"].mean()),
         maintenance=maintenance,
+        surge_outcomes=surge_outcome_table(scenarios.weather_years, optimised),
+    )
+
+
+def _add_risk_premium(strategies: pd.DataFrame, without_flood: dict[str, SolvedPlan]) -> None:
+    """What flood risk adds to each strategy's expected cost. Blank where no flood-free fit was made."""
+    flood_free_cost = strategies["strategy"].map(
+        {name: plan.expected_cost_musd for name, plan in without_flood.items()}
+    ).astype(float)
+    strategies["expected_cost_without_flood_risk_musd"] = flood_free_cost
+    strategies["flood_risk_premium_musd"] = strategies["expected_cost_musd"] - flood_free_cost
+
+
+def surge_outcome_table(weather_years: tuple[int, ...], plan: SolvedPlan) -> pd.DataFrame:
+    """The optimised plan's cost and service for every surge state and weather year."""
+    return pd.DataFrame([
+        {
+            "scenario": s,
+            "weather_year": year,
+            "surge_m": state.surge_m,
+            "probability": state.probability,
+            "total_cost_musd": o.total_cost_musd,
+            "unserved_mmcf": o.unserved_mmcf,
+            "served_fraction": o.served_fraction,
+            "peaking_mmcf": o.peaking_mmcf,
+        }
+        for state, outcomes in plan.surge_outcomes
+        for s, (year, o) in enumerate(zip(weather_years, outcomes, strict=True))
+    ])
+
+
+def fit_without_flood(
+    demand: np.ndarray,
+    months: tuple[date, ...],
+    prices: np.ndarray,
+    terms: SupplyTerms,
+    capacity: Capacity,
+    fitted: dict[str, SolvedPlan],
+    time_limit_seconds: float | None = None,
+) -> dict[str, SolvedPlan]:
+    """The in-sample strategies as they would be planned if no storm could happen."""
+    if capacity.without_flood is None or _no_state_loses_capacity(capacity):
+        return fitted
+    flood_free = assumptions_from_terms(terms, capacity.without_flood)
+    return fit_strategies(demand, months, prices, flood_free, time_limit_seconds)
+
+
+def _no_state_loses_capacity(capacity: Capacity) -> bool:
+    return all(
+        np.array_equal(state.capacity.available(resource), capacity.without_flood.available(resource))
+        for state in capacity.surge_states if state.probability > 0
+        for resource in RESOURCES
     )
 
 
@@ -233,5 +312,10 @@ def plan_supply(
 
     fitted = fit_strategies(demand, scenarios.months, prices, assumptions, time_limit_seconds)
     held_out = held_out_outcomes(demand, scenarios.months, prices, assumptions, time_limit_seconds)
+    without_flood = fit_without_flood(
+        demand, scenarios.months, prices, terms, capacity, fitted, time_limit_seconds
+    )
     schedule = maintenance_schedule(capacity, assumptions.maintenance, fitted[OPTIMISED].commitments.overhauls)
-    return build_supply_plan(scenarios, demand, prices, assumptions, fitted, held_out, schedule)
+    return build_supply_plan(
+        scenarios, demand, prices, assumptions, fitted, held_out, schedule, without_flood
+    )

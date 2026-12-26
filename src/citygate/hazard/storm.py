@@ -22,6 +22,7 @@ still moving inland.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -36,6 +37,19 @@ SETTLE_SECONDS = 6 * HOUR
 STORM_SECONDS = SURGE_SECONDS + SETTLE_SECONDS
 SEA_MANNING_N = 0.025
 LAND_MANNING_N = 0.1
+
+# ASSUMPTION of the twin, not a measured return-level curve: the chance that the plan year's storm
+# season brings a storm surge of each height (metres). The rest of the probability is no damaging surge.
+SURGE_STATE_PROBABILITIES = {1.0: 0.10, 2.0: 0.03, 3.0: 0.01}
+
+
+def surge_state_probabilities(flood_risk_scale: float = 1.0) -> dict[float, float]:
+    """``{surge_m: probability}`` including no surge (0 m), with every surge's chance multiplied by the scale."""
+    largest_scale = 1.0 / sum(SURGE_STATE_PROBABILITIES.values())
+    if not 0.0 <= flood_risk_scale <= largest_scale:
+        raise ValueError(f"flood_risk_scale must be 0 to {largest_scale:.2f}, got {flood_risk_scale}")
+    surges = {surge: chance * flood_risk_scale for surge, chance in SURGE_STATE_PROBABILITIES.items()}
+    return {0.0: max(1.0 - sum(surges.values()), 0.0), **surges}
 
 
 def surge_level(seconds: float, surge_m: float) -> float:
@@ -74,6 +88,12 @@ def max_site_depths(surge_m: float, sites: list[Site]) -> np.ndarray:
     """The deepest water above ground at each site, over a whole storm. Zero without a surge."""
     if surge_m <= 0.0:
         return np.zeros(len(sites))
+    return np.array(_simulate_storm(surge_m, tuple(sites)))
+
+
+# A storm takes about half a second and every run asks for the same few surges at the same sites.
+@lru_cache(maxsize=32)
+def _simulate_storm(surge_m: float, sites: tuple[Site, ...]) -> tuple[float, ...]:
     water = build_basin()
     columns = np.clip([int(s.x_km / CELL_KM) for s in sites], 0, water.settings.width - 1)
     rows = np.clip([int(s.y_km / CELL_KM) for s in sites], 0, water.settings.height - 1)
@@ -89,7 +109,7 @@ def max_site_depths(surge_m: float, sites: list[Site]) -> np.ndarray:
         wet = water.depth[rows, columns] > water.settings.min_depth
         above_ground = water.surface_height()[rows, columns] - ground
         deepest = np.maximum(deepest, np.where(wet, np.maximum(above_ground, 0.0), 0.0))
-    return deepest
+    return tuple(deepest.tolist())
 
 
 def flood_depths(assets: pd.DataFrame, surge_m: float) -> pd.DataFrame:
