@@ -303,7 +303,16 @@ def test_model_quality_is_labelled_synthetic(rendered):
     _, _, soup = rendered
     text = section_text(soup, "quality")
     assert "synthetic data" in text and "popularity" in text and "raw_pixels" in text
-    assert "above the popular baseline" in text and "above the pixel baseline" in text
+    assert "above the popular baseline" in text
+    assert "handcrafted) is above the best simpler baseline (colour_histogram)" in text
+
+
+def test_a_simpler_embedder_that_wins_is_reported_as_beating_the_default(brief_context):
+    findings = make_findings()
+    findings.metrics.loc[findings.metrics["embedder"] == "colour_histogram", "recall_at_1"] = 0.9
+    soup = parse(render_brief(make_artifacts(findings=findings), brief_context)[0])
+    text = section_text(soup, "quality")
+    assert "handcrafted) is not above the best simpler baseline (colour_histogram)" in text
 
 
 def test_method_footer_names_real_derived_and_synthetic_sources(rendered):

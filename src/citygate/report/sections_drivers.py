@@ -9,6 +9,7 @@ from citygate.forecast.train import MODEL_FACTORIES
 from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.vision.embedders import HandcraftedEmbedder
 
 SYNTHETIC_NOTE = (
     "Measured on synthetic data: the customers, offers, photos and assets are generated, so these figures "
@@ -421,6 +422,19 @@ def _versus_baseline(frame: pd.DataFrame, key: str, baseline_word: str, column: 
     return f"The best {noun} ({best[key]}) is {verdict} the {baseline_word} baseline on this measure."
 
 
+def _default_embedder_versus_baselines(metrics: pd.DataFrame) -> str:
+    """Every embedder but the one that classifies the photos is a baseline it has to beat."""
+    default = HandcraftedEmbedder.name
+    is_default = metrics["embedder"] == default
+    if not is_default.any() or is_default.all():
+        return "There is no simpler embedder to compare the default against."
+    baselines = metrics[~is_default]
+    best = baselines.loc[baselines["recall_at_1"].idxmax()]
+    wins = float(metrics.loc[is_default, "recall_at_1"].max()) > float(best["recall_at_1"])
+    verdict = "above" if wins else "not above"
+    return f"The default embedder ({default}) is {verdict} the best simpler baseline ({best['embedder']}) on Recall@1."
+
+
 def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     recommender = arts.recommendations
     recommender_table = _metric_table(
@@ -433,12 +447,12 @@ def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) ->
         (("recall_at_1", "Recall@1"), ("mean_ap", "Mean AP")),
     )
     recommender_line = _versus_baseline(recommender.metrics, "model", "popular", "recall_at_10", "ranker")
-    search_line = _versus_baseline(search.metrics, "embedder", "pixel", "recall_at_1", "embedder")
+    search_line = _default_embedder_versus_baselines(search.metrics)
     return f"""<h2 id="quality">Model quality</h2>
 <div class="note"><p>{esc(SYNTHETIC_NOTE)}</p></div>
 <h4>Program recommender against popularity</h4>
 {recommender_table}
 {analysis(recommender_line)}
-<h4>Inspection search against raw pixels</h4>
+<h4>Inspection search against simpler embedders</h4>
 {search_table}
 {analysis(search_line)}"""

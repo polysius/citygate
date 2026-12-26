@@ -149,7 +149,8 @@ def make_findings(*, crack_on: str = "CS-B-2") -> InspectionFindings:
         "confidence": [0.9, 0.8, 0.95],
     })
     metrics = pd.DataFrame({
-        "embedder": ["raw_pixels", "texture"], "recall_at_1": [0.41, 0.77], "mean_ap": [0.35, 0.7],
+        "embedder": ["handcrafted", "raw_pixels", "colour_histogram"],
+        "recall_at_1": [0.77, 0.41, 0.6], "mean_ap": [0.7, 0.35, 0.55],
     })
     return InspectionFindings(frame=frame, metrics=metrics)
 
