@@ -21,7 +21,7 @@ SERVICE_PARTIAL = SERVICE_TARGET - 0.03
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
-    ("R2", "Service at least 98 percent in every weather year of the plan's fit"),
+    ("R2", "Service at least 98 percent in every weather year the plan was fitted to"),
     ("R3", "Expected cost no higher than the rule of thumb"),
 )
 
