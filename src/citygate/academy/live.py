@@ -142,6 +142,33 @@ def cheapest_strategy(warehouse: Warehouse) -> ChoiceExercise | None:
     )
 
 
+@generator("surge_capacity_loss_chance")
+def surge_capacity_loss_chance(warehouse: Warehouse) -> ChoiceExercise | None:
+    rows = latest_run_rows(warehouse, "art_capacity_surge_states")
+    if rows is None:
+        return None
+    rows = rows.assign(loses=rows[["pipeline_lost", "peaking_lost", "storage_lost"]].max(axis=1) > 0)
+    states = rows.groupby("surge_m").agg(probability=("probability", "first"), loses=("loses", "any"))
+    chance = states.loc[states["loses"], "probability"].sum()
+    any_surge = states.loc[states.index > 0, "probability"].sum()
+    correct = f"{chance:.1%}"
+    # A loss that cannot happen, or is certain, leaves nothing to work out.
+    if correct in ("0.0%", "100.0%"):
+        return None
+    # The tempting mistakes: counting every surge, the chance of no loss, and only the rarest surge.
+    mistakes = (any_surge, 1 - chance, states.loc[states["probability"] > 0, "probability"].min())
+    others = [label for label in dict.fromkeys(f"{m:.1%}" for m in mistakes) if label != correct]
+    if not others:
+        return None
+    return _question(
+        "surge_capacity_loss_chance",
+        "In the latest run's surge states, what is the chance that a storm surge takes any supply capacity away?",
+        correct, others,
+        f"The states that lose capacity have a {correct} chance together. "
+        f"A surge of any height has {any_surge:.1%}, but a surge that floods no supply site costs nothing.",
+    )
+
+
 @generator("moved_overhaul")
 def moved_overhaul(warehouse: Warehouse) -> ChoiceExercise | None:
     schedule = latest_run_rows(warehouse, "art_maintenance_schedule")

@@ -54,6 +54,14 @@ def add_run(
             "mase": [1.0, 1.0, *([0.7, 0.9] if model == "gbm" else [1.2, 1.4])],
         }),
     }
+    tables["art_capacity_surge_states"] = pd.DataFrame({
+        "surge_m": [0.0, 1.0, 2.0, 3.0],
+        "probability": [0.86, 0.10, 0.03, 0.01],
+        "month": [MONTHS[4]] * 4,
+        "pipeline_lost": 0.0,
+        "peaking_lost": [0.0, 0.0, 0.6, 0.6],  # the 1 m surge takes nothing
+        "storage_lost": 0.0,
+    })
     for name, frame in tables.items():
         warehouse.append(name, frame.assign(run_id=run_id))
 
@@ -81,6 +89,7 @@ def test_each_generator_answers_from_the_latest_run(world):
         "backtest_winner": "gbm",
         "top_ranked_offer": "O3",
         "moved_overhaul": "January 2027",
+        "surge_capacity_loss_chance": "4.0%",
     }
     assert set(expected) == set(GENERATORS)
     for name, answer in expected.items():
@@ -93,8 +102,8 @@ def test_each_generator_answers_from_the_latest_run(world):
 def test_the_older_runs_answers_are_never_used(world):
     old_only = {"CS-1", "overhaul", "rule of thumb", "O1", "March 2027"}
     for name, generator in GENERATORS.items():
-        if name == "moved_overhaul":
-            continue  # its options are months of one window, which both runs share
+        if name in ("moved_overhaul", "surge_capacity_loss_chance"):
+            continue  # both runs share one window of months and one set of surge states
         question = generator(world)
         assert right_answer(question) not in old_only
         assert not old_only & set(question.options) - {"rule of thumb"}
@@ -257,3 +266,15 @@ def test_resolve_live_keeps_the_entry_identity_and_drops_what_cannot_be_built(wo
     assert [e.id for e in resolved] == ["fixed", "supply-q6"]
     assert resolved[1].concepts == ("expected-cost",)
     assert right_answer(resolved[1]) == "optimised"
+
+
+def test_the_surge_question_tells_losing_capacity_from_having_a_surge(world):
+    question = GENERATORS["surge_capacity_loss_chance"](world)
+    assert right_answer(question) == "4.0%"
+    assert "14.0%" in question.options  # the chance of any surge at all
+
+
+@pytest.mark.parametrize("lost", [0.0, 0.6])
+def test_a_loss_that_is_impossible_or_certain_makes_no_surge_question(world, lost):
+    world.execute("UPDATE art_capacity_surge_states SET peaking_lost = ?", [lost])
+    assert GENERATORS["surge_capacity_loss_chance"](world) is None
