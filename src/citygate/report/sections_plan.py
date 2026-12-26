@@ -205,9 +205,9 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
             ),
             recomputes=True,
         )
-        peaking_html = f"{count_cited} of 12 months rely on peaking gas: {named_cited}."
+        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas: {named_cited}."
     else:
-        peaking_html = f"{count_cited} of 12 months rely on peaking gas."
+        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas."
 
     verdict_sentence = (
         "The optimised plan is expected to cost less than the rule of thumb, so the standby fee for peaking "

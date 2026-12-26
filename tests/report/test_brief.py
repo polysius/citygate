@@ -196,6 +196,13 @@ def test_requirements_are_judged_on_the_out_of_sample_figures(brief_context):
     assert "Fails R1, R3" in card.get_text()
 
 
+def test_the_peaking_count_is_stated_out_of_the_months_in_the_plan(brief_context):
+    plan = make_plan()
+    ten_months = dataclasses.replace(plan, by_month=plan.by_month.head(10))
+    soup = parse(render_brief(make_artifacts(plan=ten_months), brief_context)[0])
+    assert "3 of 10 months" in section_text(soup, "bottom-line")
+
+
 def test_requirement_matrix_marks_each_cell(rendered):
     _, claims, soup = rendered
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
