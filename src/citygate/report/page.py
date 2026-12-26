@@ -13,6 +13,7 @@ from citygate.report.sections_drivers import (
     variance_section,
     what_changed,
 )
+from citygate.report.sections_flood import flood_section
 from citygate.report.sections_maintenance import maintenance_section
 from citygate.report.sections_plan import assumptions, bottom_line, candidates, requirement_matrix
 from citygate.report.theme import CSS
@@ -23,6 +24,7 @@ CONTENTS = (
     ("matrix", "Requirement matrix"),
     ("changes", "What changed the plan"),
     ("maintenance", "Turbine maintenance"),
+    ("flood", "Flood risk"),
     ("forecast", "Forecast"),
     ("candidates", "Candidates"),
     ("variance", "Last year's revenue variance"),
@@ -56,6 +58,7 @@ def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str,
         requirement_matrix(artifacts, context, book),
         what_changed(artifacts, context, book),
         maintenance_section(artifacts, context, book),
+        flood_section(artifacts, context, book),
         forecast_section(artifacts, context, book),
         candidates(artifacts, context, book),
         variance_section(artifacts, context, book),

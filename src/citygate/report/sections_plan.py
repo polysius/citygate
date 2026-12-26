@@ -21,7 +21,7 @@ SERVICE_PARTIAL = SERVICE_TARGET - 0.03
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
-    ("R2", "Service at least 98 percent in every weather year the plan was fitted to"),
+    ("R2", "Service at least 98 percent in every weather year the plan was fitted to, averaged over surge states"),
     ("R3", "Expected cost no higher than the rule of thumb"),
 )
 
@@ -39,22 +39,40 @@ def strategy_row(plan, name: str) -> pd.Series:
     return rows.iloc[0]
 
 
-# Each strategy figure is the mean of this column over the weather years, which only the optimised plan stores.
+# Each strategy figure is the mean of this column over the strategy's weather years.
 OUTCOME_COLUMN_OF = {"expected_cost_musd": "total_cost_musd", "served_fraction": "served_fraction"}
+STRATEGY_OUTCOMES_TABLE = "art_plan_strategy_outcomes"
+
+
+def _of_strategy(strategy: str) -> str:
+    return f"strategy = {sql_literal(strategy)}"
 
 
 def cite_strategy_figure(
     book: ClaimBook, scope: Scope, shown: str, *, strategy: str, column: str, text: str, value: float,
     verdict: str = "",
 ) -> str:
-    """Recompute the optimised plan's figure from its outcomes; read the rule of thumb's as stored."""
-    recomputes = strategy == OPTIMISED
-    if recomputes:
-        sql = scope.select(f"avg({OUTCOME_COLUMN_OF[column]})", "art_plan_outcomes")
-    else:
-        sql = scope.select(f"max({column})", "art_plan_strategies", f"strategy = {sql_literal(strategy)}")
+    """Recompute a strategy's figure as the mean over its weather years."""
+    sql = scope.select(f"avg({OUTCOME_COLUMN_OF[column]})", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy))
     return book.cite_artifact(
-        scope, shown, text=text, value=value, sql=sql, recomputes=recomputes, verdict=verdict,
+        scope, shown, text=text, value=value, sql=sql, recomputes=True, verdict=verdict,
+    )
+
+
+def strategy_years(plan, strategy: str) -> pd.DataFrame:
+    """The strategy's outcome in each weather year, averaged over the surge states."""
+    return plan.strategy_outcomes[plan.strategy_outcomes["strategy"] == strategy]
+
+
+def cite_lowest_year_served(
+    plan, scope: Scope, book: ClaimBook, strategy: str, *, verdict: str = "",
+) -> str:
+    worst = float(strategy_years(plan, strategy)["served_fraction"].min())
+    title = STRATEGY_TITLES[strategy]
+    return book.cite_artifact(
+        scope, percent(worst), value=worst, recomputes=True, verdict=verdict,
+        text=f"{title}: served fraction in its worst weather year, averaged over surge states: {worst:.4f}",
+        sql=scope.select("min(served_fraction)", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy)),
     )
 
 
@@ -92,20 +110,13 @@ def _compare(plan, *, held_out: bool) -> Comparison:
 
 
 def cost_gap_sql(scope: Scope, comparison: Comparison, template: str = "{baseline} - {opt}") -> str:
-    """SQL over both strategies' costs; ``template`` uses {baseline} and {opt} for the two expected costs.
+    """SQL over both strategies' costs; ``template`` uses {baseline} and {opt} for the two expected costs."""
+    def expected_cost(name: str) -> str:
+        return scope.rows("avg(total_cost_musd)", STRATEGY_OUTCOMES_TABLE, _of_strategy(name))
 
-    The in-sample optimised cost is computed from its outcomes; every other cost is the stored figure. No
-    other strategy stores its weather years, so a claim built on this is never counted as recomputed.
-    """
-    def stored(name: str) -> str:
-        return scope.rows("max(expected_cost_musd)", "art_plan_strategies", f"strategy = {sql_literal(name)}")
-
-    optimised = (
-        scope.rows("avg(total_cost_musd)", "art_plan_outcomes")
-        if comparison.optimised_name == OPTIMISED
-        else stored(comparison.optimised_name)
-    )
-    return f"SELECT {template.format(baseline=f'({stored(comparison.baseline_name)})', opt=f'({optimised})')} AS value"
+    baseline = f"({expected_cost(comparison.baseline_name)})"
+    optimised = f"({expected_cost(comparison.optimised_name)})"
+    return f"SELECT {template.format(baseline=baseline, opt=optimised)} AS value"
 
 
 def _peaking_months(plan) -> list[str]:
@@ -150,7 +161,7 @@ def _cite_comparison(
     saving_cited = book.cite_artifact(
         scope, musd(abs(saving)),
         text=f"Saving of the optimised plan against the rule of thumb {sample}, in $M: {saving:.2f}",
-        value=saving, sql=cost_gap_sql(scope, comparison),
+        value=saving, sql=cost_gap_sql(scope, comparison), recomputes=True,
     )
     percent_cited = ""
     if comparison.baseline_cost > 0:
@@ -159,6 +170,7 @@ def _cite_comparison(
             scope, f"{abs(saving_percent):.1f}%",
             text=f"Saving of the optimised plan against the rule of thumb {sample}, in percent: {saving_percent:.2f}",
             value=saving_percent, sql=cost_gap_sql(scope, comparison, "100.0 * ({baseline} - {opt}) / {baseline}"),
+            recomputes=True,
         )
     served_cited = cite_strategy_figure(
         book, scope, percent(served), strategy=comparison.optimised_name, column="served_fraction",
@@ -295,17 +307,13 @@ def _service_verdict(served: float) -> str:
     return "P" if served >= SERVICE_PARTIAL else "N"
 
 
-def _worst_year_cell(plan, scope: Scope, book: ClaimBook) -> Cell:
+def _worst_year_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell:
     """The optimiser minimises expected cost, so nothing forces every weather year to be served."""
-    if plan.outcomes.empty:
-        return Cell("unknown", "no weather year outcomes are stored")
-    worst = float(plan.outcomes["served_fraction"].min())
-    verdict = _service_verdict(worst)
-    return Cell(verdict, book.cite_artifact(
-        scope, percent(worst), text=f"Optimised plan: served fraction in its worst weather year: {worst:.4f}",
-        value=worst, recomputes=True, verdict=verdict,
-        sql=scope.select("min(served_fraction)", "art_plan_outcomes"),
-    ))
+    years = strategy_years(plan, strategy)
+    if years.empty:
+        return Cell("unknown", "no weather year outcomes are stored for this strategy")
+    verdict = _service_verdict(float(years["served_fraction"].min()))
+    return Cell(verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
 
 
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:
@@ -324,8 +332,8 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
         ))
         cells[name] = [service_cell]
 
-    cells[OPTIMISED].append(_worst_year_cell(plan, scope, book))
-    cells[RULE_OF_THUMB].append(Cell("unknown", "outcomes per weather year are not stored for this strategy"))
+    for name in (OPTIMISED, RULE_OF_THUMB):
+        cells[name].append(_worst_year_cell(plan, scope, book, name))
 
     comparison = _compare(plan, held_out=has_held_out(plan))
     saving = comparison.saving
@@ -333,7 +341,7 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
     shown = f"{musd(abs(saving))} {'below' if saving >= 0 else 'above'}"
     cells[OPTIMISED].append(Cell(cost, book.cite_artifact(
         scope, shown, text=f"Optimised plan: expected cost below the rule of thumb by, in $M: {saving:.2f}",
-        value=saving, verdict=cost, sql=cost_gap_sql(scope, comparison),
+        value=saving, verdict=cost, sql=cost_gap_sql(scope, comparison), recomputes=True,
     )))
     cells[RULE_OF_THUMB].append(Cell("Y", "the reference strategy"))
     return cells
@@ -391,6 +399,19 @@ def _card_figures(plan, scope: Scope, book: ClaimBook, strategy: str) -> list[st
     return figures
 
 
+def _costliest_year(plan, scope: Scope, book: ClaimBook, strategy: str) -> str:
+    worst = float(strategy_years(plan, strategy)["total_cost_musd"].max())
+    cited = book.cite_artifact(
+        scope, musd(worst), value=worst, recomputes=True,
+        text=(
+            f"Cost of the {STRATEGY_TITLES[strategy].lower()} in its costliest weather year, averaged over "
+            f"surge states, in $M: {worst:.2f}"
+        ),
+        sql=scope.select("max(total_cost_musd)", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy)),
+    )
+    return f"Costliest weather year, averaged over surge states: {cited}"
+
+
 def candidates(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
@@ -398,12 +419,7 @@ def candidates(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     cards = []
     for name in (OPTIMISED, RULE_OF_THUMB):
         meta = _card_figures(plan, scope, book, name)
-        if name == OPTIMISED and not plan.outcomes.empty:
-            worst = float(plan.outcomes["total_cost_musd"].max())
-            meta.append("Costliest weather year: " + book.cite_artifact(
-                scope, musd(worst), text=f"Cost of the optimised plan in its costliest scenario, in $M: {worst:.2f}",
-                value=worst, recomputes=True, sql=scope.select("max(total_cost_musd)", "art_plan_outcomes"),
-            ))
+        meta.append(_costliest_year(plan, scope, book, name))
         verdict = _verdict_summary(cells[name])
         failed = [code for (code, _), c in zip(REQUIREMENTS, cells[name], strict=True) if c.verdict == "N"]
         unknown = [code for (code, _), c in zip(REQUIREMENTS, cells[name], strict=True) if c.verdict == "unknown"]

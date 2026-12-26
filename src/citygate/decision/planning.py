@@ -19,7 +19,7 @@ The folds still split by weather year, and every figure is the probability-weigh
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 
 import numpy as np
@@ -56,6 +56,9 @@ OPTIMISED_FIXED_MAINTENANCE_OUT_OF_SAMPLE = OPTIMISED_FIXED_MAINTENANCE + OUT_OF
 
 # Each fold costs one more mixed integer solve, so this trades run time for training years.
 HOLDOUT_FOLDS = 10
+
+# Nominations closer than this are solver noise, not a commitment that flood risk moved.
+FLOOD_MOVE_TOLERANCE_MMCF = 0.5
 
 # The filing states fees, the peaking price multiple, the standby fee, the penalty and the resale
 # fraction. It does not state these operating limits, so they keep forecast-to-decision's defaults.
@@ -270,6 +273,34 @@ def flood_free_commitments(n_months: int, commitments: Commitments | None) -> pd
         "peaking_active_without_flood": [None] * n_months if commitments is None
         else commitments.peaking_active,
     })
+
+
+@dataclass(frozen=True)
+class MovedCommitments:
+    """The commitments of the optimised plan that differ from those it would make with no storm possible."""
+
+    nomination_months: tuple
+    peaking_months: tuple
+    overhauls: tuple[str, ...]  # asset ids
+
+    @property
+    def count(self) -> int:
+        return len(self.nomination_months) + len(self.peaking_months) + len(self.overhauls)
+
+
+def commitments_moved_by_flood(by_month: pd.DataFrame, maintenance: pd.DataFrame) -> MovedCommitments:
+    """Compare a plan's monthly and overhaul commitments with its ``..._without_flood`` columns."""
+    nominations = (by_month["nomination_mmcf"] - by_month["nomination_without_flood_mmcf"]).abs()
+    peaking = by_month["peaking_active"].astype(bool) != by_month["peaking_active_without_flood"].astype(bool)
+    overhauls = (
+        (pd.to_datetime(maintenance["chosen_month"]) != pd.to_datetime(maintenance["chosen_month_without_flood"]))
+        | (maintenance["kept_usual_date"].astype(bool) != maintenance["kept_usual_date_without_flood"].astype(bool))
+    )
+    return MovedCommitments(
+        nomination_months=tuple(by_month.loc[nominations > FLOOD_MOVE_TOLERANCE_MMCF, "month"]),
+        peaking_months=tuple(by_month.loc[peaking, "month"]),
+        overhauls=tuple(sorted(maintenance.loc[overhauls, "asset_id"])),
+    )
 
 
 def strategy_outcome_table(weather_years: tuple[int, ...], compared: dict[str, list[Outcome]]) -> pd.DataFrame:
