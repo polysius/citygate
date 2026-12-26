@@ -22,7 +22,7 @@ SELECT asset_id, resource, reason, sum(lost_fraction) AS lost
 FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason ORDER BY asset_id, lost DESC"""
 
 MAINTENANCE_SQL = """
-SELECT asset_id, earliest_month, latest_month, rule_month, chosen_month
+SELECT asset_id, earliest_month, latest_month, rule_month, chosen_month, kept_usual_date
 FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"""
 
 REDUCTION_SQL = "SELECT sum(reduction_mmcf) AS total FROM art_demand_adjustment WHERE run_id = ?"
@@ -71,10 +71,15 @@ def print_run_summary(settings: Settings, run_id: str, console: Console) -> None
 
         maintenance = _rows(warehouse, "art_maintenance_schedule", MAINTENANCE_SQL, run_id)
         if not maintenance.empty:
-            table = Table("asset", "earliest", "latest", "usual month", "chosen month", title="Turbine overhauls")
+            table = Table(
+                "asset", "earliest", "latest", "usual month", "chosen month", "kept usual date",
+                title="Turbine overhauls",
+            )
             for row in maintenance.itertuples():
                 months = (row.earliest_month, row.latest_month, row.rule_month, row.chosen_month)
-                table.add_row(row.asset_id, *(str(month)[:7] for month in months))
+                # The plan can start a job earlier in its usual month, so the months alone can hide a move.
+                kept = "yes" if row.kept_usual_date else "no"
+                table.add_row(row.asset_id, *(str(month)[:7] for month in months), kept)
             console.print(table)
 
         reduction = _rows(warehouse, "art_demand_adjustment", REDUCTION_SQL, run_id)

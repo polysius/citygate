@@ -41,7 +41,7 @@ async def test_plan_tab_shows_strategies_bars_derates_overhauls_and_reduction(sm
         bars = _text(app, "#plan-bars")
         assert "2027-02" in bars and "peaking" in bars
         assert ["CS-B", "pipeline", "overhaul", "0.50"] in _cells(app, "#derates")
-        assert _cells(app, "#maintenance") == [["CS-B", "2027-01", "2027-03", "2027-03", "2027-02"]]
+        assert _cells(app, "#maintenance") == [["CS-B", "2027-01", "2027-03", "2027-03", "2027-02", "no"]]
         assert "2027-02" in _text(app, "#reduction")  # the peaking month
         assert "12 MMcf" in _text(app, "#reduction")
 

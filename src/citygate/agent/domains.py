@@ -132,7 +132,10 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         ),
         "art_maintenance_schedule": (
             "The month the plan chose for each turbine overhaul: asset_id, earliest_month, latest_month, "
-            "rule_month (the usual month), chosen_month and share of pipeline capacity. All months are dates."
+            "rule_month (the usual month), chosen_month and share of pipeline capacity. All months are dates. "
+            "rule_start_date is the usual start day; kept_usual_date is false when the plan moved the job, "
+            "even inside its usual month. chosen_month_without_flood and kept_usual_date_without_flood are "
+            "the same choices planned as if no storm could happen."
         ),
         "art_recommendations": (
             "Ranked offers per customer: rank 1 is the best, with score and enroll_probability, the chance "
@@ -141,7 +144,13 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_recsys_metrics": "Accuracy of the recommender models (recall_at_10, ndcg_at_10, mrr, coverage).",
         "art_supply_plan": (
             "The optimised plan, one row per plan month: pipeline nomination_mmcf, "
-            "peaking_active, mean demand, capacities and citygate price."
+            "peaking_active, mean demand, capacities and citygate price. nomination_without_flood_mmcf and "
+            "peaking_active_without_flood are the plan made as if no storm could happen."
+        ),
+        "art_plan_strategy_outcomes": (
+            "Cost and service of every supply strategy in each weather year: strategy, weather_year, "
+            "total_cost_musd, unserved_mmcf, served_fraction, averaged over storm-surge states. Strategies "
+            "ending _out_of_sample are costed on the year held out from their fit."
         ),
         "art_plan_outcomes": (
             "Cost and service of the plan under each weather scenario: total_cost_musd, unserved_mmcf, "

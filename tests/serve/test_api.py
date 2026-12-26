@@ -89,6 +89,7 @@ def test_plan_lists_the_month_chosen_for_each_overhaul(client):
         "latest_month": "2027-03-01",
         "rule_month": "2027-03-01",
         "chosen_month": "2027-02-01",
+        "kept_usual_date": False,
     }]
     older = client.get("/plan", params={"run_id": OLD}).json()["maintenance"]
     assert older[0]["chosen_month"] == "2027-01-01"

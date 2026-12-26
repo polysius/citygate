@@ -181,9 +181,13 @@ class CitygateConsole(App):
         )
         fill_table(
             self.query_one("#maintenance", DataTable),
-            ("asset", "earliest", "latest", "usual month", "chosen month"),
+            ("asset", "earliest", "latest", "usual month", "chosen month", "kept usual date"),
             [
-                (r.asset_id, *(str(m)[:7] for m in (r.earliest_month, r.latest_month, r.rule_month, r.chosen_month)))
+                (
+                    r.asset_id,
+                    *(str(m)[:7] for m in (r.earliest_month, r.latest_month, r.rule_month, r.chosen_month)),
+                    "yes" if r.kept_usual_date else "no",  # a job started earlier in its usual month moved too
+                )
                 for r in view.maintenance.itertuples()
             ],
         )

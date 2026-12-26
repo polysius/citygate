@@ -18,7 +18,7 @@ def test_the_summary_prints_each_overhaul_with_its_window_usual_month_and_chosen
     assert "Turbine overhauls" in printed
     row = next(line for line in printed.splitlines() if "CS-B" in line and "2027-03" in line)
     cells = [cell.strip() for cell in row.split("│") if cell.strip()]
-    assert cells == ["CS-B", "2027-01", "2027-03", "2027-03", "2027-02"]
+    assert cells == ["CS-B", "2027-01", "2027-03", "2027-03", "2027-02", "no"]
 
 
 def test_the_derates_table_says_where_movable_overhauls_are_listed(printed):
