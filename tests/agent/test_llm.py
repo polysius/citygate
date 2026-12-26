@@ -12,6 +12,7 @@ import pytest
 from citygate.agent import llm as llm_module
 from citygate.agent.benchmark import load_questions
 from citygate.agent.llm import AgentError, AnthropicLLM, OfflineLLM, SqlRequest
+from citygate.agent.matching import meaning
 
 REQUEST = SqlRequest(
     question="How many assets?", system="You are a SQL writer.", user="Schema: ...\nQuestion: How many assets?"
@@ -221,6 +222,21 @@ def test_a_question_that_means_something_else_is_declined(offline, question):
 )
 def test_a_reworded_question_with_the_same_meaning_still_matches(offline, question, stored_id):
     assert f"Matched benchmark question {stored_id}" in draft(offline, question).rationale
+
+
+def test_swapping_the_sides_of_a_comparison_changes_the_meaning():
+    assert meaning("Does the rule of thumb cost more than the optimised plan?") != meaning(
+        "Does the optimised plan cost more than the rule of thumb?"
+    )
+    assert meaning("How many days in 2024 had more than 40 heating degree days?") != meaning(
+        "How many days in 40 had more than 2024 heating degree days?"
+    )
+
+
+def test_words_still_move_freely_on_one_side_of_a_comparison():
+    assert meaning("How many days in 2024 had more than 40 heating degree days?") == meaning(
+        "In 2024, how many days had more than 40 heating degree days?"
+    )
 
 
 def test_the_offline_client_cannot_repair(offline):

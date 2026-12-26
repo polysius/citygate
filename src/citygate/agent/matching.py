@@ -24,15 +24,29 @@ SYNONYMS = {
     "minimum": "lowest",
 }
 
+# The two sides of these words cannot swap: "A costs more than B" is not "B costs more than A".
+ORDER_WORDS = frozenset(["than", "minus", "versus", "vs", "before", "after"])
+
 # Numbers keep their sign and decimals; words may be in any script, so that none is silently dropped.
 _TOKEN = re.compile(r"(?<!\w)-?\d+(?:\.\d+)?|\d+|[^\W\d_]+")
 
 
 def meaning(question: str) -> tuple[str, ...]:
-    """The words of ``question`` that decide its answer, in an order that ignores how it was phrased."""
+    """The words of ``question`` that decide its answer, in an order that ignores how it was phrased.
+
+    Words may move freely, except across an order word: each side of one is sorted on its own.
+    """
     text = re.sub(r"\bsend[- ]out\b", "sendout", question.lower())
-    words = (_singular(word) for word in _TOKEN.findall(text) if word not in FILLER)
-    return tuple(sorted(SYNONYMS.get(word, word) for word in words))
+    words = [SYNONYMS.get(_singular(word), _singular(word)) for word in _TOKEN.findall(text) if word not in FILLER]
+    ordered: list[str] = []
+    side: list[str] = []
+    for word in words:
+        if word in ORDER_WORDS:
+            ordered += [*sorted(side), word]
+            side = []
+        else:
+            side.append(word)
+    return tuple(ordered + sorted(side))
 
 
 def _singular(word: str) -> str:
