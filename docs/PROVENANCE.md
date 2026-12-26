@@ -42,7 +42,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   a month that cannot receive it. Both strategies are also scored on weather years they were not fitted to.
   The plan chooses the month of each turbine overhaul. Service is also judged on each strategy's single
   worst weather year and storm surge, beside a ceiling on what any commitment could serve in that case, so
-  a shortfall can be told apart as a capacity limit or a planning choice.
+  a shortfall can be told apart as a capacity limit or a planning choice. The number of weather years the
+  scenarios replay is a graph variable; a plan fitted to another window is also costed on the default 30
+  years, so windows are compared on the same years.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.
@@ -123,7 +125,10 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Flood risk:** the base plan weighs surge states with assumed probabilities, and each scenario is a weather
   year under one state. `flood_risk_scale` multiplies the chance of each surge. The plan stores what the risk
   adds to expected cost. On seed 7 that premium moves no first-stage commitment, even when a 3 m surge is
-  certain, because only LNG-A floods and peaking stays worth contracting.
+  certain, because only LNG-A floods and peaking stays worth contracting. Until the storm month the plan's
+  monthly adjustments are the same in every surge state, so it cannot act on a storm before it comes; on seed 7
+  that changes no figure. The plan is also solved again with each flooded site protected: protecting LNG-A
+  saves about $0.40M a year and lifts the worst case from 97.96% to 98.82%, past the 98% target.
 - **Left out:** the Vulkan renderer, the ImGui graph editor, physics, crowds, animation, characters,
   materials and every game node.
 
