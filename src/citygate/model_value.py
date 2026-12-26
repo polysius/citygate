@@ -195,17 +195,9 @@ def value_views(decision: Decision, truth: AssetReading, views: Mapping[tuple[st
 
 def value_models(warehouse: Warehouse, run_id: str, settings: Settings) -> pd.DataFrame:
     """``value_views`` for the run ``run_id``, whose warehouse and photos are under ``settings``."""
-    decision = _decision_of(warehouse, run_id)
-    stored_health = _rows(warehouse, "art_asset_health", run_id)
-    predicted = AssetHealth(
-        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
-        frame=stored_health[list(AssetHealth.COLUMNS)],
-        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
-    )
-    default_findings = InspectionFindings(
-        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
-        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
-    )
+    decision = decision_of(warehouse, run_id)
+    stored = stored_reading(warehouse, run_id)
+    predicted, default_findings = stored.health, stored.findings
     truth = AssetReading(_true_health(warehouse, predicted), _true_findings(warehouse, default_findings))
 
     inspection_findings = {
@@ -228,7 +220,22 @@ def _rows(warehouse: Warehouse, table: str, run_id: str) -> pd.DataFrame:
     return warehouse.query(f"SELECT * FROM {table} WHERE run_id = ?", [run_id])
 
 
-def _decision_of(warehouse: Warehouse, run_id: str) -> Decision:
+def stored_reading(warehouse: Warehouse, run_id: str) -> AssetReading:
+    """The state of the assets as the run ``run_id`` read it."""
+    stored_health = _rows(warehouse, "art_asset_health", run_id)
+    predicted = AssetHealth(
+        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
+        frame=stored_health[list(AssetHealth.COLUMNS)],
+        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
+    )
+    findings = InspectionFindings(
+        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
+        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
+    )
+    return AssetReading(predicted, findings)
+
+
+def decision_of(warehouse: Warehouse, run_id: str) -> Decision:
     months = plan_year(warehouse)
     scenarios = _rows(warehouse, "art_demand_scenarios", run_id)
     by_year = scenarios.assign(total=scenarios["residential_mmcf"] + scenarios["commercial_mmcf"]).pivot(

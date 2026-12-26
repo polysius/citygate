@@ -161,7 +161,8 @@ uv run citygate results
 
 It runs the decision cycle on seed 7 and the what-if runs `storm_surge_m=3`, `uptake_scale=0`,
 `temperature_shift_f=-3`, `weather_year_count=15` and `trend_weather_years=True` in a temporary data folder. It
-then reads each number from the warehouse those runs wrote. `--data-dir DIR` keeps the runs, and `--out FILE` writes somewhere else.
+then reads each number from the warehouse those runs wrote. It also plans eleven past plan years with and without
+the trend and by the rule of thumb, and costs each plan on the year that followed. `--data-dir DIR` keeps the runs, and `--out FILE` writes somewhere else.
 
 ## Where the twelve projects went
 

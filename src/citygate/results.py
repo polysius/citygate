@@ -24,6 +24,8 @@ from citygate.core.contracts import EVERY_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
+from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
+from citygate.decision.plan_backtest import OPTIMISED_TRENDED, CurrentSystem, plan_backtest
 from citygate.decision.planning import (
     MEAN_WEATHER,
     OPTIMISED,
@@ -45,7 +47,7 @@ from citygate.forecast.scenario_backtest import (
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
-from citygate.model_value import INSPECTION, TRUTH, TURBINE, value_models
+from citygate.model_value import INSPECTION, TRUTH, TURBINE, decision_of, stored_reading, value_models
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
@@ -109,6 +111,11 @@ MODEL_LABELS = {
     "als": "ALS",
     "two_stage_ranker": "Two-stage ranker",
     TRUTH: "The truth",
+}
+PLAN_BACKTEST_LABELS = {
+    OPTIMISED: "Optimised plan, weather years as recorded",
+    OPTIMISED_TRENDED: "Optimised plan, weather years trended",
+    RULE_OF_THUMB: "Rule of thumb",
 }
 REPORTED_HORIZON_DAYS = 7
 # Differences smaller than these are solver noise, not a change in the plan.
@@ -280,6 +287,7 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
             "eval_model_value": value_models(warehouse, baseline_id, settings),
+            "eval_plan_backtest": _plan_backtest(warehouse, baseline, baseline_id),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
@@ -307,6 +315,26 @@ def _scenario_backtest(warehouse: Warehouse, baseline: Tables, variants: Sequenc
         sorted({_weather_year_count(tables) for tables in (baseline, *variants)}),
         weather_candidates(baseline["art_forecast_backtest"]),
         sorted({_is_trended(tables) for tables in (baseline, *variants)}),
+    )
+
+
+def _plan_backtest(warehouse: Warehouse, baseline: Tables, baseline_id: str) -> pd.DataFrame:
+    """Plans for the backtest's past plan years, costed on what happened. See citygate.decision.plan_backtest."""
+    decision = decision_of(warehouse, baseline_id)
+    reduction = baseline["art_demand_adjustment"].groupby("month")["reduction_mmcf"].sum().sort_index()
+    return plan_backtest(
+        sendout_by_sector(warehouse.query("SELECT date, sector, mmcf FROM fct_sendout_daily")),
+        weather_daily(warehouse.query("SELECT date, tavg_f, hdd65 FROM fct_weather_daily")),
+        warehouse.query("SELECT month, citygate_price FROM fct_gas_monthly ORDER BY month"),
+        past_plan_starts(decision.months[0]),
+        weather_candidates(baseline["art_forecast_backtest"]),
+        CurrentSystem(
+            decision.terms,
+            decision.capacity(stored_reading(warehouse, baseline_id)),
+            reduction.to_numpy(),
+        ),
+        weather_year_count=_weather_year_count(baseline),
+        time_limit_seconds=PLAN_TIME_LIMIT_SECONDS,
     )
 
 
@@ -919,6 +947,7 @@ def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tabl
         "### The weather window",
         _same_years_comparison(runs),
         _own_years_comparison(runs),
+        _plan_backtest_section(baseline["eval_plan_backtest"]),
     ])
 
 
@@ -1011,6 +1040,88 @@ def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:
         f" The {_weather_year_count(shorter)}-year window leaves out weather year "
         f"{joined([str(year) for year in dropped])}, where the baseline's lowest single case falls."
     )
+
+
+def _plan_backtest_section(backtest: pd.DataFrame) -> str:
+    """What the plans made for past plan years cost in those years."""
+    costs = backtest.pivot(index="plan_start", columns="strategy", values="realised_cost_musd").sort_index()
+    years = len(costs)
+    intro = (
+        f"Each of the {years} plan years starting {_month(costs.index[0])} to {_month(costs.index[-1])} is planned "
+        "from the send-out, weather and citygate prices before it: the optimised plan on the weather years as "
+        "recorded, the optimised plan on the weather years moved along their trend, and the rule of thumb on the "
+        "recorded ones. Each plan's commitments are then costed on that year's actual residential and commercial "
+        "send-out, from the real EIA totals, at its actual citygate prices. Only the no-surge state is costed, "
+        "because no storm surge is recorded in these years."
+    )
+    filled = int(backtest.groupby("plan_start")["filled_price_months"].first().sum())
+    if filled:
+        intro += (
+            " Where a month has no published citygate price, its value is interpolated from its neighbours "
+            f"(months filled: {filled})."
+        )
+    return "\n\n".join([
+        "#### Plans costed on the years that happened",
+        intro,
+        _realised_table(backtest, costs),
+        _trend_difference_sentence(costs),
+        _plan_backtest_limits(backtest, years),
+    ])
+
+
+def _realised_table(backtest: pd.DataFrame, costs: pd.DataFrame) -> str:
+    cheapest = costs.sub(costs.min(axis=1), axis=0).map(_is_tie)
+    rows = []
+    for name, label in PLAN_BACKTEST_LABELS.items():
+        won = [str(pd.Timestamp(start).year) for start in costs.index[cheapest[name]]]
+        rows.append([
+            label,
+            f"{costs[name].mean():,.1f}",
+            _served(backtest.loc[backtest["strategy"] == name, "served_fraction"].min()),
+            f"{len(won)} of {len(costs)}: {', '.join(won)}" if won else f"0 of {len(costs)}",
+        ])
+    header = [
+        "Strategy", "Mean realised cost ($M a plan year)", "Lowest share of a year's demand served",
+        "Plan years with the lowest cost, by starting year",
+    ]
+    note = "Plans within $0.05M of the cheapest in a year share it."
+    return f"{_table(header, rows)}\n\n{note}"
+
+
+def _trend_difference_sentence(costs: pd.DataFrame) -> str:
+    difference = costs[OPTIMISED_TRENDED] - costs[OPTIMISED]
+    cheaper = int(((difference < 0) & ~difference.map(_is_tie)).sum())
+    dearer = int(((difference > 0) & ~difference.map(_is_tie)).sum())
+    ties = len(costs) - cheaper - dearer
+    tied = f", with {ties} the same to within $0.05M" if ties else ""
+    largest = difference.abs().idxmax()
+    return (
+        f"On average over the {len(costs)} plan years the trended plan's realised cost was "
+        f"{_cheaper_than(-difference.mean(), costs[OPTIMISED].mean())} the as-recorded plan's. It was cheaper in "
+        f"{cheaper} of the {len(costs)} years and dearer in {dearer}{tied}. Year by year the difference, trended less "
+        f"as recorded, ran from {_signed_musd(difference.min())} to {_signed_musd(difference.max())}. The largest "
+        f"single difference is in the plan year starting {_month(largest)}; without that year the average difference "
+        f"is {_signed_musd(difference.drop(largest).mean())}."
+    )
+
+
+def _plan_backtest_limits(backtest: pd.DataFrame, years: int) -> str:
+    limits = (
+        f"These are {years} years, too few to separate a small difference from luck. Supply terms, capacity, "
+        "overhaul jobs, surge states and efficiency programs have no history, so every year takes those of the "
+        "current plan year, month by month. Costs are in each year's own prices with the current filed fees and "
+        "penalty. The adjustments after the commitments see the whole year, which flatters every plan."
+    )
+    fewest, most = backtest["weather_years"].min(), backtest["weather_years"].max()
+    if fewest < most:
+        limits += f" The earliest plan years had as few as {fewest} weather years to replay, not {most}."
+    widest_gap = backtest["relative_gap"].max()
+    if widest_gap > SHARE_TOLERANCE:
+        limits += (
+            f" The solver stopped at its time limit on some fits, which may then cost up to {widest_gap:.2%} "
+            "more than the best plan on their own scenarios."
+        )
+    return limits
 
 
 # --- Forecasting -------------------------------------------------------------------------------
