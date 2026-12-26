@@ -264,6 +264,10 @@ def test_the_average_winter_plan_and_perfect_foresight_are_reported_on_the_fitte
     assert "| Perfect weather foresight | 98.5 | cost only |" in text
     assert "The optimised plan is expected to cost $4.0M (3.8%) less than it" in text
     assert "would save $1.5M a year" in text
+    # Foresight costs the same in or out of sample, so the held-out gap is against the held-out cost of 110.0.
+    assert "and $11.5M against the optimised plan's cost on held-out years" in text
+    assert "Only within the model do these figures bound what knowing the weather better is worth." in text
+    assert "No weather forecast could save" not in text
     assert "contracts peaking in 1 months against 2" not in text
     assert "contracts peaking in 1 month against 2" in text
 
@@ -446,7 +450,8 @@ def test_the_turbine_section_costs_each_model_on_true_capacity():
     assert "| Gradient boosting | 9.23 | 100.00 | +0.00 | 98.0% |" in text
     assert "| Linear regression | 11.53 | 110.42 | +10.42 | 91.0% |" in text
     assert "| The truth | | 100.00 | +0.00 | 98.0% |" in text
-    assert "is +$0.00M for Gradient boosting and +$10.42M for Linear regression." in text
+    # The table carries the added costs; no sentence repeats them.
+    assert "the added cost against the truth is +$0.00M for Gradient boosting" not in text
     assert "a unit that reaches its true end of life first is out from then" in text
 
 
@@ -454,7 +459,7 @@ def test_the_inspection_section_says_plainly_that_a_faultless_default_adds_no_co
     all_correct = pd.DataFrame({"image_id": ["p1", "p2", "p3"], "true_class": ["clean", "crack", "clean"]})
     text = _flat(_render(_tables(eval_inspection_truth=all_correct)))
 
-    assert "matches the truth on all 3 asset photos, so its added cost is zero, against +$0.25M for" in text
+    assert "matches the truth on all 3 asset photos, so its added cost is zero. The added cost is +$0.25M for" in text
     assert "in September 2026, when the run's plan nominates 1,000 of the 3,000 MMcf" in text
     assert "| Handcrafted (default) | 0.975 | 100.00 | +0.00 | 98.0% |" in text
     # A served fraction just short of the target does not print as the target.
@@ -615,6 +620,8 @@ def test_the_weather_window_table_shows_cost_worst_case_and_bias_of_each_window(
     assert "| 2 (baseline) | 110.0 | 91.0% | +5.0% |" in text
     assert "| 1 | 101.5 | 91.0% | +3.0% |" in text
     assert "The 1-year window leaves out weather year 2015, where the baseline's lowest single case falls." in text
+    assert "A shorter window replays the warmer recent years" in text
+    assert "warm bias" not in text
 
 
 def test_a_shorter_window_is_compared_with_the_baseline_on_the_same_years_first():
@@ -658,7 +665,8 @@ def test_the_scenario_bias_sentences_add_the_trended_rebuilds_and_the_trend_per_
 
     assert "trend fitted to the weather years before that plan year, the mean ran 1.0% above" in text
     assert wording in text
-    assert "rest on 1 rebuilt plan years, which limits how far they can be trusted." in text
+    assert "Both sets of figures rest on the same 1 rebuilt plan years." in text
+    assert "The trend was tried because of the bias as recorded, on those years, so they do not test it" in text
 
 
 def test_the_plans_for_past_years_are_compared_on_what_they_cost_in_those_years():
@@ -673,6 +681,18 @@ def test_the_plans_for_past_years_are_compared_on_what_they_cost_in_those_years(
     assert "ran from -$2.0M to +$10.0M" in text
     assert "in the plan year starting September 2025; without that year the average difference is -$2.0M." in text
     assert "as few as 29 weather years to replay, not 30" in text
+    assert "realised cost was the same as the rule of thumb's on average" in text
+
+
+def test_the_past_years_compare_the_optimised_plan_with_the_rule_of_thumb_on_cost_and_worst_year():
+    backtest = pd.concat([_backtest(count=2), _backtest(count=2, scenario=101.0, trended=True)])
+    baseline = _tables(eval_scenario_backtest=backtest, eval_plan_backtest=_plan_backtest(rule=(1020.0, 1220.0)))
+    text = _flat(_render(baseline, [("trend_weather_years=True", _trended_run(0.05))]))
+
+    assert (
+        "The as-recorded optimised plan's realised cost was $20.0M (1.8%) less than the rule of thumb's on average, "
+        "and in its worst year it served 100.0% of demand against 100.0%." in text
+    )
 
 
 def test_nothing_is_said_about_a_trend_when_no_run_used_one():
@@ -829,6 +849,31 @@ def test_the_sensitivity_table_lists_the_largest_cost_swing_first_with_its_data_
     )
     assert text.index(price) < text.index(peaking)
     assert "Cost moves most with citygate price level (real, -$8.0M at -10% and +$8.0M at +10%)" in text
+
+
+def test_an_input_that_raises_cost_both_ways_is_named_and_take_or_pay_explains_pipeline_capacity():
+    unmoved = ((), (), (), 0, 0.0)
+    pipeline = pd.DataFrame(
+        [
+            ("Pipeline capacity", "synthetic", -0.1, 101.5, 0.97, *unmoved),
+            ("Pipeline capacity", "synthetic", 0.1, 101.0, 0.99, *unmoved),
+        ],
+        columns=_sensitivity().columns,
+    )
+    text = _flat(_render(_tables(eval_sensitivity=pd.concat([_sensitivity(), pipeline], ignore_index=True))))
+
+    assert "Pipeline capacity raises cost whichever way it moves." in text
+    assert "take-or-pay bill, which is owed on the contracted capacity" in text
+
+
+def test_no_both_ways_sentence_when_every_input_lowers_cost_at_one_end():
+    text = _flat(_render(_tables(eval_sensitivity=_sensitivity())))
+
+    assert "whichever way" not in text
+
+
+def test_the_what_if_intro_says_a_temperature_shift_is_costed_on_its_shifted_years():
+    assert "A temperature shift is the exception: it is costed on the shifted years" in _flat(_render())
 
 
 def test_the_sensitivity_section_names_the_moves_that_reach_the_service_target():

@@ -24,6 +24,8 @@ SYNTHETIC = "synthetic"
 NOMINATION_CHANGE_SHARE = 0.01
 # Smaller differences are solver noise, which matters where the baseline nominates next to nothing.
 NOMINATION_NOISE_MMCF = 0.5
+# Take-or-pay is owed on this input, so it can raise cost both ways; RESULTS explains that by name.
+PIPELINE_CAPACITY = "Pipeline capacity"
 COLUMNS = (
     "input", "source", "step", "expected_cost_musd", "lowest_served_fraction", "peaking_added", "peaking_dropped",
     "overhauls_moved", "nomination_months_moved", "relative_gap",
@@ -105,7 +107,7 @@ INPUTS: tuple[MovableInput, ...] = (
         lambda inputs, factor: replace(inputs, program_reduction=inputs.program_reduction * factor),
     ),
     MovableInput("Storm surge probabilities", SYNTHETIC, _with_surge_chances_scaled),
-    _term("pipeline_capacity_mmcf", "Pipeline capacity"),
+    _term("pipeline_capacity_mmcf", PIPELINE_CAPACITY),
     _term("storage_capacity_mmcf", "Storage capacity"),
     _term("peaking_capacity_mmcf", "Peaking capacity"),
     _term("pipeline_min_take_fraction", "Pipeline take-or-pay share"),

@@ -490,9 +490,9 @@ def value_weather_information(
       year with its commitments fixed. Its cost less the optimised plan's is the value of the stochastic solution.
     * ``PERFECT_WEATHER``: the mean over the years of the cheapest plan for that year alone, the surge still
       unknown. The optimised plan's cost less this is the expected value of perfect information on the weather.
-      It is an upper bound on what a better weather forecast could save the plan, because no forecast can say
-      more about a year than its exact demand. The recourse already sees the whole weather year, so it measures
-      only what knowing the year before committing is worth.
+      Only within the model does it bound what knowing the weather better could save: it takes these years and
+      their demand as the possible ones, and the recourse already sees the whole weather year, so it leaves out what
+      a forecast is worth to the adjustments after the commitments.
 
     The optimised plan was chosen on these years, which favours it against the mean-weather plan.
     ``lowest_served_fraction`` and the commitments are blank for ``PERFECT_WEATHER``, which commits differently
