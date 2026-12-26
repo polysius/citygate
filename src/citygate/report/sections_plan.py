@@ -268,6 +268,12 @@ def _direction(comparison: Comparison) -> str:
     return "less" if comparison.saving >= 0 else "more"
 
 
+def storm_is_certain(surges: pd.DataFrame) -> bool:
+    """Whether the run set a storm as certain (``storm_surge_m``), so no assumed probability enters its figures."""
+    heights = surges["surge_m"].unique()
+    return len(heights) == 1 and heights[0] > 0
+
+
 def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> str:
     """What protecting one flooded site would do for R2; empty when no single protection would meet it."""
     if plan.site_protection.empty:
@@ -291,9 +297,12 @@ def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> s
     if value < NO_VALUE_MUSD:
         return f"{sentence}."
     value_cited = cite_protection_value(scope, book, asset_id, value)
+    rests_on = "with the storm certain in this run" if storm_is_certain(plan.surge_outcomes) else (
+        "under assumed surge probabilities"
+    )
     return (
-        f"{sentence}, and save {value_cited} of expected cost a year (a lower bound, under assumed surge "
-        "probabilities)."
+        f"{sentence}, and save {value_cited} of expected cost a year ({rests_on}; it leaves out repair costs and "
+        "safety)."
     )
 
 

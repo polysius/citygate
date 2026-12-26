@@ -22,6 +22,7 @@ from citygate.report.sections_plan import (
     cite_protected_lowest_served,
     cite_protection_value,
     service,
+    storm_is_certain,
     strategy_row,
 )
 
@@ -32,12 +33,6 @@ SAME_SERVICE = 1e-9
 
 def surge_label(surge_m: float) -> str:
     return "No surge" if surge_m == 0 else f"{plain(surge_m)} m surge"
-
-
-def storm_is_certain(surges: pd.DataFrame) -> bool:
-    """Whether the run set a storm as certain (``storm_surge_m``), so no assumed probability enters its figures."""
-    heights = surges["surge_m"].unique()
-    return len(heights) == 1 and heights[0] > 0
 
 
 def _surge_table(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:

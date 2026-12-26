@@ -381,7 +381,21 @@ def test_the_bottom_line_names_the_protection_that_would_meet_r2(run, brief_cont
     assert "misses R2" in sentence and "serves 95.0%" in sentence
     assert "no commitment could serve more than 95.0% there" in sentence
     assert "Protecting LNG-A from flood would meet it, with a worst case of 98.8%" in sentence
-    assert "save $0.30M of expected cost a year (a lower bound, under assumed surge probabilities)" in sentence
+    assert (
+        "save $0.30M of expected cost a year (under assumed surge probabilities; it leaves out repair costs and "
+        "safety)"
+    ) in sentence
+
+
+def test_the_bottom_line_speaks_of_no_probabilities_when_the_storm_is_certain(run, brief_context):
+    plan = plan_missing_r2_at_the_ceiling(protected_lowest={"LNG-A": 0.9882})
+    # A run that sets a storm as certain weighs that one surge alone.
+    plan.surge_outcomes["surge_m"] = 2.0
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "(with the storm certain in this run; it leaves out repair costs and safety)" in sentence
+    assert "probabilities" not in sentence
 
 
 def test_the_bottom_line_names_a_less_valuable_site_when_only_it_meets_r2(run, brief_context):
@@ -434,7 +448,7 @@ def test_the_bottom_line_does_not_print_a_narrow_miss_as_the_target(run, brief_c
     ("protected_lowest", "ending"),
     [
         (None, "the worst case serves 95.0%."),
-        ({"LNG-A": 0.9882}, "(a lower bound, under assumed surge probabilities)."),
+        ({"LNG-A": 0.9882}, "(under assumed surge probabilities; it leaves out repair costs and safety)."),
     ],
 )
 def test_the_bottom_line_omits_the_ceiling_a_run_did_not_store(run, brief_context, protected_lowest, ending):
