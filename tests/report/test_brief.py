@@ -446,7 +446,8 @@ def test_forecast_section_shows_the_honest_error_and_labels_the_known_weather_on
     assert first_row[headers.index("Champion MASE")] == "0.620"
     assert first_row[headers.index("Champion MASE given actual weather (diagnostic)")] == "0.440"
     text = section_text(soup, "forecast")
-    assert "weather known on the day it is made" in text
+    assert "send-out only through the last month end" in " ".join(text.split())
+    assert "weather known up to that day" in " ".join(text.split())
     assert "month ahead" in text and "6.3%" in text and "11.8%" in text
 
 

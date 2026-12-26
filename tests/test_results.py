@@ -247,6 +247,8 @@ def test_the_flood_section_names_the_commitments_flood_risk_moved():
 def test_the_forecast_section_names_the_champion_and_both_kinds_of_error():
     text = _flat(_render())
 
+    assert "send-out only through the last month end on or before the day it is made" in text
+    assert "repeats the latest known week" in text
     assert "The champion is HDD regression." in text
     assert "lowers the mean MASE by at least 5%" in text
     assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% |" in text

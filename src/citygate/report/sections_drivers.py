@@ -342,10 +342,11 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
     return f"""<h2 id="forecast">Forecast</h2>
 <p>The champion model is {champion_cited}, chosen by backtest: a more complex model takes over only when it cuts
-the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error scaled by the
-seasonal naive forecast, so a value below the naive row means the model beats repeating last season. Each
-forecast is scored using only the weather known on the day it is made. A score given the actual weather of the
-target days is a diagnostic and plays no part in choosing the champion.</p>
+the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error divided by the
+error, on the training data, of repeating the value of one week before. A value below the naive row means the model
+beats repeating the latest known week. Each forecast sees send-out only through the last month end on or before the
+day it is made, and weather known up to that day. A score given the actual weather of the target days is a diagnostic
+and plays no part in choosing the champion.</p>
 {backtest_html}
 {_month_ahead(book, scope, backtest, forecast.champion, naive)}
 <p>Drift of the latest complete heating season's heating degree days against earlier heating seasons, as a
