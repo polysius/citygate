@@ -58,6 +58,7 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
     assert {row[0] for row in gold("q22")} == {"CS-N-1", "LNG-A"}
     assert gold("q23") == (("thermostat",),)
     assert gold("q29") == (("CS-C-2", MONTHS[3]), ("CS-N-1", MONTHS[1]))  # each overhaul's chosen month
+    assert gold("q30") == ((0.40,),)  # the optimised row of the latest run, not the older 0.75
 
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
@@ -79,7 +80,7 @@ def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):
     report = evaluate(Agent(real_gold, llm), real_gold, QUESTIONS, llm.mode)
 
     assert report["summary"]["questions"] == 16
-    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 30)}
+    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 31)}
     assert report["summary"]["execution_accuracy"] == 1.0
 
 

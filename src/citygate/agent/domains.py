@@ -61,7 +61,8 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "offer", "offers", "recommendation", "recommendations", "recommended", "price", "prices",
         "demand", "forecast", "scenario", "scenarios", "residential", "commercial", "degree", "heating",
         "hdd", "mmcf", "cost", "served", "unserved", "run", "runs", "inspection", "inspections",
-        "defect", "flood", "variance", "revenue", "health", "alert", "alerts", "compressor",
+        "defect", "flood", "surge", "storm", "premium", "variance", "revenue", "health", "alert", "alerts",
+        "compressor",
         "interaction", "interactions", "enroll", "enrollment", "station", "stations", "town", "towns",
         "segment", "segments", "maintenance", "overhaul", "overhauls", "turbine", "turbines",
     ]),
@@ -105,10 +106,19 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_asset_health_metrics": "Accuracy of the remaining-life models (rmse, nasa_score).",
         "art_inspection_findings": "Defect class predicted for each inspection photo of an asset, with confidence.",
         "art_inspection_metrics": "Accuracy of the visual-search embedders (recall_at_1, mean_ap).",
-        "art_flood_impact": "Flood depth at each asset for a storm surge (surge_m) in a storm month.",
+        "art_flood_impact": (
+            "Flood depth at each asset for a storm made certain with storm_surge_m; surge_m and the depths "
+            "are 0 without one. The surges the plan weighs are in art_capacity_surge_states."
+        ),
         "art_capacity": (
             "Share of pipeline, peaking and storage capacity still available in each "
-            "plan month, after fixed derates and before the movable overhauls the plan schedules."
+            "plan month, after fixed derates and before the movable overhauls the plan schedules. The storm surges "
+            "the plan only weighs are not taken off; they are in art_capacity_surge_states."
+        ),
+        "art_capacity_surge_states": (
+            "The storm-surge states the plan weighs, one row per surge_m and plan month: probability of that "
+            "surge (the same on every month's row, and 1 summed over the surges; surge_m 0 is no damaging "
+            "surge) and pipeline_lost, peaking_lost and storage_lost, the share of each resource it takes away."
         ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "
@@ -134,13 +144,21 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "peaking_active, mean demand, capacities and citygate price."
         ),
         "art_plan_outcomes": (
-            "Cost and service of the plan under each weather scenario: "
-            "total_cost_musd, unserved_mmcf, served_fraction."
+            "Cost and service of the plan under each weather scenario: total_cost_musd, unserved_mmcf, "
+            "served_fraction. Each is the probability-weighted mean over the storm-surge states."
+        ),
+        "art_plan_surge_outcomes": (
+            "Cost and service of the optimised plan for every storm-surge state and weather scenario: surge_m, "
+            "probability of the surge (not of the row), total_cost_musd, unserved_mmcf, served_fraction and "
+            "peaking_mmcf."
         ),
         "art_plan_strategies": (
             "Expected cost and served fraction of each supply strategy the optimiser compared. "
             "optimised_fixed_maintenance keeps every overhaul on its usual date; names ending "
-            "_out_of_sample are scored on weather years held out from the fit."
+            "_out_of_sample are scored on weather years held out from the fit. expected_cost_musd weighs the "
+            "storm-surge states. expected_cost_without_flood_risk_musd is the cost when planned as if no storm "
+            "could happen, and flood_risk_premium_musd is the difference, what flood risk adds. Both are NULL "
+            "on the _out_of_sample rows."
         ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "

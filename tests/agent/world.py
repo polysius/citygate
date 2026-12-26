@@ -32,11 +32,11 @@ def build_world(warehouse: Warehouse) -> None:
     )
     add_run(warehouse, OLD_RUN, datetime(2026, 1, 1, tzinfo=UTC), peak_month=2, minimum_served=0.50,
             cheapest="naive", alerts=["CS-S-1"], lost={"CS-S-2": ("pipeline", 0.25, "rul alert")},
-            top_offer="O1", worst_variance_month=0)
+            top_offer="O1", worst_variance_month=0, flood_premium=0.75)
     add_run(warehouse, NEW_RUN, datetime(2026, 2, 1, tzinfo=UTC), peak_month=5, minimum_served=0.97,
             cheapest="optimised", alerts=["CS-N-1", "CS-C-2"],
             lost={"CS-N-1": ("pipeline", 0.25, "rul alert"), "LNG-A": ("peaking", 0.60, "flood depth 0.8 m")},
-            top_offer="O3", worst_variance_month=3)
+            top_offer="O3", worst_variance_month=3, flood_premium=0.40)
 
 
 def _recsys_gold(warehouse: Warehouse) -> None:
@@ -79,7 +79,7 @@ def _recsys_gold(warehouse: Warehouse) -> None:
 def add_run(
     warehouse: Warehouse, run_id: str, started_at: datetime, *, peak_month: int, minimum_served: float,
     cheapest: str, alerts: list[str], lost: dict[str, tuple[str, float, str]], top_offer: str,
-    worst_variance_month: int,
+    worst_variance_month: int, flood_premium: float = 0.25,
 ) -> None:
     """Record a run and the artifact rows it wrote, stamped with ``run_id`` like RunContext.save does."""
     warehouse.execute("INSERT INTO runs VALUES (?, 'test', '{}', ?, NULL, 'ok')", [run_id, started_at])
@@ -113,6 +113,19 @@ def add_run(
         "expected_cost_musd": [100.0 if cheapest == "optimised" else 130.0, 100.0 if cheapest == "naive" else 130.0],
         "served_fraction": [0.99, 0.98],
     })
+    strategies["flood_risk_premium_musd"] = [flood_premium, 2 * flood_premium]
+    strategies["expected_cost_without_flood_risk_musd"] = (
+        strategies["expected_cost_musd"] - strategies["flood_risk_premium_musd"]
+    )
+    surge_capacity = pd.DataFrame({
+        "surge_m": [0.0, 3.0], "probability": [0.9, 0.1], "month": [MONTHS[4]] * 2,
+        "pipeline_lost": [0.0, 0.0], "peaking_lost": [0.0, 0.6], "storage_lost": [0.0, 0.0],
+    })
+    surge_outcomes = pd.DataFrame({
+        "scenario": [0, 0], "weather_year": [2015, 2015], "surge_m": [0.0, 3.0], "probability": [0.9, 0.1],
+        "total_cost_musd": [100.0, 110.0], "unserved_mmcf": [0.0, 5.0], "served_fraction": [0.999, minimum_served],
+        "peaking_mmcf": [0.0, 10.0],
+    })
     outcomes = pd.DataFrame({
         "scenario": [0, 1], "weather_year": [2015, 2016], "total_cost_musd": [100.0, 140.0],
         "unserved_mmcf": [0.0, 5.0], "served_fraction": [0.999, minimum_served],
@@ -145,7 +158,8 @@ def add_run(
         "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
         "art_recommendations": recommendations,
         "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
-        "art_revenue_variance": variance,
+        "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
+        "art_plan_surge_outcomes": surge_outcomes,
     }
     for table, frame in frames.items():
         stamped = frame.copy()
