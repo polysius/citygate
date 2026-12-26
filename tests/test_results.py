@@ -38,6 +38,7 @@ def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
         "nomination_mmcf": [nomination] * 12,
         "peaking_active": [month in peaking_months for month in range(12)],
         "mean_demand_mmcf": [900.0] * 12,
+        "pipeline_cap_mmcf": [3000.0] * 12,
         "nomination_without_flood_mmcf": [nomination] * 12,
         "peaking_active_without_flood": [month in peaking_months for month in range(12)],
     })
@@ -120,6 +121,20 @@ def _scenarios(shift=0.0, weather_years=(2014, 2015)):
     })
 
 
+def _model_value(default_added=0.0):
+    return pd.DataFrame(
+        [
+            ("inspection", "handcrafted", 100.0 + default_added, default_added, 0.98),
+            ("inspection", "colour_histogram", 100.25, 0.25, 0.97999),
+            ("turbine", "gradient_boosting", 100.0, -0.000001, 0.98),
+            ("turbine", "linear_regression", 110.42, 10.42, 0.91),
+            ("inspection", "truth", 100.0, 0.0, 0.98),
+            ("turbine", "truth", 100.0, 0.0, 0.98),
+        ],
+        columns=["kind", "model", "expected_cost_musd", "added_cost_musd", "lowest_served_fraction"],
+    )
+
+
 def _tables(**replaced):
     tables = {
         "art_plan_strategies": _strategies(),
@@ -149,7 +164,7 @@ def _tables(**replaced):
         "art_forecast_points": pd.DataFrame({"model": ["hdd_regression"] * 3}),
         "art_asset_health": pd.DataFrame({"asset_id": ["CS-C-4", "CS-N-1"], "is_alert": [True, False]}),
         "art_asset_health_metrics": pd.DataFrame(
-            {"model": ["gradient_boosting"], "rmse": [9.23], "nasa_score": [294.2]}
+            {"model": ["linear_regression", "gradient_boosting"], "rmse": [11.53, 9.23], "nasa_score": [410.0, 294.2]}
         ),
         "art_inspection_metrics": pd.DataFrame({
             "embedder": ["handcrafted", "colour_histogram"], "recall_at_1": [0.975, 0.613], "mean_ap": [0.59, 0.33],
@@ -163,6 +178,7 @@ def _tables(**replaced):
             "customer_id": ["C00001", "C00002"], "offer_id": "O0001", "rank": 1, "enroll_probability": [0.012, 0.012],
         }),
         "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
+        "eval_model_value": _model_value(),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -368,6 +384,34 @@ def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
     assert "| Colour histogram (baseline) | 0.613 | 0.330 |" in text
 
 
+def test_the_turbine_section_costs_each_model_on_true_capacity():
+    text = _flat(_render())
+
+    assert "| Gradient boosting | 9.23 | 100.00 | +0.00 | 98.0% |" in text
+    assert "| Linear regression | 11.53 | 110.42 | +10.42 | 91.0% |" in text
+    assert "| The truth | | 100.00 | +0.00 | 98.0% |" in text
+    assert "is +$0.00M for Gradient boosting and +$10.42M for Linear regression." in text
+    assert "a unit that reaches its true end of life first is out from then" in text
+
+
+def test_the_inspection_section_says_plainly_that_a_faultless_default_adds_no_cost():
+    all_correct = pd.DataFrame({"image_id": ["p1", "p2", "p3"], "true_class": ["clean", "crack", "clean"]})
+    text = _flat(_render(_tables(eval_inspection_truth=all_correct)))
+
+    assert "matches the truth on all 3 asset photos, so its added cost is zero, against +$0.25M for" in text
+    assert "in September 2026, when the run's plan nominates 1,000 of the 3,000 MMcf" in text
+    assert "| Handcrafted (default) | 0.975 | 100.00 | +0.00 | 98.0% |" in text
+    # A served fraction just short of the target does not print as the target.
+    assert "| Colour histogram (baseline) | 0.613 | 100.25 | +0.25 | 97.999% |" in text
+
+
+def test_a_default_embedder_with_errors_is_reported_with_its_added_cost():
+    text = _flat(_render(_tables(eval_model_value=_model_value(default_added=1.5))))
+
+    assert "so its added cost is zero" not in text
+    assert "+$1.50M for Handcrafted (default)" in text
+
+
 @pytest.mark.parametrize(
     ("probability", "comparison"), [(0.012, "is 20% below it"), (0.018, "is 20% above it"), (0.015, "matches it")]
 )
@@ -558,6 +602,7 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
 
     monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
+    monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)

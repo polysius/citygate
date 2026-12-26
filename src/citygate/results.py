@@ -18,6 +18,7 @@ from pathlib import Path
 import pandas as pd
 
 from citygate.agent.benchmark import load_questions
+from citygate.assets.capacity import OVERHAUL_DAYS, REPAIR_DAYS
 from citygate.assets.health import FALSE_ALARM_RATE
 from citygate.core.contracts import EVERY_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
@@ -37,6 +38,7 @@ from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backt
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
+from citygate.model_value import INSPECTION, TRUTH, TURBINE, value_models
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
@@ -92,6 +94,7 @@ MODEL_LABELS = {
     "item_item_cf": "Item-item CF",
     "als": "ALS",
     "two_stage_ranker": "Two-stage ranker",
+    TRUTH: "The truth",
 }
 REPORTED_HORIZON_DAYS = 7
 # Differences smaller than these are solver noise, not a change in the plan.
@@ -184,6 +187,8 @@ Synthetic: held-out run-to-failure units in the NASA C-MAPSS sensor layout.
 
 {health_sentence}
 
+{turbine_value}
+
 ## Inspection search
 
 Synthetic photos. Leave-one-out search on the labelled defect library:
@@ -191,6 +196,8 @@ Synthetic photos. Leave-one-out search on the labelled defect library:
 {inspection_table}
 
 {findings_sentence}
+
+{inspection_value}
 
 ## Recommendations
 
@@ -253,6 +260,7 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             **baseline,
             "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
+            "eval_model_value": value_models(warehouse, baseline_id, settings),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
@@ -333,8 +341,10 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         forecast_summary=_forecast_summary(baseline),
         health_table=_health_table(baseline["art_asset_health_metrics"]),
         health_sentence=_health_sentence(baseline),
+        turbine_value=_turbine_value_section(baseline),
         inspection_table=_inspection_table(baseline["art_inspection_metrics"]),
         findings_sentence=_findings_sentence(baseline),
+        inspection_value=_inspection_value_section(baseline),
         customers=f"{len(baseline['dim_customer']):,}",
         offers=f"{len(baseline['dim_offer']):,}",
         events=f"{len(baseline['fct_interactions']):,}",
@@ -1000,9 +1010,14 @@ def _inspection_table(metrics: pd.DataFrame) -> str:
     return _table(["Embedder", "Recall@1", "Mean average precision"], rows)
 
 
-def _findings_sentence(tables: Tables) -> str:
+def _scored_findings(tables: Tables) -> tuple[pd.DataFrame, int]:
+    """The default embedder's findings beside the truth, and how many of them match it."""
     scored = tables["art_inspection_findings"].merge(tables["eval_inspection_truth"], on="image_id")
-    correct = int((scored["predicted_class"] == scored["true_class"]).sum())
+    return scored, int((scored["predicted_class"] == scored["true_class"]).sum())
+
+
+def _findings_sentence(tables: Tables) -> str:
+    scored, correct = _scored_findings(tables)
     defects = scored.loc[scored["predicted_class"] != "clean", "predicted_class"].value_counts()
     found = joined([
         f"{count} {name.replace('_', ' ')} photo{'s' if count > 1 else ''}" for name, count in defects.items()
@@ -1011,6 +1026,88 @@ def _findings_sentence(tables: Tables) -> str:
         f"The default embedder's classification matches the seeded truth on {correct} of {len(scored)} asset "
         f"photos. It finds {found or 'no defects'}."
     )
+
+
+# --- What each model's errors cost the plan -----------------------------------------------------
+
+
+def _views_of(tables: Tables, kind: str) -> pd.DataFrame:
+    """The rows of one kind of model, indexed by model."""
+    values = tables["eval_model_value"]
+    return values[values["kind"] == kind].set_index("model")
+
+
+def _added_musd(amount: float) -> str:
+    return f"{round(amount, 2) + 0.0:+,.2f}"  # adding 0.0 turns -0.0 into 0.0
+
+
+def _added_money(amount: float) -> str:
+    signed = _added_musd(amount)
+    return f"{signed[0]}${signed[1:]}M"
+
+
+def _value_table(views: pd.DataFrame, metric_name: str, metrics: Mapping[str, str]) -> str:
+    """``metrics`` holds each model's existing score as printed, in the order of the rows. The truth comes last."""
+    rows = [
+        [
+            _label_of(model), metrics.get(model, ""),
+            f"{views.loc[model, 'expected_cost_musd']:,.2f}",
+            _added_musd(views.loc[model, "added_cost_musd"]),
+            _served(views.loc[model, "lowest_served_fraction"]),
+        ]
+        for model in (*metrics, TRUTH)
+    ]
+    header = [
+        "Model", metric_name, "Expected cost on true capacity ($M), fitted years", "Added cost against the truth ($M)",
+        "Lowest single case served on true capacity",
+    ]
+    return _table(header, rows)
+
+
+def _added_costs(views: pd.DataFrame, models: Sequence[str]) -> str:
+    return joined([f"{_added_money(views.loc[model, 'added_cost_musd'])} for {_label_of(model)}" for model in models])
+
+
+def _turbine_value_section(tables: Tables) -> str:
+    views = _views_of(tables, TURBINE)
+    metrics = tables["art_asset_health_metrics"].sort_values("rmse")
+    rmse = {row.model: f"{row.rmse:.2f}" for row in metrics.itertuples()}
+    return "\n\n".join([
+        "What each model's errors cost the supply plan. Each row plans on that model's remaining lives and costs the "
+        "commitments on the true ones, with the inspection findings at the truth in both.",
+        _value_table(views, "RMSE (cycles)", rmse),
+        f"On the fitted years, the added cost against the truth is {_added_costs(views, list(rmse))}.",
+        "On true capacity the committed nominations and peaking contracts stay, and gas nominated above what the "
+        "pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day "
+        "or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out "
+        f"from then until the overhaul ends. A unit with no overhaul committed is out for {OVERHAUL_DAYS} days "
+        "from its true end of life, so a missed failure carries no extra cost for coming unplanned.",
+    ])
+
+
+def _inspection_value_section(tables: Tables) -> str:
+    views = _views_of(tables, INSPECTION)
+    metrics = tables["art_inspection_metrics"]
+    recall = {row.embedder: f"{row.recall_at_1:.3f}" for row in metrics.itertuples()}
+    scored, correct = _scored_findings(tables)
+    default, *others = recall
+    if correct == len(scored) and _added_musd(views.loc[default, "added_cost_musd"]) == _added_musd(0.0):
+        result = (
+            f"The default embedder matches the truth on all {len(scored)} asset photos, so its added cost is zero, "
+            f"against {_added_costs(views, others)}."
+        )
+    else:
+        result = f"On the fitted years, the added cost against the truth is {_added_costs(views, list(recall))}."
+    first = tables["art_supply_plan"].iloc[0]
+    return "\n\n".join([
+        "What each embedder's errors cost the supply plan. Each row plans on that embedder's findings and costs the "
+        "commitments on the true defects, with the turbines' remaining lives at the truth in both.",
+        _value_table(views, "Recall@1", recall),
+        f"{result} Every repair starts with the plan year and lasts at most {max(REPAIR_DAYS.values())} days, so "
+        f"these costs show only what a wrong finding does in {_month(first['month'])}, when the run's plan "
+        f"nominates {first['nomination_mmcf']:,.0f} of the {first['pipeline_cap_mmcf']:,.0f} MMcf the pipeline can "
+        "carry.",
+    ])
 
 
 # --- Recommendations and revenue ---------------------------------------------------------------
