@@ -1,12 +1,11 @@
-"""Input drift: PSI of recent weather against the weather the models trained on."""
+"""Input drift: PSI of the latest heating season's weather against earlier heating seasons."""
 
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-DRIFT_WINDOW_DAYS = 90
-SEASON_MATCH_DAYS = 7
+HEATING_MONTHS = (10, 11, 12, 1, 2, 3, 4)  # October to April
 
 
 def psi(reference: np.ndarray, current: np.ndarray, bins: int = 10, eps: float = 1e-4) -> float:
@@ -24,16 +23,27 @@ def psi(reference: np.ndarray, current: np.ndarray, bins: int = 10, eps: float =
     return float(np.sum((q - p) * np.log(q / p)))
 
 
-def hdd_drift_psi(hdd: pd.Series, window_days: int = DRIFT_WINDOW_DAYS) -> float:
-    """PSI of the last ``window_days`` of HDD against the same season in all earlier years.
+def complete_heating_seasons(hdd: pd.Series) -> list[pd.Series]:
+    """Daily HDD of each heating season with no missing day, oldest first."""
+    winter = hdd[hdd.index.month.isin(HEATING_MONTHS)]
+    start_year = winter.index.year - (winter.index.month < HEATING_MONTHS[0])
+    seasons = []
+    for year, days in winter.groupby(start_year):
+        season_length = len(pd.date_range(f"{year}-10-01", f"{year + 1}-04-30"))
+        if days.count() == season_length:
+            seasons.append(days)
+    return seasons
 
-    The reference is matched by day of year. Comparing a summer window to a whole-year reference
-    would score the season, not drift.
+
+def hdd_drift_psi(hdd: pd.Series) -> float:
+    """PSI of the latest complete heating season's HDD against all earlier complete ones.
+
+    Summer is left out on purpose. Most summer days have no heating degree days, so the quantile bins
+    collapse to "none" and "some", and one mild-free summer then reads as a large shift although it
+    moves almost no gas demand. A part season is left out too, because it would score the calendar.
     """
-    current = hdd.iloc[-window_days:]
-    earlier = hdd.iloc[:-window_days]
-    wanted = np.unique(
-        (current.index.day_of_year.to_numpy()[:, None] + np.arange(-SEASON_MATCH_DAYS, SEASON_MATCH_DAYS + 1)) % 366
-    )
-    same_season = earlier[np.isin(earlier.index.day_of_year % 366, wanted)]
-    return psi(same_season.to_numpy(), current.to_numpy())
+    seasons = complete_heating_seasons(hdd)
+    if len(seasons) < 2:
+        raise ValueError(f"HDD drift needs two complete heating seasons, got {len(seasons)}")
+    *earlier, latest = seasons
+    return psi(pd.concat(earlier).to_numpy(), latest.to_numpy())
