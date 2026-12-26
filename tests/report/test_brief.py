@@ -321,7 +321,7 @@ def test_r2_says_a_worst_case_at_the_ceiling_is_a_capacity_limit(brief_context):
     assert "capacity limit, not a planning choice" in detail
     # 1000 MMcf unserved of 20,000, against the 400 the target allows.
     assert "600 MMcf" in detail
-    assert "pipeline, peaking" in detail
+    assert "pipeline and peaking" in detail
 
 
 def test_r2_does_not_blame_capacity_when_the_plan_is_below_the_ceiling(brief_context):
