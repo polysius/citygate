@@ -1,12 +1,13 @@
 """Claims, and the evidence appendix that backs each one.
 
 A claim is a fact in the brief with a number or name that a reader can check. Its marker in the text is a
-link to an appendix entry holding the source and, when a table carries the value, a SQL query over the
-warehouse's ``art_*`` tables, filtered by run and artifact, that reproduces it.
+link to an appendix entry holding the source and a SQL query over the warehouse, filtered by run and artifact.
 
-``artifact`` claims read one stored value of one artifact. ``sql`` claims aggregate rows of an artifact
-(a sum, a count, a minimum) or read the run's own record. ``document`` claims rest on a page of a filed
-document, and their SQL reads the value as the extraction stored it.
+A query either computes the claimed value from lower-level rows (a sum, a count, a rule applied to a
+backtest) or reads a value the run stored. Only the first checks the figure; the second traces it. Each
+claim records which of the two it is, and the brief says so. ``sql`` claims compute or read the run's own
+record, ``artifact`` claims read one stored value, and ``document`` claims rest on a page of a filed
+document, with a query that reads the value as the extraction stored it.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ def sql_literal(value: object) -> str:
 
 @dataclass(frozen=True)
 class Scope:
-    """One artifact inside one run: builds the SQL that reproduces a number from its art_* tables."""
+    """One artifact inside one run: builds SQL over its art_* tables."""
 
     run_id: str
     artifact: Artifact
@@ -61,9 +62,14 @@ class Claim:
     value: float | str
     source_kind: str
     source_ref: str
-    sql: str | None
+    sql: str
+    recomputes: bool
     verdict: str
     label: str
+
+    @property
+    def method(self) -> str:
+        return "recomputes" if self.recomputes else "reads"
 
 
 class ClaimBook:
@@ -81,27 +87,30 @@ class ClaimBook:
         value: float | str,
         kind: str,
         ref: str,
-        sql: str | None,
+        sql: str,
         label: str,
+        recomputes: bool = False,
         verdict: str = "",
     ) -> str:
         """``shown`` in bold followed by a bracketed link to the claim's appendix entry."""
-        key = (ref, sql if sql is not None else text, verdict)
+        key = (ref, sql, verdict)
         claim = self._by_key.get(key)
         if claim is None:
             stored = value if isinstance(value, str) else float(value)
-            claim = Claim(f"c{len(self._claims) + 1}", text, stored, kind, ref, sql, verdict, label)
+            claim = Claim(
+                f"c{len(self._claims) + 1}", text, stored, kind, ref, sql, recomputes, verdict, label,
+            )
             self._claims.append(claim)
             self._by_key[key] = claim
         return f'<b>{esc(shown)}</b> <a class="src" href="#{claim.claim_id}">{esc(claim.label)}</a>'
 
     def cite_artifact(
-        self, scope: Scope, shown: str, *, text: str, value: float | str, sql: str | None,
-        kind: str = ARTIFACT, verdict: str = "",
+        self, scope: Scope, shown: str, *, text: str, value: float | str, sql: str,
+        recomputes: bool = False, verdict: str = "",
     ) -> str:
         return self.cite(
-            shown, text=text, value=value, kind=kind, ref=scope.ref, sql=sql,
-            label=scope.artifact.KIND, verdict=verdict,
+            shown, text=text, value=value, kind=SQL if recomputes else ARTIFACT, ref=scope.ref, sql=sql,
+            label=scope.artifact.KIND, recomputes=recomputes, verdict=verdict,
         )
 
     @property
@@ -113,35 +122,43 @@ class ClaimBook:
             {
                 "claim_id": c.claim_id, "text": c.text, "verdict": c.verdict,
                 "source_kind": c.source_kind, "source_ref": c.source_ref,
+                "sql": c.sql, "expected_value": _as_text(c.value), "method": c.method,
             }
             for c in self._claims
         ]
-        return pd.DataFrame(rows, columns=list(Brief.COLUMNS))
+        return pd.DataFrame(rows, columns=[*Brief.COLUMNS, "sql", "expected_value", "method"])
+
+
+def _as_text(value: float | str) -> str:
+    """One column holds names and numbers alike; ``repr`` keeps every digit of a float."""
+    return value if isinstance(value, str) else repr(value)
 
 
 def render_appendix(claims: tuple[Claim, ...]) -> str:
-    """One anchored entry per claim: where it came from and how to reproduce it."""
+    """One anchored entry per claim: where it came from and the query behind it."""
     entries = "\n".join(_appendix_entry(c) for c in claims)
     return (
         '<h2 id="evidence">Evidence appendix</h2>\n'
         "<p>Each entry gives the source of one claim. Run the query against the run's warehouse to get the "
-        "claimed value back as the column <code>value</code>.</p>\n"
+        "claimed value as the column <code>value</code>. "
+        f"{sum(c.recomputes for c in claims)} of the {len(claims)} claims are computed from rows by their "
+        "query; the others are read back as the run stored them.</p>\n"
         f'<ol class="evidence">\n{entries}\n</ol>'
     )
 
 
+METHOD_NOTES = {
+    "recomputes": "This query computes the figure from rows in the warehouse.",
+    "reads": "This query reads the figure as the run stored it. It does not recompute it from lower-level rows.",
+}
+
+
 def _appendix_entry(claim: Claim) -> str:
-    if claim.sql is None:
-        query = (
-            '<p class="nosql">No table holds this value. It is a field of the artifact object itself, '
-            "so the query cannot reproduce it.</p>"
-        )
-    else:
-        query = f'<pre class="sql"><code>{esc(claim.sql)}</code></pre>'
     return (
         f'<li id="{claim.claim_id}" data-value="{esc(claim.value)}">\n'
         f"<p>{esc(claim.text)}</p>\n"
         f'<div class="meta"><div>Source kind: <b>{esc(claim.source_kind)}</b></div>'
         f"<div>Source: <b>{esc(claim.source_ref)}</b></div></div>\n"
-        f"{query}\n</li>"
+        f"<p>{METHOD_NOTES[claim.method]}</p>\n"
+        f'<pre class="sql"><code>{esc(claim.sql)}</code></pre>\n</li>'
     )

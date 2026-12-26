@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import pandas as pd
 
-from citygate.report.evidence import SQL, ClaimBook, Scope, esc, sql_literal
+from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
+from citygate.forecast.train import MODEL_FACTORIES
+from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.vision.embedders import HandcraftedEmbedder
 
 SYNTHETIC_NOTE = (
     "Measured on synthetic data: the customers, offers, photos and assets are generated, so these figures "
@@ -42,7 +45,7 @@ def _asset_evidence(asset_id: str, arts: BriefArtifacts, ctx: BriefContext, book
     for defect, count in found["predicted_class"].value_counts().sort_index().items():
         cited = book.cite_artifact(
             scope, str(count), text=f"{asset_id}: inspection photos classed as {defect}: {count}", value=int(count),
-            kind=SQL,
+            recomputes=True,
             sql=scope.select("count(*)", "art_inspection_findings", asset, f"predicted_class = {sql_literal(defect)}"),
         )
         items.append(f"Inspection: {cited} photos classed as {esc(defect)}.")
@@ -81,13 +84,13 @@ def _derate_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> li
         worst_cited = book.cite_artifact(
             scope, percent(worst),
             text=f"{asset_id} {resource}: largest share lost to {reason or 'an unstated reason'}: {worst:.4f}",
-            value=worst, kind=SQL,
+            value=worst, recomputes=True,
             sql=scope.select("max(lost_fraction)", "art_capacity_derates", *conditions),
         )
         months_cited = book.cite_artifact(
             scope, str(months),
             text=f"{asset_id} {resource}: months derated for {reason or 'an unstated reason'}: {months}",
-            value=months, kind=SQL,
+            value=months, recomputes=True,
             sql=scope.select("count(DISTINCT month)", "art_capacity_derates", *conditions),
         )
         evidence = _asset_evidence(asset_id, arts, ctx, book)
@@ -109,7 +112,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
         rows.append([esc(month_label(month)), book.cite_artifact(
             scope, plain(value),
             text=f"Residential demand removed by programs in {month_label(month)}, MMcf: {value:.2f}",
-            value=value, kind=SQL,
+            value=value, recomputes=True,
             sql=scope.select(
                 "coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment", f"CAST(month AS DATE) = DATE '{stamp}'"
             ),
@@ -117,7 +120,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
     total = float(adjustment.residential_reduction_mmcf.sum())
     total_cited = book.cite_artifact(
         scope, plain(total), text=f"Residential demand removed by programs over the plan year, MMcf: {total:.2f}",
-        value=total, kind=SQL, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
+        value=total, recomputes=True, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
     )
     return rows, total_cited
 
@@ -127,7 +130,8 @@ def what_changed(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> st
     detail = arts.capacity.detail
     derated = int((detail["lost_fraction"] > 0).sum())
     count_cited = book.cite_artifact(
-        scope, str(derated), text=f"Capacity derate rows with a positive loss: {derated}", value=derated, kind=SQL,
+        scope, str(derated), text=f"Capacity derate rows with a positive loss: {derated}", value=derated,
+        recomputes=True,
         sql=scope.select("count(*)", "art_capacity_derates", "lost_fraction > 0"),
     )
     derate_rows = _derate_rows(arts, ctx, book)
@@ -166,6 +170,40 @@ def _seasonal_naive(backtest: pd.DataFrame) -> str | None:
     return None
 
 
+def champion_sql(scope: Scope) -> str:
+    """The promotion rule of ``citygate.forecast.promote`` applied to the backtest rows.
+
+    Models are walked from simplest to most complex. A model takes over only when its mean MASE
+    over the horizons is clearly lower than the champion's and its worst 80 percent coverage is high
+    enough. Change this query together with that rule.
+    """
+    ladder = ", ".join(f"({rank}, {sql_literal(name)})" for rank, name in enumerate(MODEL_FACTORIES))
+    scores = scope.rows(
+        "row_number() OVER (ORDER BY min(rank)) AS step, model, avg(mase) AS error, min(coverage_80) AS coverage",
+        "art_forecast_backtest JOIN ladder USING (model)",
+    )
+    return f"""WITH RECURSIVE ladder(rank, model) AS (VALUES {ladder}),
+scores AS (
+{scores}
+GROUP BY model
+),
+walk(step, champion, champion_error) AS (
+SELECT step, model, error FROM scores WHERE step = 1
+UNION ALL
+SELECT s.step,
+  CASE WHEN p.promoted THEN s.model ELSE w.champion END,
+  CASE WHEN p.promoted THEN s.error ELSE w.champion_error END
+FROM walk AS w
+JOIN scores AS s ON s.step = w.step + 1
+CROSS JOIN LATERAL (
+  SELECT s.coverage >= {MIN_INTERVAL_COVERAGE} AND isfinite(s.error)
+    AND s.error < w.champion_error * {1.0 - MIN_RELATIVE_IMPROVEMENT}
+    AND NOT isnan(w.champion_error) AS promoted
+) AS p
+)
+SELECT champion AS value FROM walk ORDER BY step DESC LIMIT 1"""
+
+
 def _backtest_cell(
     book: ClaimBook, scope: Scope, backtest: pd.DataFrame, model: str, horizon: int, column: str, *, as_percent: bool,
 ) -> str:
@@ -198,18 +236,18 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     highest, lowest = order[0], sorted(range(len(years)), key=lambda i: (annual[i], years[i]))[0]
     count_cited = book.cite_artifact(
         scope, str(len(years)), text=f"Number of weather-year demand scenarios: {len(years)}", value=len(years),
-        kind=SQL, sql=scope.select("count(DISTINCT scenario)", "art_demand_scenarios"),
+        recomputes=True, sql=scope.select("count(DISTINCT scenario)", "art_demand_scenarios"),
     )
 
     def cite_extreme(shown_label: str, index: int, aggregate: str, direction: str) -> str:
         total = float(annual[index])
         total_cited = book.cite_artifact(
             scope, plain(total), text=f"Annual demand in the {shown_label} scenario, MMcf: {total:.2f}", value=total,
-            kind=SQL, sql=_annual_totals_sql(scope, f"{aggregate}(annual)"),
+            recomputes=True, sql=_annual_totals_sql(scope, f"{aggregate}(annual)"),
         )
         year_cited = book.cite_artifact(
             scope, str(years[index]), text=f"Weather year of the {shown_label} scenario: {years[index]}",
-            value=int(years[index]), kind=SQL,
+            value=int(years[index]), recomputes=True,
             sql=_annual_totals_sql(scope, "weather_year", f"\nORDER BY annual {direction}, weather_year\nLIMIT 1"),
         )
         return f"{total_cited} MMcf in weather year {year_cited}"
@@ -217,7 +255,7 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     spread = float(annual[highest] - annual[lowest])
     spread_cited = book.cite_artifact(
         scope, plain(spread), text=f"Spread between the highest and lowest annual demand, MMcf: {spread:.2f}",
-        value=spread, kind=SQL, sql=_annual_totals_sql(scope, "max(annual) - min(annual)"),
+        value=spread, recomputes=True, sql=_annual_totals_sql(scope, "max(annual) - min(annual)"),
     )
     return (
         f"<p>Across {count_cited} weather-year scenarios, annual demand runs from "
@@ -226,14 +264,37 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     )
 
 
+# Scores a backtest may carry beyond the contract's columns.
+KNOWN_WEATHER_MASE = "mase_known_weather"
+MONTH_AHEAD_MAPE = "month_ahead_mape"
+
+
+def _month_ahead(book: ClaimBook, scope: Scope, backtest: pd.DataFrame, champion: str, naive: str | None) -> str:
+    """The error against published monthly totals. It is one score per model, repeated on each horizon row."""
+    if MONTH_AHEAD_MAPE not in backtest:
+        return ""
+
+    def cite(model: str) -> str:
+        value = float(backtest.loc[backtest["model"] == model, MONTH_AHEAD_MAPE].mean())
+        return book.cite_artifact(
+            scope, percent(value), text=f"{model}: mean month-ahead percentage error: {value:.4f}", value=value,
+            sql=scope.select(f"avg({MONTH_AHEAD_MAPE})", "art_forecast_backtest", f"model = {sql_literal(model)}"),
+        )
+
+    against = f", against {cite(naive)} for the seasonal naive forecast" if naive not in (None, champion) else ""
+    return (
+        "<p>Forecasting each month ahead and comparing with the published EIA monthly total, the champion is "
+        f"off by {cite(champion)} on average{against}.</p>"
+    )
+
+
 def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     forecast = arts.forecast
     scope = Scope(ctx.run_id, forecast)
     backtest = forecast.backtest
-    table_name = "art_forecast_points" if not forecast.points.empty else "art_forecast_backtest"
     champion_cited = book.cite_artifact(
         scope, forecast.champion, text=f"Champion forecast model: {forecast.champion}", value=forecast.champion,
-        sql=scope.select("any_value(model)", table_name, f"model = {sql_literal(forecast.champion)}"),
+        sql=champion_sql(scope), recomputes=True,
     )
     naive = _seasonal_naive(backtest)
     horizons = sorted(int(h) for h in backtest.loc[backtest["model"] == forecast.champion, "horizon_days"].unique())
@@ -252,12 +313,17 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
                 gap = float(naive_value["mase"].mean() - champion_value["mase"].mean())
                 beats = tag("Y" if gap > 0 else "P" if gap == 0 else "N")
         coverage = _backtest_cell(book, scope, backtest, forecast.champion, horizon, "coverage_80", as_percent=True)
-        rows.append([str(horizon), champion_mase, naive_mase, beats, coverage])
+        row = [str(horizon), champion_mase, naive_mase, beats, coverage]
+        if KNOWN_WEATHER_MASE in backtest:
+            row.append(_backtest_cell(
+                book, scope, backtest, forecast.champion, horizon, KNOWN_WEATHER_MASE, as_percent=False,
+            ))
+        rows.append(row)
+    headers = ["Horizon (days)", "Champion MASE", "Seasonal naive MASE", "Beats naive", "Coverage of the 80% interval"]
+    if KNOWN_WEATHER_MASE in backtest:
+        headers.append("Champion MASE given actual weather (diagnostic)")
     backtest_html = (
-        table(
-            ["Horizon (days)", "Champion MASE", "Seasonal naive MASE", "Beats naive", "Coverage of the 80% interval"],
-            rows, numeric=frozenset({0, 1, 2, 4}), centered=frozenset({3}),
-        )
+        table(headers, rows, numeric=frozenset({0, 1, 2, 4, 5}), centered=frozenset({3}))
         if rows else "<p>The backtest holds no rows for the champion.</p>"
     )
     psi = float(forecast.drift_psi)
@@ -268,9 +334,13 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     )
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
     return f"""<h2 id="forecast">Forecast</h2>
-<p>The champion model is {champion_cited}, chosen by backtest. MASE is the error scaled by the seasonal naive
-forecast, so a value below the naive row means the model beats repeating last season.</p>
+<p>The champion model is {champion_cited}, chosen by backtest: a more complex model takes over only when it cuts
+the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error scaled by the
+seasonal naive forecast, so a value below the naive row means the model beats repeating last season. Each
+forecast is scored using only the weather known on the day it is made. A score given the actual weather of the
+target days is a diagnostic and plays no part in choosing the champion.</p>
 {backtest_html}
+{_month_ahead(book, scope, backtest, forecast.champion, naive)}
 <p>Drift between the training window and recent send-out, as a population stability index: {psi_cited}.</p>
 {analysis(f"The drift is {band} by the usual bands for this index.")}
 <h4>Spread of the demand scenarios</h4>
@@ -298,13 +368,13 @@ def variance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
         totals[column] = total
         cited = book.cite_artifact(
             scope, f"{'+' if total >= 0 else '-'}{musd(abs(total))}",
-            text=f"Revenue variance, {title.lower()} effect over the year, in $M: {total:.2f}", value=total, kind=SQL,
-            sql=scope.select(f"coalesce(sum({column}), 0)", "art_revenue_variance"),
+            text=f"Revenue variance, {title.lower()} effect over the year, in $M: {total:.2f}", value=total,
+            recomputes=True, sql=scope.select(f"coalesce(sum({column}), 0)", "art_revenue_variance"),
         )
         rows.append([esc(title), cited])
     months_cited = book.cite_artifact(
         scope, str(len(frame)), text=f"Months in the revenue variance report: {len(frame)}", value=len(frame),
-        kind=SQL, sql=scope.select("count(*)", "art_revenue_variance"),
+        recomputes=True, sql=scope.select("count(*)", "art_revenue_variance"),
     )
     effects_table = table(["Effect", "Revenue versus forecast"], rows, numeric=frozenset({1}))
     drivers = {c: abs(v) for c, v in totals.items() if c != "total_variance_musd"}
@@ -352,6 +422,19 @@ def _versus_baseline(frame: pd.DataFrame, key: str, baseline_word: str, column: 
     return f"The best {noun} ({best[key]}) is {verdict} the {baseline_word} baseline on this measure."
 
 
+def _default_embedder_versus_baselines(metrics: pd.DataFrame) -> str:
+    """Every embedder but the one that classifies the photos is a baseline it has to beat."""
+    default = HandcraftedEmbedder.name
+    is_default = metrics["embedder"] == default
+    if not is_default.any() or is_default.all():
+        return "There is no simpler embedder to compare the default against."
+    baselines = metrics[~is_default]
+    best = baselines.loc[baselines["recall_at_1"].idxmax()]
+    wins = float(metrics.loc[is_default, "recall_at_1"].max()) > float(best["recall_at_1"])
+    verdict = "above" if wins else "not above"
+    return f"The default embedder ({default}) is {verdict} the best simpler baseline ({best['embedder']}) on Recall@1."
+
+
 def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     recommender = arts.recommendations
     recommender_table = _metric_table(
@@ -364,12 +447,12 @@ def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) ->
         (("recall_at_1", "Recall@1"), ("mean_ap", "Mean AP")),
     )
     recommender_line = _versus_baseline(recommender.metrics, "model", "popular", "recall_at_10", "ranker")
-    search_line = _versus_baseline(search.metrics, "embedder", "pixel", "recall_at_1", "embedder")
+    search_line = _default_embedder_versus_baselines(search.metrics)
     return f"""<h2 id="quality">Model quality</h2>
 <div class="note"><p>{esc(SYNTHETIC_NOTE)}</p></div>
 <h4>Program recommender against popularity</h4>
 {recommender_table}
 {analysis(recommender_line)}
-<h4>Inspection search against raw pixels</h4>
+<h4>Inspection search against simpler embedders</h4>
 {search_table}
 {analysis(search_line)}"""

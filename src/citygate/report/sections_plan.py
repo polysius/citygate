@@ -7,23 +7,21 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from citygate.decision.planning import OPTIMISED, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB, RULE_OF_THUMB_OUT_OF_SAMPLE
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, month_key, month_label, musd, percent, plain, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
 
-OPTIMISED = "optimised"
-RULE_OF_THUMB = "rule_of_thumb"
+HELD_OUT_NAMES = {OPTIMISED: OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB: RULE_OF_THUMB_OUT_OF_SAMPLE}
 STRATEGY_TITLES = {OPTIMISED: "Optimised plan", RULE_OF_THUMB: "Rule of thumb"}
 
 SERVICE_TARGET = 0.98
 # A served fraction within three points of the target is a partial pass.
 SERVICE_PARTIAL = SERVICE_TARGET - 0.03
-# Nominations are compared with capacity to this tolerance (MMcf) so rounding is not a violation.
-NOMINATION_TOLERANCE = 1e-6
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
-    ("R2", "No month's nomination above available pipeline capacity"),
+    ("R2", "Service at least 98 percent in every weather year the plan was fitted to"),
     ("R3", "Expected cost no higher than the rule of thumb"),
 )
 
@@ -41,16 +39,72 @@ def strategy_row(plan, name: str) -> pd.Series:
     return rows.iloc[0]
 
 
-def _strategy_sql(scope: Scope, column: str, name: str) -> str:
-    return scope.select(f"max({column})", "art_plan_strategies", f"strategy = {sql_literal(name)}")
+# Each strategy figure is the mean of this column over the weather years, which only the optimised plan stores.
+OUTCOME_COLUMN_OF = {"expected_cost_musd": "total_cost_musd", "served_fraction": "served_fraction"}
 
 
-def _cost_gap_sql(scope: Scope, template: str) -> str:
-    """SQL over both strategies' costs; ``template`` uses {rule} and {opt} for the two expected costs."""
-    def cost(name: str) -> str:
-        return f"max(CASE WHEN strategy = {sql_literal(name)} THEN expected_cost_musd END)"
+def _cite_strategy_figure(
+    book: ClaimBook, scope: Scope, shown: str, *, strategy: str, column: str, text: str, value: float,
+    verdict: str = "",
+) -> str:
+    """Recompute the optimised plan's figure from its outcomes; read the rule of thumb's as stored."""
+    recomputes = strategy == OPTIMISED
+    if recomputes:
+        sql = scope.select(f"avg({OUTCOME_COLUMN_OF[column]})", "art_plan_outcomes")
+    else:
+        sql = scope.select(f"max({column})", "art_plan_strategies", f"strategy = {sql_literal(strategy)}")
+    return book.cite_artifact(
+        scope, shown, text=text, value=value, sql=sql, recomputes=recomputes, verdict=verdict,
+    )
 
-    return scope.select(template.format(rule=cost(RULE_OF_THUMB), opt=cost(OPTIMISED)), "art_plan_strategies")
+
+def has_held_out(plan) -> bool:
+    """Whether the plan was also scored on weather years its commitments were not fitted to."""
+    return set(HELD_OUT_NAMES.values()) <= set(plan.strategies["strategy"])
+
+
+def _judged(plan, name: str) -> str:
+    """The row a strategy is judged on: out of sample where the plan holds it."""
+    return HELD_OUT_NAMES[name] if has_held_out(plan) else name
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """The optimised plan against the rule of thumb, both on the same kind of weather years."""
+
+    optimised_name: str
+    rule_name: str
+    optimised_cost: float
+    rule_cost: float
+
+    @property
+    def saving(self) -> float:
+        return self.rule_cost - self.optimised_cost
+
+
+def _compare(plan, *, held_out: bool) -> Comparison:
+    optimised, rule = (HELD_OUT_NAMES[n] if held_out else n for n in (OPTIMISED, RULE_OF_THUMB))
+    return Comparison(
+        optimised, rule,
+        float(strategy_row(plan, optimised)["expected_cost_musd"]),
+        float(strategy_row(plan, rule)["expected_cost_musd"]),
+    )
+
+
+def _cost_gap_sql(scope: Scope, comparison: Comparison, template: str = "{rule} - {opt}") -> str:
+    """SQL over both strategies' costs; ``template`` uses {rule} and {opt} for the two expected costs.
+
+    The in-sample optimised cost is computed from its outcomes; every other cost is the stored figure.
+    """
+    def stored(name: str) -> str:
+        return scope.rows("max(expected_cost_musd)", "art_plan_strategies", f"strategy = {sql_literal(name)}")
+
+    optimised = (
+        scope.rows("avg(total_cost_musd)", "art_plan_outcomes")
+        if comparison.optimised_name == OPTIMISED
+        else stored(comparison.optimised_name)
+    )
+    return f"SELECT {template.format(rule=f'({stored(comparison.rule_name)})', opt=f'({optimised})')} AS value"
 
 
 def _peaking_months(plan) -> list[str]:
@@ -63,44 +117,83 @@ def _peaking_filter() -> str:
     return "CAST(peaking_active AS INTEGER) > 0"
 
 
+@dataclass(frozen=True)
+class CitedComparison:
+    optimised: str
+    rule: str
+    saving: str
+    saving_percent: str  # empty when the rule of thumb costs nothing
+    served: str
+
+    @property
+    def saving_with_percent(self) -> str:
+        return self.saving + (f" ({self.saving_percent})" if self.saving_percent else "")
+
+
+def _cite_comparison(
+    plan, scope: Scope, book: ClaimBook, comparison: Comparison, sample: str,
+) -> CitedComparison:
+    """Cite both costs, the saving and the service of one comparison; ``sample`` names its weather years."""
+    # A difference of two stored figures only reads them; the in-sample one starts from the outcomes.
+    recomputes = comparison.optimised_name == OPTIMISED
+    saving = comparison.saving
+    served = float(strategy_row(plan, comparison.optimised_name)["served_fraction"])
+    optimised = _cite_strategy_figure(
+        book, scope, musd(comparison.optimised_cost), strategy=comparison.optimised_name, column="expected_cost_musd",
+        text=f"Expected cost of the optimised plan {sample}, in $M: {comparison.optimised_cost:.2f}",
+        value=comparison.optimised_cost,
+    )
+    rule = _cite_strategy_figure(
+        book, scope, musd(comparison.rule_cost), strategy=comparison.rule_name, column="expected_cost_musd",
+        text=f"Expected cost of the rule of thumb {sample}, in $M: {comparison.rule_cost:.2f}",
+        value=comparison.rule_cost,
+    )
+    saving_cited = book.cite_artifact(
+        scope, musd(abs(saving)),
+        text=f"Saving of the optimised plan against the rule of thumb {sample}, in $M: {saving:.2f}",
+        value=saving, sql=_cost_gap_sql(scope, comparison), recomputes=recomputes,
+    )
+    percent_cited = ""
+    if comparison.rule_cost > 0:
+        saving_percent = 100.0 * saving / comparison.rule_cost
+        percent_cited = book.cite_artifact(
+            scope, f"{abs(saving_percent):.1f}%",
+            text=f"Saving of the optimised plan against the rule of thumb {sample}, in percent: {saving_percent:.2f}",
+            value=saving_percent, sql=_cost_gap_sql(scope, comparison, "100.0 * ({rule} - {opt}) / {rule}"),
+            recomputes=recomputes,
+        )
+    served_cited = _cite_strategy_figure(
+        book, scope, percent(served), strategy=comparison.optimised_name, column="served_fraction",
+        text=f"Expected served fraction of the optimised plan {sample}: {served:.4f}", value=served,
+    )
+    return CitedComparison(optimised, rule, saving_cited, percent_cited, served_cited)
+
+
+def _direction(comparison: Comparison) -> str:
+    return "less" if comparison.saving >= 0 else "more"
+
+
 def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
-    opt_cost = float(strategy_row(plan, OPTIMISED)["expected_cost_musd"])
-    rule_cost = float(strategy_row(plan, RULE_OF_THUMB)["expected_cost_musd"])
-    saving = rule_cost - opt_cost
-    served = float(strategy_row(plan, OPTIMISED)["served_fraction"])
-
-    opt_cited = book.cite_artifact(
-        scope, musd(opt_cost), text=f"Expected cost of the optimised plan, in $M: {opt_cost:.2f}",
-        value=opt_cost, sql=_strategy_sql(scope, "expected_cost_musd", OPTIMISED),
-    )
-    rule_cited = book.cite_artifact(
-        scope, musd(rule_cost), text=f"Expected cost of the rule of thumb, in $M: {rule_cost:.2f}",
-        value=rule_cost, sql=_strategy_sql(scope, "expected_cost_musd", RULE_OF_THUMB),
-    )
-    saving_cited = book.cite_artifact(
-        scope, musd(abs(saving)), text=f"Saving of the optimised plan against the rule of thumb, in $M: {saving:.2f}",
-        value=saving, sql=_cost_gap_sql(scope, "{rule} - {opt}"), kind=SQL,
-    )
-    direction = "less" if saving >= 0 else "more"
-    percent_html = ""
-    if rule_cost > 0:
-        saving_percent = 100.0 * saving / rule_cost
-        percent_html = " (" + book.cite_artifact(
-            scope, f"{abs(saving_percent):.1f}%",
-            text=f"Saving of the optimised plan against the rule of thumb, in percent: {saving_percent:.2f}",
-            value=saving_percent, sql=_cost_gap_sql(scope, "100.0 * ({rule} - {opt}) / {rule}"), kind=SQL,
-        ) + ")"
-    served_cited = book.cite_artifact(
-        scope, percent(served), text=f"Expected served fraction of the optimised plan: {served:.4f}",
-        value=served, sql=_strategy_sql(scope, "served_fraction", OPTIMISED),
-    )
+    held_out = has_held_out(plan)
+    main = _compare(plan, held_out=held_out)
+    cited = _cite_comparison(plan, scope, book, main, "out of sample" if held_out else "in sample")
+    opening = "On weather years held out from the fit," if held_out else "In sample,"
+    context_item = ""
+    if held_out:
+        fitted = _compare(plan, held_out=False)
+        within = _cite_comparison(plan, scope, book, fitted, "in sample")
+        context_item = (
+            "<li>In sample, on the weather years the commitments were fitted to, which flatters the optimised "
+            f"plan: it costs {within.optimised}, {within.saving_with_percent} {_direction(fitted)} than the rule "
+            f"of thumb at {within.rule}, and serves {within.served} of demand.</li>"
+        )
 
     months = _peaking_months(plan)
     count_cited = book.cite_artifact(
         scope, str(len(months)), text=f"Months that rely on peaking gas: {len(months)}", value=len(months),
-        sql=scope.select("count(*)", "art_supply_plan", _peaking_filter()), kind=SQL,
+        sql=scope.select("count(*)", "art_supply_plan", _peaking_filter()), recomputes=True,
     )
     if months:
         listed = ", ".join(month_label(f"{m}-01") for m in months)
@@ -110,24 +203,25 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
                 "string_agg(substr(CAST(month AS VARCHAR), 1, 7), ', ' ORDER BY month)",
                 "art_supply_plan", _peaking_filter(),
             ),
-            kind=SQL,
+            recomputes=True,
         )
-        peaking_html = f"{count_cited} of 12 months rely on peaking gas: {named_cited}."
+        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas: {named_cited}."
     else:
-        peaking_html = f"{count_cited} of 12 months rely on peaking gas."
+        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas."
 
     verdict_sentence = (
         "The optimised plan is expected to cost less than the rule of thumb, so the standby fee for peaking "
         "gas is covered across the weather scenarios."
-        if saving > 0
+        if main.saving > 0
         else "The optimised plan is not expected to cost less than the rule of thumb on these scenarios."
     )
     return f"""<h2 id="bottom-line">Bottom line</h2>
 <div class="card">
-<p><strong>The optimised plan is expected to cost {opt_cited}, {saving_cited}{percent_html} {direction} than
-the rule of thumb at {rule_cited}.</strong></p>
+<p><strong>{opening} the optimised plan is expected to cost {cited.optimised}, {cited.saving_with_percent}
+{_direction(main)} than the rule of thumb at {cited.rule}.</strong></p>
 <ul>
-<li>Expected served fraction of demand under the optimised plan: {served_cited}.</li>
+<li>Expected served fraction of demand under the optimised plan: {cited.served}.</li>
+{context_item}
 <li>{peaking_html}</li>
 </ul>
 {analysis(verdict_sentence)}
@@ -197,6 +291,25 @@ def assumptions(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 </ul>"""
 
 
+def _service_verdict(served: float) -> str:
+    if served >= SERVICE_TARGET:
+        return "Y"
+    return "P" if served >= SERVICE_PARTIAL else "N"
+
+
+def _worst_year_cell(plan, scope: Scope, book: ClaimBook) -> Cell:
+    """The optimiser minimises expected cost, so nothing forces every weather year to be served."""
+    if plan.outcomes.empty:
+        return Cell("unknown", "no weather year outcomes are stored")
+    worst = float(plan.outcomes["served_fraction"].min())
+    verdict = _service_verdict(worst)
+    return Cell(verdict, book.cite_artifact(
+        scope, percent(worst), text=f"Optimised plan: served fraction in its worst weather year: {worst:.4f}",
+        value=worst, recomputes=True, verdict=verdict,
+        sql=scope.select("min(served_fraction)", "art_plan_outcomes"),
+    ))
+
+
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:
     """One cell per requirement for each strategy. Safe to call twice: repeated claims are the same claims."""
     plan = arts.plan
@@ -204,40 +317,26 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
     cells: dict[str, list[Cell]] = {}
     for name in (OPTIMISED, RULE_OF_THUMB):
         title = STRATEGY_TITLES[name]
-        served = float(strategy_row(plan, name)["served_fraction"])
-        if served >= SERVICE_TARGET:
-            service = "Y"
-        elif served >= SERVICE_PARTIAL:
-            service = "P"
-        else:
-            service = "N"
-        service_cell = Cell(service, book.cite_artifact(
-            scope, percent(served), text=f"{title}: expected served fraction {served:.4f} against the 98% requirement",
-            value=served, sql=_strategy_sql(scope, "served_fraction", name), verdict=service,
+        judged = _judged(plan, name)
+        served = float(strategy_row(plan, judged)["served_fraction"])
+        service = _service_verdict(served)
+        service_cell = Cell(service, _cite_strategy_figure(
+            book, scope, percent(served), strategy=judged, column="served_fraction", value=served, verdict=service,
+            text=f"{title}: expected served fraction {served:.4f} against the 98% requirement",
         ))
         cells[name] = [service_cell]
 
-    by_month = plan.by_month
-    over = int((by_month["nomination_mmcf"] > by_month["pipeline_cap_mmcf"] + NOMINATION_TOLERANCE).sum())
-    nomination = "Y" if over == 0 else "N"
-    cells[OPTIMISED].append(Cell(nomination, book.cite_artifact(
-        scope, f"{over} months over", text=f"Optimised plan: months with nomination above pipeline capacity: {over}",
-        value=over, kind=SQL, verdict=nomination,
-        sql=scope.select(
-            "count(*)", "art_supply_plan", f"nomination_mmcf > pipeline_cap_mmcf + {NOMINATION_TOLERANCE}"
-        ),
-    )))
-    cells[RULE_OF_THUMB].append(Cell("unknown", "monthly nominations are not stored for this strategy"))
+    cells[OPTIMISED].append(_worst_year_cell(plan, scope, book))
+    cells[RULE_OF_THUMB].append(Cell("unknown", "outcomes per weather year are not stored for this strategy"))
 
-    saving = (
-        float(strategy_row(plan, RULE_OF_THUMB)["expected_cost_musd"])
-        - float(strategy_row(plan, OPTIMISED)["expected_cost_musd"])
-    )
+    comparison = _compare(plan, held_out=has_held_out(plan))
+    saving = comparison.saving
     cost = "Y" if saving >= -1e-9 else "N"
     shown = f"{musd(abs(saving))} {'below' if saving >= 0 else 'above'}"
     cells[OPTIMISED].append(Cell(cost, book.cite_artifact(
         scope, shown, text=f"Optimised plan: expected cost below the rule of thumb by, in $M: {saving:.2f}",
-        value=saving, kind=SQL, verdict=cost, sql=_cost_gap_sql(scope, "{rule} - {opt}"),
+        value=saving, verdict=cost, sql=_cost_gap_sql(scope, comparison),
+        recomputes=comparison.optimised_name == OPTIMISED,
     )))
     cells[RULE_OF_THUMB].append(Cell("Y", "the reference strategy"))
     return cells
@@ -252,10 +351,15 @@ def requirement_matrix(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook)
             cell = cells[name][index]
             row.append(f"{tag(cell.verdict)}<br>{cell.detail}")
         rows.append(row)
+    basis = (
+        "R1 and R3 are judged on weather years held out from the fit." if has_held_out(arts.plan)
+        else "Every requirement is judged in sample: the run stored no held-out weather years."
+    )
     matrix = table(["Requirement", *STRATEGY_TITLES.values()], rows, centered=frozenset({1, 2}))
     return f"""<h2 id="matrix">Requirement matrix</h2>
 <p>{tag("Y")} means the requirement is met, {tag("P")} means within three points of the service target,
-{tag("N")} means it is not met and {tag("unknown")} means the run did not store what is needed to check it.</p>
+{tag("N")} means it is not met and {tag("unknown")} means the run did not store what is needed to check it.
+{basis}</p>
 {matrix}"""
 
 
@@ -267,31 +371,41 @@ def _verdict_summary(cells: list[Cell]) -> str:
     return "Y" if verdicts == {"Y"} else "P"
 
 
+def _card_figures(plan, scope: Scope, book: ClaimBook, strategy: str) -> list[str]:
+    """A strategy's cost and service, out of sample first where the plan holds it."""
+    title = STRATEGY_TITLES[strategy].lower()
+    samples = [(strategy, "in sample")]
+    if has_held_out(plan):
+        samples.insert(0, (HELD_OUT_NAMES[strategy], "out of sample"))
+    figures = []
+    for name, sample in samples:
+        row = strategy_row(plan, name)
+        cost, served = float(row["expected_cost_musd"]), float(row["served_fraction"])
+        cost_cited = _cite_strategy_figure(
+            book, scope, musd(cost), strategy=name, column="expected_cost_musd", value=cost,
+            text=f"Expected cost of the {title} {sample}, in $M: {cost:.2f}",
+        )
+        served_cited = _cite_strategy_figure(
+            book, scope, percent(served), strategy=name, column="served_fraction", value=served,
+            text=f"Expected served fraction of the {title} {sample}: {served:.4f}",
+        )
+        figures.append(f"Expected cost, {sample}: {cost_cited}")
+        figures.append(f"Expected served fraction, {sample}: {served_cited}")
+    return figures
+
+
 def candidates(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
     cells = evaluate_strategies(arts, ctx, book)
     cards = []
     for name in (OPTIMISED, RULE_OF_THUMB):
-        row = strategy_row(plan, name)
-        cost = float(row["expected_cost_musd"])
-        served = float(row["served_fraction"])
-        meta = [
-            "Expected cost: " + book.cite_artifact(
-                scope, musd(cost), text=f"Expected cost of {STRATEGY_TITLES[name].lower()}, in $M: {cost:.2f}",
-                value=cost, sql=_strategy_sql(scope, "expected_cost_musd", name),
-            ),
-            "Expected served fraction: " + book.cite_artifact(
-                scope, percent(served),
-                text=f"Expected served fraction of {STRATEGY_TITLES[name].lower()}: {served:.4f}",
-                value=served, sql=_strategy_sql(scope, "served_fraction", name),
-            ),
-        ]
+        meta = _card_figures(plan, scope, book, name)
         if name == OPTIMISED and not plan.outcomes.empty:
             worst = float(plan.outcomes["total_cost_musd"].max())
             meta.append("Costliest weather year: " + book.cite_artifact(
                 scope, musd(worst), text=f"Cost of the optimised plan in its costliest scenario, in $M: {worst:.2f}",
-                value=worst, kind=SQL, sql=scope.select("max(total_cost_musd)", "art_plan_outcomes"),
+                value=worst, recomputes=True, sql=scope.select("max(total_cost_musd)", "art_plan_outcomes"),
             ))
         verdict = _verdict_summary(cells[name])
         failed = [code for (code, _), c in zip(REQUIREMENTS, cells[name], strict=True) if c.verdict == "N"]

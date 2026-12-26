@@ -29,7 +29,10 @@ MONTHS = plan_months(date(2026, 11, 1))
 WEATHER_YEARS = (2019, 2020, 2021)
 
 
-def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991) -> SupplyPlan:
+def make_plan(
+    optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991, *, held_out: bool = True,
+) -> SupplyPlan:
+    """With ``held_out``, the optimised plan does worse on weather it was not fitted to, the rule a little better."""
     by_month = pd.DataFrame({
         "month": list(MONTHS),
         "nomination_mmcf": np.linspace(2000.0, 3000.0, 12),
@@ -45,7 +48,7 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
         "weather_year": list(WEATHER_YEARS),
         "total_cost_musd": [optimised_cost - 8, optimised_cost, optimised_cost + 8],
         "unserved_mmcf": [0.0, 0.0, 12.0],
-        "served_fraction": [1.0, 1.0, 0.973],
+        "served_fraction": [served + 0.009, served + 0.009, served - 0.018],
         "peaking_mmcf": [100.0, 150.0, 260.0],
         "storage_withdrawn_mmcf": [900.0, 1000.0, 1100.0],
         "surplus_resold_mmcf": [40.0, 10.0, 0.0],
@@ -55,6 +58,12 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
         "expected_cost_musd": [optimised_cost, rule_cost],
         "served_fraction": [served, 0.962],
     })
+    if held_out:
+        strategies = pd.concat([strategies, pd.DataFrame({
+            "strategy": ["optimised_out_of_sample", "rule_of_thumb_out_of_sample"],
+            "expected_cost_musd": [optimised_cost + 2.0, rule_cost - 0.5],
+            "served_fraction": [served - 0.006, 0.955],
+        })], ignore_index=True)
     return SupplyPlan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
         expected_cost_musd=optimised_cost, served_fraction=served,
@@ -63,17 +72,19 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
 
 def make_forecast() -> Forecast:
     backtest = pd.DataFrame({
-        "model": ["lightgbm", "lightgbm", "seasonal_naive", "seasonal_naive"],
+        "model": ["gbm", "gbm", "seasonal_naive", "seasonal_naive"],
         "horizon_days": [7, 30, 7, 30],
         "mase": [0.62, 0.81, 1.0, 1.0],
         "coverage_80": [0.79, 0.83, 0.74, 0.77],
         "folds": [5, 5, 5, 5],
+        "mase_known_weather": [0.44, 0.55, 1.0, 1.0],
+        "month_ahead_mape": [0.063, 0.063, 0.118, 0.118],
     })
     points = pd.DataFrame({
         "target_date": [date(2026, 11, 1)], "step": [1], "point": [10.0], "lower_80": [8.0], "upper_80": [12.0],
         "lower_95": [7.0], "upper_95": [13.0],
     })
-    return Forecast(series_id="total", champion="lightgbm", points=points, backtest=backtest, drift_psi=0.07)
+    return Forecast(series_id="total", champion="gbm", points=points, backtest=backtest, drift_psi=0.07)
 
 
 def make_scenarios() -> ScenarioSet:
@@ -138,7 +149,8 @@ def make_findings(*, crack_on: str = "CS-B-2") -> InspectionFindings:
         "confidence": [0.9, 0.8, 0.95],
     })
     metrics = pd.DataFrame({
-        "embedder": ["raw_pixels", "texture"], "recall_at_1": [0.41, 0.77], "mean_ap": [0.35, 0.7],
+        "embedder": ["handcrafted", "raw_pixels", "colour_histogram"],
+        "recall_at_1": [0.77, 0.41, 0.6], "mean_ap": [0.7, 0.35, 0.55],
     })
     return InspectionFindings(frame=frame, metrics=metrics)
 

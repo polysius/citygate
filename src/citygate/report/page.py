@@ -91,8 +91,9 @@ def _page(artifacts: BriefArtifacts, context: BriefContext, body: str) -> str:
 
 <div class="note">
 <p><strong>How to read this brief.</strong> Every figure links to its entry in the evidence appendix. The entry
-names the artifact or filed document page it rests on and gives a SQL query that reproduces the figure from
-the run's warehouse. Sentences that start with "My analysis:" are interpretation, not cited fact.</p>
+names the artifact or filed document page it rests on and gives a SQL query over the run's warehouse. Some
+queries compute the figure from lower-level rows and others read the value the run stored; each entry says
+which. Sentences that start with "My analysis:" are interpretation, not cited fact.</p>
 <p class="toc">{contents}</p>
 </div>
 

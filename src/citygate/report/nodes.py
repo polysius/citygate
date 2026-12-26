@@ -31,7 +31,8 @@ def brief_path(out_dir: Path, run_id: str) -> Path:
 
 
 def _run(ctx: NodeContext) -> None:
-    ctx.input("lakehouse")  # only orders the run after the build and records lineage
+    # The exec wires order the run after the build. Reading the pin records the build in the brief's lineage.
+    ctx.input("lakehouse")
     artifacts = BriefArtifacts(**{name: ctx.input(name) for name, _ in ARTIFACT_PINS})
     run = ctx.run
     context = BriefContext(

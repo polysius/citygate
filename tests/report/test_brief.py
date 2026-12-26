@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import time
 from datetime import date
 
+import pandas as pd
 import pytest
 from bs4 import BeautifulSoup
 
@@ -13,7 +15,8 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.report import BriefContext, default_source_provenance, render_brief
 from citygate.report.nodes import ARTIFACT_PINS, register
-from tests.report.builders import make_artifacts, make_capacity, make_findings, make_plan
+from tests.report.builders import make_artifacts, make_capacity, make_findings, make_forecast, make_plan
+from tests.report.claim_checks import assert_claims_hold
 from tests.report.conftest import save_all
 
 
@@ -55,7 +58,7 @@ def test_page_is_self_contained_and_every_source_link_resolves(rendered):
     assert links
     assert {a["href"].lstrip("#") for a in links} <= appendix_ids
     assert len(appendix_ids) == len(claims)
-    assert list(claims.columns) == list(Brief.COLUMNS)
+    assert set(Brief.COLUMNS) <= set(claims.columns)
     assert set(claims["claim_id"]) == appendix_ids
     assert set(claims["source_kind"]) <= {"artifact", "document", "sql"}
 
@@ -100,11 +103,50 @@ def test_every_claim_sql_reproduces_the_claimed_value(rendered, run):
     assert checked >= 60
 
 
+def test_each_claim_stored_in_the_warehouse_carries_a_query_that_returns_its_value(run):
+    built = make_artifacts()
+    save_all(run, built)
+    registry = NodeRegistry()
+    register(registry)
+    run_node(registry.find("report.brief"), run, inputs={name: getattr(built, name) for name, _ in ARTIFACT_PINS})
+    assert_claims_hold(run.warehouse, run.warehouse.query("SELECT * FROM art_brief_claims"))
+
+
 def test_every_artifact_claim_has_a_query(rendered):
     _, claims, soup = rendered
     artifact_claims = set(claims.loc[claims["source_kind"] == "artifact", "claim_id"])
     without = [e.get("id") for e in evidence_entries(soup) if e.select_one("pre.sql") is None]
     assert not artifact_claims.intersection(without)
+
+
+def claim_method(claims, starting: str) -> set[str]:
+    return set(claims.loc[claims["text"].str.startswith(starting), "method"])
+
+
+@pytest.mark.parametrize(
+    "starting",
+    ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan", "Saving of"],
+)
+def test_in_sample_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
+    _, claims, _ = rendered
+    in_sample = claims[claims["text"].str.startswith(starting) & claims["text"].str.contains("in sample")]
+    assert set(in_sample["method"]) == {"recomputes"}
+    for claim in in_sample.itertuples():
+        assert "art_plan_outcomes" in claim.sql
+
+
+def test_each_appendix_entry_says_whether_its_query_computes_or_reads(rendered):
+    _, claims, soup = rendered
+    assert set(claims["method"]) == {"recomputes", "reads"}
+    wording = {"recomputes": "computes the figure from rows", "reads": "reads the figure as the run stored it"}
+    for claim in claims.itertuples():
+        assert wording[claim.method] in soup.find(id=claim.claim_id).get_text()
+    assert claim_method(claims, "Filed contract term") == {"reads"}
+    assert claim_method(claims, "Variable ") == {"reads"}
+    page_text = " ".join(soup.get_text(" ").split())
+    recomputed = int((claims["method"] == "recomputes").sum())
+    assert f"{recomputed} of the {len(claims)} claims" in page_text
+    assert "reproduces" not in page_text
 
 
 def test_terms_cite_their_document_pages(rendered):
@@ -121,11 +163,44 @@ def test_variables_of_the_run_appear_with_their_values(rendered):
     assert "storm_surge_m" in text and "uptake_scale" in text and "1.25" in text
 
 
-def test_bottom_line_states_saving_service_and_peaking_months(rendered):
+def headline(soup: BeautifulSoup) -> str:
+    return reading_text(soup.find(id="bottom-line").find_next("div", class_="card").find("strong"))
+
+
+def test_bottom_line_headlines_the_out_of_sample_saving_and_labels_the_in_sample_one(rendered):
     _, _, soup = rendered
+    assert headline(soup).startswith("On weather years held out from the fit,")
+    for figure in ("$120.50M", "$5.00M", "4.0%", "$125.50M"):
+        assert figure in headline(soup)
     text = section_text(soup, "bottom-line")
-    assert "$118.50M" in text and "$7.50M" in text and "6.0%" in text and "99.1%" in text
+    assert "98.5%" in text
+    in_sample = text[text.index("In sample"):]
+    for figure in ("$118.50M", "$7.50M", "6.0%", "$126.00M", "99.1%"):
+        assert figure in in_sample
     assert "3 of 12 months" in text and "Jan 2027" in text
+
+
+def test_a_plan_without_held_out_years_headlines_the_in_sample_saving_as_such(brief_context):
+    soup = parse(render_brief(make_artifacts(plan=make_plan(held_out=False)), brief_context)[0])
+    assert headline(soup).startswith("In sample,")
+    assert "$7.50M" in headline(soup)
+    assert "held out" not in section_text(soup, "bottom-line")
+
+
+def test_requirements_are_judged_on_the_out_of_sample_figures(brief_context):
+    plan = make_plan()
+    held_out_optimised = plan.strategies["strategy"] == "optimised_out_of_sample"
+    plan.strategies.loc[held_out_optimised, ["expected_cost_musd", "served_fraction"]] = [140.0, 0.90]
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    card = soup.find(id="strategy-optimised")
+    assert "Fails R1, R3" in card.get_text()
+
+
+def test_the_peaking_count_is_stated_out_of_the_months_in_the_plan(brief_context):
+    plan = make_plan()
+    ten_months = dataclasses.replace(plan, by_month=plan.by_month.head(10))
+    soup = parse(render_brief(make_artifacts(plan=ten_months), brief_context)[0])
+    assert "3 of 10 months" in section_text(soup, "bottom-line")
 
 
 def test_requirement_matrix_marks_each_cell(rendered):
@@ -133,7 +208,7 @@ def test_requirement_matrix_marks_each_cell(rendered):
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
     cells = [[td.select_one("span.tag").get_text() if td.select_one("span.tag") else None
               for td in row.find_all("td")[1:]] for row in rows]
-    assert cells == [["Y", "P"], ["Y", "unknown"], ["Y", "Y"]]
+    assert cells == [["Y", "P"], ["P", "unknown"], ["Y", "Y"]]
     assert set(claims["verdict"]) >= {"Y", "P"}
 
 
@@ -143,15 +218,55 @@ def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context
     soup = parse(html)
     card = soup.find(id="strategy-optimised")
     assert card.select_one("h3 .tag").get_text() == "N"
-    assert "Fails R1, R3" in card.get_text()
+    assert "Fails R1, R2, R3" in card.get_text()
+
+
+def test_one_badly_served_weather_year_fails_the_worst_year_requirement(brief_context):
+    plan = make_plan()
+    plan.outcomes.loc[2, "served_fraction"] = 0.90
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    card = soup.find(id="strategy-optimised")
+    assert card.select_one("h3 .tag").get_text() == "N"
+    assert "Fails R2" in card.get_text()
+
+
+def champion_from_the_brief_query(run, brief_context, forecast) -> str:
+    """What the champion claim's own SQL answers against the backtest rows of ``forecast``."""
+    run.save(forecast, node_id=0, node_type="test", consumed=[])
+    soup = parse(render_brief(make_artifacts(forecast=forecast), brief_context)[0])
+    entry = next(e for e in evidence_entries(soup) if e.p.get_text().startswith("Champion forecast model"))
+    return run.warehouse.query(entry.select_one("pre.sql code").get_text())["value"].iloc[0]
+
+
+@pytest.mark.parametrize(
+    ("mase", "coverage", "expected"),
+    [
+        # each step: seasonal_naive, hdd_regression, gbm
+        ((1.0, 0.60, 0.50), (0.80, 0.80, 0.80), "gbm"),
+        ((1.0, 0.60, 0.59), (0.80, 0.80, 0.80), "hdd_regression"),  # under 5 percent better is not enough
+        ((1.0, 0.60, 0.30), (0.80, 0.80, 0.60), "hdd_regression"),  # dishonest intervals are not promoted
+        ((1.0, 1.20, 0.97), (0.80, 0.80, 0.80), "seasonal_naive"),
+    ],
+)
+def test_the_champion_query_applies_the_promotion_rule_to_the_backtest(
+    run, brief_context, mase, coverage, expected,
+):
+    models = ("seasonal_naive", "hdd_regression", "gbm")
+    backtest = pd.DataFrame([
+        {"model": m, "horizon_days": h, "mase": e, "coverage_80": c, "folds": 5}
+        for m, e, c in zip(models, mase, coverage, strict=True) for h in (1, 7)
+    ])
+    # The artifact names a champion the rows may not support: the query must not just echo it.
+    forecast = dataclasses.replace(make_forecast(), champion="gbm", backtest=backtest)
+    assert champion_from_the_brief_query(run, brief_context, forecast) == expected
 
 
 def test_changing_the_plan_cost_changes_the_bottom_line(artifacts, brief_context):
     base = section_text(parse(render_brief(artifacts, brief_context)[0]), "bottom-line")
     cheaper = make_artifacts(plan=make_plan(optimised_cost=100.0))
     changed = section_text(parse(render_brief(cheaper, brief_context)[0]), "bottom-line")
-    assert "$118.50M" in base and "$100.00M" in changed and "$118.50M" not in changed
-    assert "$26.00M" in changed
+    assert "$120.50M" in base and "$102.00M" in changed and "$120.50M" not in changed
+    assert "$23.50M" in changed and "$26.00M" in changed
 
 
 def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):
@@ -175,15 +290,36 @@ def test_demand_reduction_is_listed_by_month(rendered):
 def test_forecast_section_reports_champion_mase_coverage_drift_and_spread(rendered):
     _, _, soup = rendered
     text = section_text(soup, "forecast")
-    assert "lightgbm" in text and "0.620" in text and "1.000" in text and "79.0%" in text and "0.070" in text
+    assert "gbm" in text and "0.620" in text and "1.000" in text and "79.0%" in text and "0.070" in text
     assert "3 weather-year scenarios" in text and "weather year 2021" in text
+
+
+def test_forecast_section_shows_the_honest_error_and_labels_the_known_weather_one_a_diagnostic(rendered):
+    _, _, soup = rendered
+    table = soup.find(id="forecast").find_next("table")
+    headers = [th.get_text() for th in table.select("th")]
+    first_row = [reading_text(td) for td in table.select_one("tbody tr").find_all("td")]
+    assert first_row[headers.index("Champion MASE")] == "0.620"
+    assert first_row[headers.index("Champion MASE given actual weather (diagnostic)")] == "0.440"
+    text = section_text(soup, "forecast")
+    assert "weather known on the day it is made" in text
+    assert "month ahead" in text and "6.3%" in text and "11.8%" in text
 
 
 def test_model_quality_is_labelled_synthetic(rendered):
     _, _, soup = rendered
     text = section_text(soup, "quality")
     assert "synthetic data" in text and "popularity" in text and "raw_pixels" in text
-    assert "above the popular baseline" in text and "above the pixel baseline" in text
+    assert "above the popular baseline" in text
+    assert "handcrafted) is above the best simpler baseline (colour_histogram)" in text
+
+
+def test_a_simpler_embedder_that_wins_is_reported_as_beating_the_default(brief_context):
+    findings = make_findings()
+    findings.metrics.loc[findings.metrics["embedder"] == "colour_histogram", "recall_at_1"] = 0.9
+    soup = parse(render_brief(make_artifacts(findings=findings), brief_context)[0])
+    text = section_text(soup, "quality")
+    assert "handcrafted) is not above the best simpler baseline (colour_histogram)" in text
 
 
 def test_method_footer_names_real_derived_and_synthetic_sources(rendered):
