@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pandas as pd
 
-from citygate.core.contracts import EVERY_SITE
 from citygate.decision.planning import (
     FLOOD_MOVE_TOLERANCE_MMCF,
     OPTIMISED,
@@ -15,17 +14,18 @@ from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import month_key, month_label, musd, percent, plain, table
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_plan import (
+    NO_VALUE_MUSD,
     SERVICE_TARGET,
     SURGE_OUTCOMES_TABLE,
     cite_lowest_year_served,
+    cite_most_valuable_site,
+    cite_protected_lowest_served,
+    cite_protection_value,
     service,
     strategy_row,
 )
 
 OUTCOMES_TABLE = SURGE_OUTCOMES_TABLE
-PROTECTION_TABLE = "art_site_protection"
-# A value below this would print as $0.00M.
-NO_VALUE_MUSD = 0.005
 # Served fractions closer than this are the same result reached by two solves.
 SAME_SERVICE = 1e-9
 
@@ -175,24 +175,10 @@ def _protection_sentence(site_protection: pd.DataFrame, scope: Scope, book: Clai
     value, lowest = float(top["value_musd"]), float(top["lowest_served_fraction"])
     if value < NO_VALUE_MUSD:
         return "Protecting any one flooded site would not lower the plan's expected cost."
-    of_sites = f"asset_id <> {sql_literal(EVERY_SITE)}"
-    top_row = f"asset_id = {sql_literal(top['asset_id'])}"
-    most_valuable = scope.rows("asset_id AS value", PROTECTION_TABLE, of_sites)
-    site_cited = book.cite_artifact(
-        scope, str(top["asset_id"]), value=str(top["asset_id"]), recomputes=True,
-        text=f"Flooded site whose protection is worth most to the plan: {top['asset_id']}",
-        sql=f"{most_valuable}\nORDER BY value_musd DESC, asset_id\nLIMIT 1",
-    )
-    value_cited = book.cite_artifact(
-        scope, musd(value), value=value,
-        text=f"Expected plan cost a year of protecting {top['asset_id']} saves, in $M: {value:.4f}",
-        sql=scope.select("max(value_musd)", PROTECTION_TABLE, top_row),
-    )
-    lowest_cited = book.cite_artifact(
-        scope, service(lowest), value=lowest,
-        text=f"Lowest served fraction in any case with {top['asset_id']} protected: {lowest:.4f}",
-        sql=scope.select("max(lowest_served_fraction)", PROTECTION_TABLE, top_row),
-    )
+    asset_id = str(top["asset_id"])
+    site_cited = cite_most_valuable_site(scope, book, asset_id)
+    value_cited = cite_protection_value(scope, book, asset_id, value)
+    lowest_cited = cite_protected_lowest_served(scope, book, asset_id, lowest)
     meets = "meets" if lowest >= SERVICE_TARGET else "misses"
     return (
         f"The flooded site most worth protecting is {site_cited}: it saves {value_cited} of expected cost in the "
