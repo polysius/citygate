@@ -83,11 +83,12 @@ def _worst_case_sentence(surges: pd.DataFrame, scope: Scope, book: ClaimBook) ->
     if len(surge_heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
     else:
-        labels = " and ".join(f"a {surge_label(s)}" if s else "no surge" for s in surge_heights)
-        where = "with " + cite_where("surge_m", labels, surge_heights, "Surge heights in metres")
-    return (
-        f"The lowest single case serves {lowest_cited} of demand, in weather year {year_cited} {where}."
-    )
+        # Several states can tie for the lowest; each one alone gives that service, so they read as "or".
+        labels = " or ".join(f"a {surge_label(s)}" if s else "no surge" for s in surge_heights)
+        either = "either " if len(surge_heights) > 1 else ""
+        where = f"with {either}" + cite_where("surge_m", labels, surge_heights, "Surge heights in metres")
+    year_word = "weather years" if len(years) > 1 else "weather year"
+    return f"The lowest single case serves {lowest_cited} of demand, in {year_word} {year_cited} {where}."
 
 
 def _moved_count_sql(scope: Scope) -> str:
