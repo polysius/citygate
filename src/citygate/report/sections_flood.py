@@ -61,9 +61,10 @@ def _probability_note(surges: pd.DataFrame) -> str:
     if len(states) == 1 and states["surge_m"].iloc[0] > 0:
         return "This run set that storm as certain to happen."
     return (
-        "The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the "
-        "plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm "
-        "will come."
+        "The probabilities are assumptions of the twin, not measured. The premium is a lower bound on what flood "
+        "risk costs, because unserved gas costs the filed penalty only and repair costs and safety are left out. "
+        "Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees "
+        "each weather year's demand in advance, which is optimistic."
     )
 
 

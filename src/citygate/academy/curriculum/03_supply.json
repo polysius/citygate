@@ -154,7 +154,7 @@
           "id": "supply-scenarios",
           "title": "Expected cost over scenarios",
           "teach": [
-            "The plan must be fixed before the winter's weather is known. So each candidate plan is run through every historical weather year and its cost is recorded for each. A storm surge can also flood a supply site, so each weather year is paired with each surge state. One pair is one scenario.",
+            "The plan must be fixed before the winter's weather is known. So each candidate plan is run through every historical weather year and its cost is recorded for each. A storm surge can also flood a supply site, so each weather year is paired with each surge state. One pair is one scenario. Until the storm month nothing tells the surge states apart, so the plan adjusts storage, peaking and resale the same way in all of them.",
             "A surge state is a surge height and the chance of it. The twin assumes no damaging surge at 0.86, 1 m at 0.10, 2 m at 0.03 and 3 m at 0.01. These are assumptions, not measurements. The expected cost is the probability-weighted average over the scenarios: every weather year counts the same, and each surge state counts by its chance.",
             "Gas that cannot be delivered is charged at a heavy penalty, because running short in winter costs far more than any contract fee. A plan that is cheapest in an average year can still be the wrong plan if it fails in a cold one.",
             "Losing capacity never makes the best plan cheaper. The take-or-pay bill stays, and storage gas that no longer fits in a derated month, and cannot be withdrawn within that month's rate limit, is written off at no value.",

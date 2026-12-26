@@ -125,9 +125,11 @@ no decision. Nominations, peaking months and overhaul months stay the same, even
 (`storm_surge_m=3`), because only the coastal plant LNG-A floods and peaking is still worth contracting. A
 plan can price a risk without changing any decision, and that is a finding.
 
-The premium is a lower bound. Only the commitments are fixed before the surge is known. Within the plan
-year the plan reacts in every month, including the months before the storm, as if it knew from the start
-whether the storm will come.
+The commitments are fixed before the plan year starts. Each month's storage, peaking and resale are
+adjusted later, and until the storm month they are the same whether or not a storm will come. The plan does
+see each weather year's demand in advance, so its costs are optimistic in that respect. The premium is a
+lower bound on what flood risk costs, because unserved gas costs the filed penalty only and repair costs and
+safety are left out.
 
 The brief's requirement R2 asks for 98 percent service in every fitted weather year under every surge, and
 it is judged on the single worst case, not on averages. For each case the plan also stores a ceiling: the most

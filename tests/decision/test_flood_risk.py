@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from citygate.decision.optimisation import SupplyAssumptions, SurgeSupply, solve_supply_plan
+from citygate.decision.optimisation import Commitments, SupplyAssumptions, SurgeSupply, solve_supply_plan
 from citygate.decision.planning import flood_free_commitments, lowest_served_fraction
 
 PRICES = np.array([6.0, 6.5, 8.0, 10.0, 12.0, 11.0, 8.0, 6.0, 5.5, 5.5, 5.5, 6.0])
@@ -33,7 +33,7 @@ def surge(probability: float, **share_left: float) -> SupplyAssumptions:
         SurgeSupply(0.0, 1 - probability, **{f"{r}_capacity": c for r, c in dry.items()}),
         SurgeSupply(3.0, probability, **{f"{r}_capacity": c for r, c in flooded.items()}),
     )
-    return replace(DRY, surge_states=states)
+    return replace(DRY, surge_states=states, surge_known_month=JANUARY)
 
 
 def test_states_that_lose_nothing_give_the_dry_plan():
@@ -104,3 +104,55 @@ def test_the_worst_single_case_is_the_lowest_service_under_any_surge_that_can_ha
     assert lowest_served_fraction(flooded) == min(every_case)
     assert lowest_served_fraction(flooded) < min(o.served_fraction for o in flooded.outcomes)
 
+
+
+# --- Nothing tells the surge states apart before the storm month -----------------------------------
+
+# Two months, the storm in the second. The pipeline covers both months' demand unless it floods then, so gas
+# injected in the first month is only worth having if the storm comes. Otherwise it is drawn and resold.
+TWO_MONTH_DEMAND = np.array([50.0, 100.0])
+TWO_MONTH_PRICES = np.array([5.0, 5.0])
+FULL_PIPELINE = np.array([100.0, 100.0])
+FLOODED_PIPELINE = np.array([100.0, 50.0])
+TWO_MONTHS_OF_NOMINATIONS = Commitments(nominations=FULL_PIPELINE, peaking_active=np.array([False, False]))
+
+
+def storm_in_the_second_month(surge_known_month: int) -> SupplyAssumptions:
+    return SupplyAssumptions(
+        pipeline_capacity=FULL_PIPELINE, storage_capacity=1_000.0, peaking_capacity=0.0,
+        contracted_pipeline_capacity=100.0, storage_start_fraction=0.0, require_cyclic_storage=True,
+        surge_states=(
+            SurgeSupply(0.0, 0.5, FULL_PIPELINE, 1_000.0, 0.0),
+            SurgeSupply(3.0, 0.5, FLOODED_PIPELINE, 1_000.0, 0.0),
+        ),
+        surge_known_month=surge_known_month,
+    )
+
+
+def solve_two_months(surge_known_month: int):
+    assumptions = storm_in_the_second_month(surge_known_month)
+    return solve_supply_plan(TWO_MONTH_DEMAND, TWO_MONTH_PRICES, assumptions, fixed=TWO_MONTHS_OF_NOMINATIONS)
+
+
+def test_a_surge_known_from_the_start_fills_storage_only_for_the_storm():
+    calm, stormy = [outcomes[0] for _, outcomes in solve_two_months(surge_known_month=0).surge_outcomes]
+
+    assert calm.storage_withdrawn_mmcf == pytest.approx(0)
+    assert stormy.storage_withdrawn_mmcf == pytest.approx(50)
+
+
+def test_before_the_storm_month_storage_is_filled_whether_or_not_the_storm_will_come():
+    foreseen = solve_two_months(surge_known_month=0)
+    plan = solve_two_months(surge_known_month=1)
+    calm, stormy = [outcomes[0] for _, outcomes in plan.surge_outcomes]
+
+    # Both states hold the gas, so the calm one has to draw it and resell it once it learns there is no storm.
+    assert calm.storage_withdrawn_mmcf == pytest.approx(50)
+    assert stormy.storage_withdrawn_mmcf == pytest.approx(50)
+    assert calm.surplus_resold_mmcf == pytest.approx(50)
+    assert plan.expected_cost_musd > foreseen.expected_cost_musd
+
+
+def test_several_possible_surges_need_the_month_they_become_known():
+    with pytest.raises(ValueError, match="surge_known_month"):
+        replace(storm_in_the_second_month(surge_known_month=1), surge_known_month=None)

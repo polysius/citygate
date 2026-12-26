@@ -207,7 +207,7 @@ def make_capacity(*, crack_on: str | None = None) -> Capacity:
         SurgeCapacity(0.0, 0.9, dry),
         SurgeCapacity(3.0, 0.1, dataclasses.replace(dry, peaking=flooded_peaking)),
     )
-    return dataclasses.replace(dry, surge_states=surge_states, without_flood=dry)
+    return dataclasses.replace(dry, surge_states=surge_states, risk_month=MONTHS[2], without_flood=dry)
 
 
 def make_adjustment() -> DemandAdjustment:

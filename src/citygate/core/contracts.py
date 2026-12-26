@@ -372,9 +372,10 @@ class Capacity(Artifact):
     (0 is the first) on which a planner who does not optimise would start it.
 
     The shares and ``detail`` hold every derate that is certain, including a what-if storm. ``surge_states``
-    give the capacity under each storm the plan weighs, and ``without_flood`` the capacity with no storm
-    at all, which prices what the flood risk costs. ``protections`` holds, for each site a surge state with a
-    chance floods, the capacity with that site flood-proofed, and then the same for every site at once.
+    give the capacity under each storm the plan weighs, all of them in ``risk_month``, the month in which the
+    plan learns which one happened. ``without_flood`` is the capacity with no storm at all, which prices what
+    the flood risk costs. ``protections`` holds, for each site a surge state with a chance floods, the capacity
+    with that site flood-proofed, and then the same for every site at once.
     """
 
     KIND: ClassVar[str] = "Capacity"
@@ -392,6 +393,7 @@ class Capacity(Artifact):
         default_factory=lambda: pd.DataFrame(columns=list(Capacity.MAINTENANCE_COLUMNS))
     )
     surge_states: tuple[SurgeCapacity, ...] = ()
+    risk_month: date | None = None
     without_flood: Capacity | None = None
     protections: tuple[SiteProtection, ...] = ()
 
@@ -400,6 +402,8 @@ class Capacity(Artifact):
             _require_probabilities_sum_to_one([s.probability for s in self.surge_states], "Capacity.surge_states")
             if self.without_flood is None:
                 raise ValueError("Capacity.surge_states need without_flood to measure their losses against")
+            if self.risk_month not in self.months:
+                raise ValueError("Capacity.surge_states need a risk_month among the plan months")
         for resource in RESOURCES:
             values = getattr(self, resource)
             _require_plan_vector(values, f"Capacity.{resource}")
