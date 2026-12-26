@@ -41,7 +41,7 @@ def register(registry: NodeRegistry) -> None:
     ))
     registry.register(NodeDescription(
         id="assets.capacity", title="Asset capacity", category="Assets",
-        tooltip="Turn turbine health, inspection findings and flooding into monthly supply availability.",
+        tooltip="Turn turbine health, inspections and flooding into monthly availability and overhaul windows.",
         kind=NodeKind.ACTION,
         inputs=(
             exec_in(), pin("health", "AssetHealth"), pin("findings", "InspectionFindings"),

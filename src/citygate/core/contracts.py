@@ -309,16 +309,29 @@ class FloodImpact(Artifact):
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class Capacity(Artifact):
-    """The share of each supply resource available in each plan month, after every derate."""
+    """The share of each supply resource available in each plan month, after every fixed derate.
+
+    ``maintenance`` holds the jobs whose month is still open, one row each. Their days are not yet taken
+    off the monthly shares: the supply plan does that once it has chosen when to do them. A job takes
+    ``share`` of its resource for ``duration_days`` in one month from ``earliest_month`` to
+    ``latest_month`` (both plan-month indexes, 0 to 11). ``rule_start_day`` is the day of the plan year
+    (0 is the first) on which a planner who does not optimise would start it.
+    """
 
     KIND: ClassVar[str] = "Capacity"
     DETAIL_COLUMNS: ClassVar[tuple[str, ...]] = ("asset_id", "resource", "month", "lost_fraction", "reason")
+    MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "asset_id", "resource", "share", "duration_days", "earliest_month", "latest_month", "rule_start_day",
+    )
 
     months: tuple[date, ...]
     pipeline: np.ndarray  # (12,) in [0, 1]
     peaking: np.ndarray
     storage: np.ndarray
     detail: pd.DataFrame
+    maintenance: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=list(Capacity.MAINTENANCE_COLUMNS))
+    )
 
     def __post_init__(self) -> None:
         for resource in RESOURCES:
@@ -327,6 +340,7 @@ class Capacity(Artifact):
             if (values < 0).any() or (values > 1).any():
                 raise ValueError(f"Capacity.{resource} must lie in [0, 1]")
         _require_columns(self.detail, self.DETAIL_COLUMNS, "Capacity.detail")
+        _require_columns(self.maintenance, self.MAINTENANCE_COLUMNS, "Capacity.maintenance")
 
     def available(self, resource: str) -> np.ndarray:
         return getattr(self, resource)
@@ -338,7 +352,11 @@ class Capacity(Artifact):
             "peaking": self.peaking,
             "storage": self.storage,
         })
-        return {"art_capacity": by_month, "art_capacity_derates": self.detail}
+        return {
+            "art_capacity": by_month,
+            "art_capacity_derates": self.detail,
+            "art_maintenance_jobs": self.maintenance,
+        }
 
 
 # --- Recommendations -----------------------------------------------------------------------------
@@ -368,7 +386,12 @@ class Recommendations(Artifact):
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class SupplyPlan(Artifact):
-    """Monthly pipeline nominations and peaking contracts that minimise expected cost over the scenarios."""
+    """Monthly nominations, peaking contracts and overhaul months that minimise expected cost.
+
+    ``by_month.pipeline_cap_mmcf`` is what the pipeline can deliver once the chosen overhauls are taken off.
+    ``maintenance`` states each job's chosen month beside its window and the month the planner's usual date
+    falls in, all as first-of-month dates.
+    """
 
     KIND: ClassVar[str] = "SupplyPlan"
     MONTH_COLUMNS: ClassVar[tuple[str, ...]] = (
@@ -380,6 +403,9 @@ class SupplyPlan(Artifact):
         "peaking_mmcf", "storage_withdrawn_mmcf", "surplus_resold_mmcf",
     )
     STRATEGY_COLUMNS: ClassVar[tuple[str, ...]] = ("strategy", "expected_cost_musd", "served_fraction")
+    MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "share",
+    )
 
     months: tuple[date, ...]
     by_month: pd.DataFrame
@@ -387,11 +413,15 @@ class SupplyPlan(Artifact):
     strategies: pd.DataFrame
     expected_cost_musd: float
     served_fraction: float
+    maintenance: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=list(SupplyPlan.MAINTENANCE_COLUMNS))
+    )
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
         _require_columns(self.outcomes, self.OUTCOME_COLUMNS, "SupplyPlan.outcomes")
         _require_columns(self.strategies, self.STRATEGY_COLUMNS, "SupplyPlan.strategies")
+        _require_columns(self.maintenance, self.MAINTENANCE_COLUMNS, "SupplyPlan.maintenance")
 
     @property
     def nominations_mmcf(self) -> np.ndarray:
@@ -402,6 +432,7 @@ class SupplyPlan(Artifact):
             "art_supply_plan": self.by_month,
             "art_plan_outcomes": self.outcomes,
             "art_plan_strategies": self.strategies,
+            "art_maintenance_schedule": self.maintenance,
         }
 
 

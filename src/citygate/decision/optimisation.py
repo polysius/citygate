@@ -1,11 +1,15 @@
 """A gas utility's monthly supply plan as a two-stage mixed integer program.
 
 Ported from forecast-to-decision. Before the plan year starts the utility commits to
-two things for every month:
+two things for every month, and one for every turbine overhaul:
 
 * a pipeline nomination, the volume it buys at that month's citygate price,
 * whether to contract peaking supply (LNG or propane) for that month, which
-  costs a standby fee. This is the integer decision.
+  costs a standby fee,
+* the month each overhaul is done in, out of the window the turbine's health
+  allows (see maintenance.py). It takes pipeline capacity away in that month.
+
+The last two are the integer decisions.
 
 Once the weather and so the demand are known, it adjusts the rest at the
 lowest cost: how much to withdraw from or inject into storage, how much
@@ -25,8 +29,8 @@ per month, so equipment outages and derates can differ by month. Losing capacity
 never lowers the cost of the best plan:
 
 * Take-or-pay is owed on the contracted pipeline capacity. In a month when an
-  outage leaves less than the minimum take available, the utility receives what
-  it can and still pays for the minimum.
+  outage or an overhaul leaves less than the minimum take available, the utility
+  receives what it can and still pays for the minimum.
 * Storage gas that no longer fits in a derated month, and cannot be withdrawn
   within that month's rate limit, is written off at no value.
 """
@@ -35,6 +39,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from ortools.linear_solver import pywraplp
+
+from citygate.decision.maintenance import Overhaul, OverhaulJob
 
 # MMcf x $/Mcf is thousands of dollars, so divide by 1000 for millions.
 MMCF_PRICE_TO_MUSD = 1 / 1000
@@ -50,6 +56,11 @@ PEAKING_SHARE_OF_PEAK = 0.08
 
 # Stop branching when the best plan is provably within this share of the optimum.
 DEFAULT_RELATIVE_GAP = 1e-6
+
+# Moving an overhaul off its usual date, and bringing it forward, costs crews' plans and turbine life
+# that nothing here prices. This tiny charge only settles ties: among equally cheap schedules a job stays
+# on its usual date, or else waits for the latest month. It is left out of every reported cost.
+OVERHAUL_TIE_BREAK_MUSD = 1e-4
 
 
 @dataclass(frozen=True)
@@ -80,6 +91,8 @@ class SupplyAssumptions:
     # emptier than it began. True: storage must end at least as full as it began and
     # leftover gas earns nothing.
     require_cyclic_storage: bool = False
+    # Turbine overhauls still to be given a month. pipeline_capacity is what is available without them.
+    maintenance: tuple[OverhaulJob, ...] = ()
 
     def __post_init__(self) -> None:
         for name, available, contracted in (
@@ -100,9 +113,13 @@ class SupplyAssumptions:
             contracted = self.pipeline_capacity
         return float(contracted) * self.pipeline_min_take_fraction
 
-    def min_nomination(self, n_months: int) -> np.ndarray:
+    def pipeline_available(self, overhauls: tuple[Overhaul, ...], n_months: int) -> np.ndarray:
+        """What the pipeline can deliver in each month once these overhauls are done."""
+        lost = sum((overhaul.lost_mmcf for overhaul in overhauls), np.zeros(n_months))
+        return self.monthly(self.pipeline_capacity, n_months) - lost
+
+    def min_nomination(self, available: np.ndarray) -> np.ndarray:
         """The take-or-pay volume, or all that is available in a month that cannot carry it."""
-        available = self.monthly(self.pipeline_capacity, n_months)
         return np.minimum(available, self.take_or_pay_mmcf())
 
     def start_inventory_mmcf(self) -> float:
@@ -133,6 +150,7 @@ class Commitments:
 
     nominations: np.ndarray  # MMcf per month to be received; take-or-pay may bill more
     peaking_active: np.ndarray  # True for each contracted month
+    overhauls: tuple[Overhaul, ...] = ()  # one per maintenance job, in the order of the jobs
 
 
 @dataclass(frozen=True)
@@ -234,6 +252,50 @@ def _add_recourse(
     return v, cost * MMCF_PRICE_TO_MUSD
 
 
+def _add_overhaul_choice(solver: pywraplp.Solver, jobs: tuple[OverhaulJob, ...]) -> list[list]:
+    """One yes/no variable for every way of doing every job, exactly one of them yes per job."""
+    picks = [[solver.BoolVar("") for _ in job.choices] for job in jobs]
+    for job_picks in picks:
+        solver.Add(sum(job_picks) == 1)
+    return picks
+
+
+def _lost_to_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list], month: int):
+    return sum(
+        choice.lost_mmcf[month] * pick
+        for job, job_picks in zip(jobs, picks, strict=True)
+        for choice, pick in zip(job.choices, job_picks, strict=True)
+    )
+
+
+def _overhaul_tie_break(jobs: tuple[OverhaulJob, ...], picks: list[list]):
+    return OVERHAUL_TIE_BREAK_MUSD * sum(
+        _steps_from_usual(job, choice) * pick
+        for job, job_picks in zip(jobs, picks, strict=True)
+        for choice, pick in zip(job.choices, job_picks, strict=True)
+    )
+
+
+def _steps_from_usual(job: OverhaulJob, choice: Overhaul) -> int:
+    """One step for leaving the usual date, and one for every month the choice is ahead of the latest."""
+    latest_month = max(other.start_month for other in job.choices)
+    return (choice is not job.usual) + latest_month - choice.start_month
+
+
+def _least_available(assumptions: SupplyAssumptions, n_months: int) -> np.ndarray:
+    """What the pipeline delivers in each month if every job takes the most it could there."""
+    most_lost = [np.max([choice.lost_mmcf for choice in job.choices], axis=0) for job in assumptions.maintenance]
+    available = assumptions.monthly(assumptions.pipeline_capacity, n_months) - sum(most_lost, np.zeros(n_months))
+    return np.maximum(available, 0.0)
+
+
+def _chosen_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list]) -> tuple[Overhaul, ...]:
+    return tuple(
+        job.choices[int(np.argmax([pick.solution_value() for pick in job_picks]))]
+        for job, job_picks in zip(jobs, picks, strict=True)
+    )
+
+
 def solve_supply_plan(
     demand_scenarios: np.ndarray,
     prices: np.ndarray,
@@ -252,30 +314,36 @@ def solve_supply_plan(
         raise ValueError("Demand and prices must be finite; fill or drop missing months first")
     n_months = demand_scenarios.shape[1]
     months = range(n_months)
-    pipeline_capacity = assumptions.monthly(assumptions.pipeline_capacity, n_months)
-    min_nomination = assumptions.min_nomination(n_months)
     take_or_pay = assumptions.take_or_pay_mmcf()
+    jobs = assumptions.maintenance
 
     solver = pywraplp.Solver.CreateSolver("SCIP")
     if time_limit_seconds is not None:
         solver.SetTimeLimit(int(time_limit_seconds * 1000))
     if fixed is None:
-        nominations = [
-            solver.NumVar(float(min_nomination[t]), float(pipeline_capacity[t]), "")
-            for t in months
-        ]
+        picks = _add_overhaul_choice(solver, jobs)
+        capacity = assumptions.monthly(assumptions.pipeline_capacity, n_months)
+        # The least any schedule leaves bounds the nomination from below; the price of take-or-pay
+        # gas already paid for pushes it up to the minimum take wherever more is available.
+        lowest = assumptions.min_nomination(_least_available(assumptions, n_months))
+        nominations = [solver.NumVar(float(lowest[t]), float(capacity[t]), "") for t in months]
+        # Billed volume: what is nominated, but never less than the minimum take.
+        paid = [solver.NumVar(take_or_pay, solver.infinity(), "") for _ in months]
+        for t in months:
+            solver.Add(nominations[t] <= capacity[t] - _lost_to_overhauls(jobs, picks, t))
+            solver.Add(paid[t] >= nominations[t])
         peaking_active = [solver.BoolVar("") for _ in months]
+        tie_break = _overhaul_tie_break(jobs, picks)
     else:
-        _require_feasible_commitments(fixed, min_nomination, pipeline_capacity)
+        _require_feasible_commitments(fixed, assumptions, n_months)
         # Fixed commitments are constants, which leaves a plain linear program.
         nominations = [float(volume) for volume in fixed.nominations]
+        paid = [max(volume, take_or_pay) for volume in nominations]
         peaking_active = [int(active) for active in fixed.peaking_active]
+        tie_break = 0
 
-    # Where less than the take-or-pay volume is available, the nomination is all of it and the
-    # rest of the volume is billed without being received.
-    paid_not_received = np.maximum(take_or_pay - pipeline_capacity, 0.0)
     first_stage_cost = (
-        sum(prices[t] * (nominations[t] + paid_not_received[t]) for t in months) * MMCF_PRICE_TO_MUSD
+        sum(prices[t] * paid[t] for t in months) * MMCF_PRICE_TO_MUSD
         + assumptions.peaking_standby_fee_musd * sum(peaking_active)
     )
 
@@ -285,7 +353,7 @@ def solve_supply_plan(
     ]
 
     average_recourse = sum(cost for _, cost in recourse) * (1 / len(recourse))
-    solver.Minimize(first_stage_cost + average_recourse)
+    solver.Minimize(first_stage_cost + average_recourse + tie_break)
 
     parameters = pywraplp.MPSolverParameters()
     parameters.SetDoubleParam(pywraplp.MPSolverParameters.RELATIVE_MIP_GAP, relative_gap)
@@ -298,11 +366,12 @@ def solve_supply_plan(
         chosen = Commitments(
             nominations=np.array([x.solution_value() for x in nominations]),
             peaking_active=np.array([y.solution_value() > 0.5 for y in peaking_active]),
+            overhauls=_chosen_overhauls(jobs, picks),
         )
     else:
         chosen = fixed
     first_stage = (
-        float(np.dot(prices, chosen.nominations + paid_not_received)) * MMCF_PRICE_TO_MUSD
+        float(np.dot(prices, np.maximum(chosen.nominations, take_or_pay))) * MMCF_PRICE_TO_MUSD
         + assumptions.peaking_standby_fee_musd * int(chosen.peaking_active.sum())
     )
     outcomes = [
@@ -319,17 +388,23 @@ def _relative_gap(solver: pywraplp.Solver) -> float:
 
 
 def _require_feasible_commitments(
-    commitments: Commitments, min_nomination: np.ndarray, pipeline_capacity: np.ndarray
+    commitments: Commitments, assumptions: SupplyAssumptions, n_months: int
 ) -> None:
-    """Fixed nominations must respect each month's minimum take and capacity."""
+    """Fixed commitments must do every overhaul, and nominate between each month's minimum take and capacity."""
+    due = [job.asset_id for job in assumptions.maintenance]
+    scheduled = [overhaul.asset_id for overhaul in commitments.overhauls]
+    if scheduled != due:
+        raise ValueError(f"Commitments must schedule the overhauls of {due}, got {scheduled}")
+    available = assumptions.pipeline_available(commitments.overhauls, n_months)
+    min_nomination = assumptions.min_nomination(available)
     tolerance = 1e-6
     below_minimum = commitments.nominations < min_nomination - tolerance
-    above_capacity = commitments.nominations > pipeline_capacity + tolerance
+    above_capacity = commitments.nominations > available + tolerance
     if below_minimum.any() or above_capacity.any():
         raise ValueError(
             "Nominations must lie between the pipeline minimum take "
             f"({min_nomination.min():.0f} to {min_nomination.max():.0f}) and capacity "
-            f"({pipeline_capacity.min():.0f} to {pipeline_capacity.max():.0f}) MMcf"
+            f"({available.min():.0f} to {available.max():.0f}) MMcf"
         )
 
 
@@ -358,17 +433,18 @@ def rule_of_thumb_commitments(
 ) -> Commitments:
     """A planner's usual plan: buy the forecast plus a reserve, contract peaking in winter.
 
-    Nominations are limited to each month's minimum take and pipeline capacity.
+    Overhauls are done on their usual dates. Nominations are limited to each month's minimum take and
+    what the pipeline can deliver around those overhauls.
     """
-    n_months = len(forecast)
+    overhauls = tuple(job.usual for job in assumptions.maintenance)
+    available = assumptions.pipeline_available(overhauls, len(forecast))
     nominations = np.clip(
-        forecast * (1 + reserve_fraction),
-        assumptions.min_nomination(n_months),
-        assumptions.monthly(assumptions.pipeline_capacity, n_months),
+        forecast * (1 + reserve_fraction), assumptions.min_nomination(available), available
     )
     return Commitments(
         nominations=nominations,
         peaking_active=np.isin(calendar_months, peaking_months),
+        overhauls=overhauls,
     )
 
 

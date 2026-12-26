@@ -50,7 +50,7 @@ def register(registry: NodeRegistry) -> None:
         id="decision.plan",
         title="Supply plan",
         category="Decision",
-        tooltip="Choose pipeline nominations and peaking contracts that minimise expected cost over the scenarios.",
+        tooltip="Choose nominations, peaking contracts and overhaul months that minimise expected cost.",
         kind=NodeKind.ACTION,
         inputs=(
             exec_in(),
