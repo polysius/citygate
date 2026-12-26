@@ -57,10 +57,10 @@ PEAKING_SHARE_OF_PEAK = 0.08
 # Stop branching when the best plan is provably within this share of the optimum.
 DEFAULT_RELATIVE_GAP = 1e-6
 
-# An overhaul brought forward throws away turbine life, which nothing here prices. This tiny charge
-# per month brought forward only settles ties, so a job waits for the latest of equally cheap months.
-# It steers the solver and is left out of every reported cost.
-EARLY_OVERHAUL_TIE_BREAK_MUSD = 1e-4
+# Moving an overhaul off its usual date, and bringing it forward, costs crews' plans and turbine life
+# that nothing here prices. This tiny charge only settles ties: among equally cheap schedules a job stays
+# on its usual date, or else waits for the latest month. It is left out of every reported cost.
+OVERHAUL_TIE_BREAK_MUSD = 1e-4
 
 
 @dataclass(frozen=True)
@@ -268,12 +268,18 @@ def _lost_to_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list], month: 
     )
 
 
-def _early_overhaul_charge(jobs: tuple[OverhaulJob, ...], picks: list[list]):
-    return EARLY_OVERHAUL_TIE_BREAK_MUSD * sum(
-        (max(other.start_month for other in job.choices) - choice.start_month) * pick
+def _overhaul_tie_break(jobs: tuple[OverhaulJob, ...], picks: list[list]):
+    return OVERHAUL_TIE_BREAK_MUSD * sum(
+        _steps_from_usual(job, choice) * pick
         for job, job_picks in zip(jobs, picks, strict=True)
         for choice, pick in zip(job.choices, job_picks, strict=True)
     )
+
+
+def _steps_from_usual(job: OverhaulJob, choice: Overhaul) -> int:
+    """One step for leaving the usual date, and one for every month the choice is ahead of the latest."""
+    latest_month = max(other.start_month for other in job.choices)
+    return (choice is not job.usual) + latest_month - choice.start_month
 
 
 def _least_available(assumptions: SupplyAssumptions, n_months: int) -> np.ndarray:
@@ -327,7 +333,7 @@ def solve_supply_plan(
             solver.Add(nominations[t] <= capacity[t] - _lost_to_overhauls(jobs, picks, t))
             solver.Add(paid[t] >= nominations[t])
         peaking_active = [solver.BoolVar("") for _ in months]
-        tie_break = _early_overhaul_charge(jobs, picks)
+        tie_break = _overhaul_tie_break(jobs, picks)
     else:
         _require_feasible_commitments(fixed, assumptions, n_months)
         # Fixed commitments are constants, which leaves a plain linear program.

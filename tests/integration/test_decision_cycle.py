@@ -8,8 +8,9 @@ the graph calls, against that run's warehouse.
 from __future__ import annotations
 
 import shutil
+from calendar import monthrange
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -131,11 +132,57 @@ def test_a_storm_surge_takes_out_the_estuary_plant_and_moves_the_plan(baseline):
 
 
 def test_the_filed_pipeline_capacity_is_the_one_the_plan_obeys(baseline):
-    terms = baseline.artifact("SupplyTerms")
+    filed = baseline.artifact("SupplyTerms")["pipeline_capacity_mmcf"]
+    capacity = baseline.artifact("Capacity")
     plan = baseline.artifact("SupplyPlan")
-    available = terms["pipeline_capacity_mmcf"] * baseline.artifact("Capacity").pipeline
-    np.testing.assert_allclose(plan.by_month["pipeline_cap_mmcf"].to_numpy(), available)
-    assert (plan.nominations_mmcf <= available + 1e-6).all()
+    before_overhauls = filed * capacity.pipeline
+    planned = plan.by_month["pipeline_cap_mmcf"].to_numpy()
+    assert (planned <= before_overhauls + 1e-6).all()
+    assert (plan.nominations_mmcf <= planned + 1e-6).all()
+    # What the plan has less than that is each overhaul's share of the pipeline for its days, once.
+    days = np.array([monthrange(m.year, m.month)[1] for m in plan.months])
+    share_days_taken = ((before_overhauls - planned) / filed * days).sum()
+    jobs = capacity.maintenance
+    assert share_days_taken == pytest.approx((jobs["share"] * jobs["duration_days"]).sum())
+
+
+def _expected_cost(plan: SupplyPlan, strategy: str) -> float:
+    return float(plan.strategies.set_index("strategy").loc[strategy, "expected_cost_musd"])
+
+
+def test_the_plan_moves_a_winter_overhaul_to_a_cheaper_month_instead_of_keeping_the_usual_date(baseline):
+    plan = baseline.artifact("SupplyPlan")
+    schedule = plan.maintenance
+    winter = {12, 1, 2, 3}
+    due_in_winter = schedule[[m.month in winter for m in schedule["rule_month"]]]
+    moved_out = due_in_winter[[m.month not in winter for m in due_in_winter["chosen_month"]]]
+    assert not moved_out.empty
+    assert (schedule["earliest_month"] <= schedule["chosen_month"]).all()
+    assert (schedule["chosen_month"] <= schedule["latest_month"]).all()
+    for strategy, fixed_dates in (
+        ("optimised", "optimised_fixed_maintenance"),
+        ("optimised_out_of_sample", "optimised_fixed_maintenance_out_of_sample"),
+    ):
+        assert _expected_cost(plan, strategy) < _expected_cost(plan, fixed_dates)
+
+
+def test_a_turbine_closer_to_failure_has_its_overhaul_brought_forward(baseline):
+    plan = baseline.artifact("SupplyPlan")
+    health = baseline.artifact("AssetHealth")
+    latest_job = plan.maintenance.sort_values("chosen_month").iloc[-1]
+    worn = health.frame.copy()
+    worn.loc[worn["asset_id"] == latest_job["asset_id"], "predicted_rul_cycles"] = 20.0  # 80 days
+    capacity = baseline.rerun(
+        "assets.capacity",
+        health=replace(health, frame=worn), findings=baseline.artifact("InspectionFindings"),
+        flood=baseline.artifact("FloodImpact"),
+    )["capacity"]
+
+    sooner = _plan_with(baseline, capacity=capacity).maintenance.set_index("asset_id")
+
+    moved = sooner.loc[latest_job["asset_id"]]
+    assert moved["latest_month"] < latest_job["chosen_month"]
+    assert moved["chosen_month"] <= moved["latest_month"]
 
 
 @pytest.mark.slow

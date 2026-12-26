@@ -27,6 +27,7 @@ from tests.decision.test_supply_plan import MONTHS, adjustment, scenario_set, te
 
 SEPTEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, AUGUST = 0, 3, 4, 5, 6, 11
 WINTER = {DECEMBER, JANUARY, FEBRUARY, MARCH}
+MONTH_DAYS = (30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31)  # September to August
 JANUARY_FIRST_DAY = 122  # days from 1 September
 FILED_PIPELINE_MMCF = FILED_SUPPLY_TERMS["pipeline_capacity_mmcf"]
 UNIT_SHARE = 1 / 12
@@ -86,9 +87,6 @@ def pipeline_cap_after(month: int, days: int = OVERHAUL_DAYS) -> float:
     return FILED_PIPELINE_MMCF * (1 - UNIT_SHARE * days / MONTH_DAYS[month])
 
 
-MONTH_DAYS = (30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31)
-
-
 # --- the optimiser chooses the month --------------------------------------------------------------
 
 
@@ -129,6 +127,18 @@ def test_an_overhaul_is_not_brought_forward_when_no_month_is_cheaper(gas_monthly
     plan = plan_with(gas_monthly, capacity(july))
 
     assert plan.maintenance["chosen_month"].tolist() == [MONTHS[10]]
+
+
+def test_an_overhaul_that_nothing_gains_from_moving_stays_on_its_usual_dates(gas_monthly):
+    # Usually started on 20 July, so it runs into August, and both months have pipeline to spare.
+    late_july = job(latest_month=10, rule_start_day=sum(MONTH_DAYS[:10]) + 19)
+
+    plan = plan_with(gas_monthly, capacity(late_july))
+
+    caps = plan.by_month["pipeline_cap_mmcf"]
+    unit = FILED_PIPELINE_MMCF * UNIT_SHARE
+    assert caps[10] == pytest.approx(FILED_PIPELINE_MMCF - unit * 12 / 31)
+    assert caps[AUGUST] == pytest.approx(FILED_PIPELINE_MMCF - unit * 9 / 31)
 
 
 def test_a_window_of_one_month_leaves_the_optimiser_no_choice_of_month(gas_monthly):
