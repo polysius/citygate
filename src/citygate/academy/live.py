@@ -113,6 +113,7 @@ def peak_nomination_month(warehouse: Warehouse) -> ChoiceExercise | None:
 
 
 OUT_OF_SAMPLE_SUFFIX = "_out_of_sample"  # how the supply plan names its held-out scores
+COST_DECIMALS = 1  # of $M, as shown in the explanation
 
 
 @generator("cheapest_strategy")
@@ -130,13 +131,39 @@ def cheapest_strategy(warehouse: Warehouse) -> ChoiceExercise | None:
     else:
         prompt = "Which supply strategy has the lowest expected cost over the weather scenarios?"
     ranked = strategies.dropna(subset=["expected_cost_musd"]).sort_values(["expected_cost_musd", "strategy"])
-    if not _single_leader(ranked["expected_cost_musd"]):
+    # Two strategies that do the same thing can differ by solver noise, which the learner could not tell apart.
+    if not _single_leader(ranked["expected_cost_musd"].round(COST_DECIMALS)):
         return None
     names = list(ranked["strategy"])
     cost = ranked.iloc[0]["expected_cost_musd"]
     return _question(
         "cheapest_strategy", prompt, names[0], names[1:],
-        f"{names[0]} costs {cost:,.1f} $M in expectation, less than each other strategy compared.",
+        f"{names[0]} costs {cost:,.{COST_DECIMALS}f} $M in expectation, less than each other strategy compared.",
+    )
+
+
+@generator("moved_overhaul")
+def moved_overhaul(warehouse: Warehouse) -> ChoiceExercise | None:
+    schedule = latest_run_rows(warehouse, "art_maintenance_schedule")
+    if schedule is None:
+        return None
+    months = schedule[["earliest_month", "latest_month", "rule_month", "chosen_month"]].apply(pd.to_datetime)
+    schedule = schedule.assign(**months, days_moved=(months["rule_month"] - months["chosen_month"]).abs())
+    moved = schedule[schedule["chosen_month"] != schedule["rule_month"]]
+    if moved.empty:
+        return None
+    # The question names the turbine, so any moved job has one answer; take the one moved furthest.
+    job = moved.sort_values(["days_moved", "asset_id"], ascending=[False, True]).iloc[0]
+    window = pd.date_range(job["earliest_month"], job["latest_month"], freq="MS")
+    # The usual month is the tempting wrong answer, so it always makes the options.
+    others = [job["rule_month"], *(m for m in window if m not in (job["rule_month"], job["chosen_month"]))]
+    chosen, usual = _month_label(job["chosen_month"]), _month_label(job["rule_month"])
+    return _question(
+        "moved_overhaul",
+        f"The usual rule puts the overhaul of {job['asset_id']} in {usual}. "
+        "Which month did the latest supply plan choose instead?",
+        chosen, [_month_label(m) for m in others],
+        f"The plan moved {job['asset_id']} to {chosen} because that gives a lower expected cost than {usual}.",
     )
 
 
@@ -173,7 +200,8 @@ def most_derated_asset(warehouse: Warehouse) -> ChoiceExercise | None:
     top = totals.iloc[0]
     return _question(
         "most_derated_asset",
-        "Which asset spent the most time out of service in the latest plan year, adding up every month and reason?",
+        "In the latest run's derate table, which asset lost the most service, adding up every month and reason? "
+        "(Overhauls the supply plan could move are not in it.)",
         str(top["asset_id"]), [str(a) for a in totals["asset_id"].iloc[1:]],
         f"{top['asset_id']} lost {top['lost_fraction']:.2f} months of service in total, "
         f"mostly to {_main_reason(rows, top['asset_id'])}.",
@@ -193,7 +221,7 @@ def derate_reason(warehouse: Warehouse) -> ChoiceExercise | None:
         return None
     return _question(
         "derate_reason",
-        f"Which reason cost {asset}, the asset that lost the most service in the latest plan year, the most months?",
+        f"{asset} lost the most service in the latest run's derate table. Which reason cost it the most months?",
         reason, others,
         f"'{reason}' accounts for more of {asset}'s lost months than any other reason in the derate table.",
     )
