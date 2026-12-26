@@ -53,14 +53,20 @@ def _scenarios(ctx) -> None:
     by_sector, weather = _read_inputs(ctx)
     months = plan_year(ctx.run.warehouse)
     model_name = select_weather_model(by_sector, weather["hdd65"], months[0], weather_candidates(forecast.backtest))
-    demand = build_demand_scenarios(
-        by_sector, weather, months, model_name, weather_year_count=weather_year_count,
-        temperature_shift_f=float(ctx.input("temperature_shift_f")),
-    )
-    ctx.set("scenarios", ScenarioSet(
-        months=months, weather_years=demand.weather_years,
-        residential_mmcf=demand.residential_mmcf, commercial_mmcf=demand.commercial_mmcf,
-    ))
+    temperature_shift_f = float(ctx.input("temperature_shift_f"))
+
+    def replay(count: int, reference: ScenarioSet | None = None) -> ScenarioSet:
+        demand = build_demand_scenarios(
+            by_sector, weather, months, model_name, weather_year_count=count,
+            temperature_shift_f=temperature_shift_f,
+        )
+        return ScenarioSet(
+            months=months, weather_years=demand.weather_years, residential_mmcf=demand.residential_mmcf,
+            commercial_mmcf=demand.commercial_mmcf, reference=reference,
+        )
+
+    reference = None if weather_year_count == DEFAULT_WEATHER_YEARS else replay(DEFAULT_WEATHER_YEARS)
+    ctx.set("scenarios", replay(weather_year_count, reference))
 
 
 def register(registry: NodeRegistry) -> None:

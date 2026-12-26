@@ -14,6 +14,9 @@ overhaul months chosen on the training years are kept on the held-out years.
 ASSUMPTION: only the commitments are refitted. Prices, capacities and the demand model that
 turned weather years into scenarios are the same in every fold.
 
+Runs fitted to different weather windows are judged on different years, so each fitted strategy's commitments are
+also costed on the default window (ScenarioSet.reference).
+
 With flood risk the scenarios are weather year x storm-surge state (see SupplyAssumptions.surge_states).
 The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
@@ -194,6 +197,26 @@ def held_out_outcomes(
     return outcomes
 
 
+def score_on_reference(
+    scenarios: ScenarioSet,
+    adjustment: DemandAdjustment,
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    fitted: dict[str, SolvedPlan],
+) -> dict[str, SolvedPlan]:
+    """Each strategy's commitments costed on the reference weather years, without refitting them.
+
+    A plan fitted to the reference window already is that, so it is returned unsolved.
+    """
+    if scenarios.reference is None:
+        return fitted
+    demand = adjusted_demand(scenarios.reference, adjustment)
+    return {
+        name: solve_supply_plan(demand, prices, assumptions, fixed=plan.commitments)
+        for name, plan in fitted.items()
+    }
+
+
 def build_supply_plan(
     scenarios: ScenarioSet,
     demand: np.ndarray,
@@ -203,12 +226,15 @@ def build_supply_plan(
     held_out: dict[str, list[Outcome]],
     maintenance: pd.DataFrame,
     without_flood: dict[str, SolvedPlan] | None = None,
+    on_reference: dict[str, SolvedPlan] | None = None,
 ) -> SupplyPlan:
     """Fill every SupplyPlan column from the strategies fitted to all scenarios.
 
     `held_out` adds one row per strategy to the comparison, in the order given.
     `without_flood` holds the in-sample strategies fitted as if no storm could happen; without it the
     flood-free commitments and premiums are left blank.
+    `on_reference` holds the in-sample strategies costed on the reference weather years; without it the fit's own
+    years are the reference.
     """
     n_months = len(scenarios.months)
     optimised = fitted[OPTIMISED]
@@ -251,6 +277,7 @@ def build_supply_plan(
     strategies["lowest_served_fraction"] = strategies["strategy"].map(
         {name: lowest_served_fraction(plan) for name, plan in fitted.items()}
     )
+    _add_reference_scores(strategies, on_reference or fitted)
     return SupplyPlan(
         months=scenarios.months,
         by_month=by_month,
@@ -271,6 +298,16 @@ def _add_risk_premium(strategies: pd.DataFrame, without_flood: dict[str, SolvedP
     ).astype(float)
     strategies["expected_cost_without_flood_risk_musd"] = flood_free_cost
     strategies["flood_risk_premium_musd"] = strategies["expected_cost_musd"] - flood_free_cost
+
+
+def _add_reference_scores(strategies: pd.DataFrame, on_reference: dict[str, SolvedPlan]) -> None:
+    """Expected cost and single worst case on the reference weather years. Blank on the held-out rows."""
+    strategies["reference_expected_cost_musd"] = strategies["strategy"].map(
+        {name: plan.expected_cost_musd for name, plan in on_reference.items()}
+    )
+    strategies["reference_lowest_served_fraction"] = strategies["strategy"].map(
+        {name: lowest_served_fraction(plan) for name, plan in on_reference.items()}
+    )
 
 
 def flood_free_commitments(n_months: int, commitments: Commitments | None) -> pd.DataFrame:
@@ -443,6 +480,7 @@ def plan_supply(
     without_flood = fit_without_flood(
         demand, scenarios.months, prices, terms, capacity, fitted, time_limit_seconds
     )
+    on_reference = score_on_reference(scenarios, adjustment, prices, assumptions, fitted)
     schedule = maintenance_schedule(
         capacity,
         assumptions.maintenance,
@@ -450,7 +488,7 @@ def plan_supply(
         without_flood[OPTIMISED].commitments.overhauls,
     )
     plan = build_supply_plan(
-        scenarios, demand, prices, assumptions, fitted, held_out, schedule, without_flood
+        scenarios, demand, prices, assumptions, fitted, held_out, schedule, without_flood, on_reference
     )
     site_protection = value_site_protection(
         demand, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds

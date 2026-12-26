@@ -180,7 +180,11 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "storm-surge states. expected_cost_without_flood_risk_musd is the cost when planned as if no storm "
             "could happen, and flood_risk_premium_musd is the difference, what flood risk adds. "
             "lowest_served_fraction is the single worst case: the lowest served fraction in any weather year "
-            "under any storm surge with a chance above zero. All three are NULL on the _out_of_sample rows."
+            "under any storm surge with a chance above zero. reference_expected_cost_musd and "
+            "reference_lowest_served_fraction are the same two figures for the same commitments on the latest "
+            "30 weather years, whatever window the run was fitted to; use them to compare runs with different "
+            "windows. The flood and reference columns and lowest_served_fraction are NULL on the _out_of_sample "
+            "rows, and the reference columns are NULL on runs made before they existed."
         ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "

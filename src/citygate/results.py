@@ -144,7 +144,8 @@ Real demand and weather, with a synthetic coast, assets and storm surge probabil
 
 ## What-if runs
 
-Each run changes one graph variable and reruns the whole decision cycle. Expected cost is on the fitted years.
+Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
+baseline's weather years, so that a run fitted to a different window is compared on the same years.
 
 {what_if_table}
 
@@ -764,11 +765,16 @@ def _overhaul_changes(baseline: Tables, variant: Tables) -> list[str]:
     return changes
 
 
+def _reference_figure(tables: Tables, column: str) -> float:
+    """A figure of the optimised plan on the default weather window, which every run is scored on."""
+    return float(_strategies(tables).loc[OPTIMISED, f"reference_{column}"])
+
+
 def _what_if_table(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
-    base_cost = _cost(baseline, OPTIMISED)
+    base_cost = _reference_figure(baseline, "expected_cost_musd")
     rows = [["None (baseline)", f"{base_cost:,.1f}", "", ""]]
     for label, tables in what_ifs:
-        cost = _cost(tables, OPTIMISED)
+        cost = _reference_figure(tables, "expected_cost_musd")
         moved = "; ".join(what_moved(baseline, tables))
         rows.append([f"`{label}`", f"{cost:,.1f}", f"{cost - base_cost:+,.1f}", moved[0].upper() + moved[1:]])
     return _table(["Variable", "Expected cost ($M)", "Change", "What moved"], rows)
@@ -780,27 +786,63 @@ def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tabl
     others = [tables for _, tables in what_ifs if _weather_year_count(tables) != window]
     if not others:
         return ""
+    runs = (baseline, *others)
+    return "\n\n".join([
+        "### The weather window",
+        _same_years_comparison(runs),
+        _own_years_comparison(runs),
+    ])
+
+
+def _window_label(tables: Tables, baseline: Tables) -> str:
+    count = _weather_year_count(tables)
+    return f"{count} (baseline)" if tables is baseline else str(count)
+
+
+def _same_years_comparison(runs: Sequence[Tables]) -> str:
+    """Every window's commitments on the baseline's weather years. ``runs`` starts with the baseline."""
+    baseline = runs[0]
+    years = _weather_year_count(baseline)
+    header = ["Weather years fitted", "Expected cost ($M)", "Lowest single case served"]
+    rows = [
+        [
+            _window_label(tables, baseline),
+            f"{_reference_figure(tables, 'expected_cost_musd'):,.1f}",
+            f"{_reference_figure(tables, 'lowest_served_fraction'):.2%}",
+        ]
+        for tables in runs
+    ]
+    note = (
+        f"Each plan's commitments are costed on the same {years} weather years, those of the baseline. The baseline "
+        "was fitted to all of them, which favours it on cost."
+    )
+    return f"{_table(header, rows)}\n\n{note}"
+
+
+def _own_years_comparison(runs: Sequence[Tables]) -> str:
+    """Every window on the years it replays itself. ``runs`` starts with the baseline."""
+    baseline = runs[0]
     backtest = baseline["eval_scenario_backtest"]
-    rows = []
-    for tables in (baseline, *others):
-        count = _weather_year_count(tables)
-        rows.append([
-            f"{count} (baseline)" if tables is baseline else str(count),
-            f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
-            f"{tables['art_plan_surge_outcomes']['served_fraction'].min():.2%}",
-            f"{scenario_bias(backtest, count).bias:+.1%}",
-        ])
     header = [
         "Weather years replayed", "Expected cost ($M), held-out years", "Lowest single case served",
         "Scenario mean against actual months",
     ]
+    rows = [
+        [
+            _window_label(tables, baseline),
+            f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
+            f"{tables['art_plan_surge_outcomes']['served_fraction'].min():.2%}",
+            f"{scenario_bias(backtest, _weather_year_count(tables)).bias:+.1%}",
+        ]
+        for tables in runs
+    ]
     note = (
-        "The weather window trades warm bias against the cold the plan prepares for. Each row is costed and judged "
-        "on its own weather years, so its cost and worst case say what that plan expects, not how it would fare "
-        "in the years it leaves out."
+        "Here the rows are judged on different years, each on its own, so their costs and worst cases are not "
+        "comparable. They say what each plan expects. The window trades warm bias against the cold the plan "
+        "prepares for."
     )
-    note += "".join(_left_out_sentence(baseline, tables) for tables in others)
-    return f"### The weather window\n\n{_table(header, rows)}\n\n{note}"
+    note += "".join(_left_out_sentence(baseline, tables) for tables in runs[1:])
+    return f"{_table(header, rows)}\n\n{note}"
 
 
 def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:
