@@ -19,34 +19,51 @@ uv run citygate results
 Real demand, weather and prices, with synthetic capacity derates, program savings and contract terms.
 
 The plan year runs from September 2026 to August 2027. The optimiser buys against 30 weather-year
-demand scenarios. Total plan-year demand across them ranges from 192,798 to 243,983 MMcf, with a
-mean of 218,657 MMcf.
+demand scenarios. Total plan-year demand across them ranges from 192,549 to 243,638 MMcf, with a
+mean of 218,429 MMcf.
 
 | Strategy | Expected cost ($M), fitted years | Expected cost ($M), held-out years | Demand served, fitted years | Demand served, held-out years |
 | --- | --- | --- | --- | --- |
-| Optimised plan | 1,584.2 | 1,587.8 | 99.96% | 99.92% |
-| Optimised plan, usual overhaul dates | 1,587.5 | 1,591.2 | 99.96% | 99.92% |
-| Rule of thumb | 1,606.9 | 1,607.3 | 99.96% | 99.96% |
+| Optimised plan | 1,582.9 | 1,586.2 | 99.95% | 99.92% |
+| Optimised plan, usual overhaul dates | 1,586.1 | 1,589.6 | 99.95% | 99.92% |
+| Rule of thumb | 1,605.5 | 1,605.9 | 99.95% | 99.95% |
 
 Fitted years are the weather years the plan was chosen on. That favours the optimised plan, so the
 held-out columns are the fair test: each weather year is costed under commitments made without it.
-The optimised plan costs $19.6M (1.2%) less than the rule of thumb on held-out weather years, and $22.7M less on the fitted years. It contracts peaking gas in January 2027 and February 2027.
+The optimised plan costs $19.7M (1.2%) less than the rule of thumb on held-out weather years, and $22.6M less than it on the fitted years. It contracts peaking gas in January 2027 and February 2027.
 
 ## Maintenance schedule
 
 Synthetic turbines and contract terms, with real prices and demand.
 
-The plan chooses the month of each turbine overhaul that still has slack, inside a window that ends at the
-usual date.
+The plan chooses when to do each turbine overhaul that still has slack: inside one month of a window that ends
+at the usual date, or on the usual dates.
 
-| Turbine | Window | Usual month | Chosen month |
+| Turbine | Window | Usual date | Chosen month | On the usual dates |
+| --- | --- | --- | --- | --- |
+| CS-C-2 | September 2026 to December 2026 | 4 December 2026 | November 2026 | no |
+| CS-C-4 | September 2026 to March 2027 | 8 March 2027 | November 2026 | no |
+| CS-N-1 | September 2026 to June 2027 | 16 June 2027 | June 2027 | yes |
+| CS-N-3 | September 2026 to October 2026 | 5 October 2026 | October 2026 | yes |
+
+The plan moves 2 of 4 overhauls off the usual dates. Against the same plan with usual dates, choosing the months saves $3.2M in sample and $3.4M on held-out weather years.
+
+## Flood risk
+
+Real demand and weather, with a synthetic coast, assets and storm surge probabilities.
+
+Weighing storm surges adds $0.40M to the expected cost of the optimised plan on the fitted years.
+
+| Storm surge | Probability | Capacity lost | Lowest share of demand served in any weather year |
 | --- | --- | --- | --- |
-| CS-C-2 | September 2026 to December 2026 | December 2026 | November 2026 |
-| CS-C-4 | September 2026 to March 2027 | March 2027 | November 2026 |
-| CS-N-1 | September 2026 to June 2027 | June 2027 | June 2027 |
-| CS-N-3 | September 2026 to October 2026 | October 2026 | October 2026 |
+| No surge | 86% | none | 98.82% |
+| 1 m surge | 10% | none | 98.82% |
+| 2 m surge | 3% | 60% of peaking | 97.96% |
+| 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The plan moves 2 of 4 overhauls off the usual month. Against the same plan with usual dates, choosing the months saves $3.2M in sample and $3.4M on held-out weather years.
+The probabilities are assumptions of the twin, not measured. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge.
+
+Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
 ## What-if runs
 
@@ -54,31 +71,33 @@ Each run changes one graph variable and reruns the whole decision cycle. Expecte
 
 | Variable | Expected cost ($M) | Change | What moved |
 | --- | --- | --- | --- |
-| None (baseline) | 1,584.2 | | |
-| `storm_surge_m=3` | 1,595.1 | +10.8 | Peaking availability goes from 100% to 40% in January 2027, February 2027 and March 2027; peaking availability goes from 100% to 92% in April 2027; flooding takes out LNG-A in January 2027, February 2027, March 2027 and April 2027 |
-| `uptake_scale=0` | 1,584.5 | +0.3 | The programs remove 0 MMcf instead of 43 MMcf; pipeline nominations rise by 9 MMcf |
-| `temperature_shift_f=-3` | 1,772.5 | +188.2 | Mean plan-year demand before programs rises by 21,433 MMcf; pipeline nominations rise by 8,132 MMcf; the CS-C-2 overhaul moves from November 2026 to October 2026; the CS-C-4 overhaul moves from November 2026 to October 2026 |
+| None (baseline) | 1,582.9 | | |
+| `storm_surge_m=3` | 1,593.1 | +10.2 | Peaking availability goes from 100% to 40% in January 2027, February 2027 and March 2027; peaking availability goes from 100% to 92% in April 2027; flooding takes out LNG-A in January 2027, February 2027, March 2027 and April 2027 |
+| `uptake_scale=0` | 1,583.2 | +0.3 | The programs remove 0 MMcf instead of 35 MMcf; pipeline nominations rise by 35 MMcf |
+| `temperature_shift_f=-3` | 1,770.4 | +187.5 | Mean plan-year demand before programs rises by 21,330 MMcf; pipeline nominations rise by 7,899 MMcf; the CS-C-2 overhaul moves from November 2026 to October 2026; the CS-C-4 overhaul moves from November 2026 to October 2026 |
 
 ## Forecasting
 
 Real data: daily send-out is real monthly EIA deliveries spread over days by real Boston heating degree days.
 
-The backtest has 6 rolling-origin folds. Each forecast sees only the weather known on the day it is made.
-MASE is scaled by the seasonal naive forecast, so a value below 1 beats repeating last week. The score given
-the actual weather of the target days is a diagnostic and plays no part in choosing the champion. The month
-ahead error forecasts each calendar month whole and compares it with the published EIA total.
+The backtest has 6 rolling-origin folds. Each forecast sees send-out only through the last month end on or
+before the day it is made, and weather known up to that day. MASE divides each error by the error, on the training
+data, of repeating the value of one week before. The seasonal naive forecast repeats the latest known week, which
+can be weeks old, so compare a model with its row rather than with 1. The score given the actual weather of the
+target days is a diagnostic and plays no part in choosing the champion. The month ahead error forecasts each
+calendar month whole and compares it with the published EIA total.
 
 Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
 MASE by at least 5% and its 80% intervals cover at least 70% of backtest days.
 
 | Model | MASE, 1 day | MASE, 7 days | MASE, 30 days | 80% interval coverage, 7 days | MASE given actual weather, 7 days (diagnostic) | Month-ahead error against EIA totals (MAPE) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Seasonal naive | 1.034 | 1.034 | 1.643 | 0.799 | 1.034 | 25.8% |
-| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.734 | 0.392 | 18.4% |
-| LightGBM, weather only | 0.868 | 0.868 | 0.868 | 0.799 | 0.346 | 16.9% |
-| LightGBM, weather and lags | 0.834 | 0.844 | 0.856 | 0.794 | 0.327 | 15.8% |
+| Seasonal naive | 1.388 | 1.541 | 2.244 | 0.784 | 1.541 | 25.8% |
+| HDD regression (champion) | 0.914 | 0.914 | 0.914 | 0.731 | 0.412 | 18.4% |
+| LightGBM, weather only | 0.915 | 0.915 | 0.915 | 0.799 | 0.363 | 17.3% |
+| LightGBM, weather and lags | 0.902 | 0.899 | 0.900 | 0.796 | 0.353 | 16.0% |
 
-The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. The population stability index of recent heating degree days against the same season in earlier years is 0.71, which is large by the usual bands.
+The champion is HDD regression. Its MASE is below the seasonal naive forecast at every horizon. The population stability index of the latest complete heating season's degree days (October to April) against earlier heating seasons is 0.04, which is small by the usual bands.
 
 ## Turbine health
 
@@ -118,8 +137,8 @@ Synthetic: 4,000 customers, 250 offers and 89,470 events. Metrics come from the 
 By NDCG@10 the best model is Two-stage ranker, 23% above popularity.
 
 Uptake counts only the enrolments that showing an offer causes, measured against a holdout of 1 customer in
-5 who is never shown one. Over the plan year the offers are expected to cause 16,651 extra
-enrolments, scaled to Massachusetts customer counts. They remove 43 MMcf of residential demand.
+5 who is never shown one. Over the plan year the offers are expected to cause 13,836 extra
+enrolments, scaled to Massachusetts customer counts. They remove 35 MMcf of residential demand.
 
 ## Revenue variance
 
@@ -129,11 +148,11 @@ Revenue from September 2025 to August 2026 came in $383.6M above a normal-weathe
 
 ## Text-to-SQL agent
 
-The agent has 29 benchmark questions with stored SQL. Offline, it answers a question only
+The agent has 30 benchmark questions with stored SQL. Offline, it answers a question only
 when it means the same as one of them, and declines the rest. That is retrieval of known questions, not a
 language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 145 claims, each with its SQL and value stored. 54
-recompute their value from lower-level rows and 91 read back a stored row.
+The baseline brief makes 165 claims, each with its SQL and value stored. 91
+recompute their value from lower-level rows and 74 read back a stored row.
