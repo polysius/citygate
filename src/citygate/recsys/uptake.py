@@ -2,8 +2,9 @@
 
 Assumptions, all of them:
 
-1. Only residential customers count. The program shows each one their top 3 recommended offers once, so
-   their expected extra enrolments are the sum of ``enroll_probability`` over those offers.
+1. Only residential customers count. The program shows each one outside the holdout their top 3 recommended
+   offers once, so their expected extra enrolments are the sum of ``enroll_probability`` over those offers.
+   The holdout the lift is measured against is kept in the plan year too, so it adds nothing.
    ``uptake_scale`` multiplies it (a what-if knob, 1.0 = as measured).
 2. ``enroll_probability`` counts only enrolments that showing the offer causes. Enrolments that would happen
    anyway are part of the demand history already, so turning the programs off (``uptake_scale`` 0) removes
@@ -28,7 +29,7 @@ import numpy as np
 import pandas as pd
 
 from citygate.core.contracts import MONTHS_PER_PLAN
-from citygate.recsys.domain import RESIDENTIAL
+from citygate.recsys.domain import RESIDENTIAL, in_holdout
 
 THERMS_PER_MMCF = 10_370.0
 TOP_OFFERS = 3
@@ -57,8 +58,9 @@ def expected_enrolments(
 
     Returns columns offer_category, enrollments, annual_therms.
     """
-    residential = set(customers.loc[customers["segment"] == RESIDENTIAL, "customer_id"])
-    top = recommendations[(recommendations["rank"] <= TOP_OFFERS) & recommendations["customer_id"].isin(residential)]
+    residential = customers.loc[customers["segment"] == RESIDENTIAL, "customer_id"]
+    shown = set(residential[~in_holdout(residential)])  # the holdout is never shown an offer
+    top = recommendations[(recommendations["rank"] <= TOP_OFFERS) & recommendations["customer_id"].isin(shown)]
     top = top.merge(offers[["offer_id", "category", "annual_therm_savings"]], on="offer_id")
     top = top.assign(
         enrollments=top["enroll_probability"] * uptake_scale,

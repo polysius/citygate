@@ -9,6 +9,7 @@ from citygate.core.plan import plan_year
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.recsys import uptake
+from citygate.recsys.domain import in_holdout
 from citygate.recsys.nodes import register
 
 THERMS_PER_MMCF = 10_370.0
@@ -74,13 +75,13 @@ def test_reduction_matches_a_hand_calculation(program):
     adjustment = run_uptake(program)
     population = run.warehouse.query(
         "SELECT residential_customers FROM dim_customer_counts ORDER BY year DESC LIMIT 1").iloc[0, 0] / 4
-    # Top 3 of each residential customer: A at 0.2 and B at 0.1, four customers.
-    annual_therms = 4 * (0.2 * 100 + 0.1 * 400) * population
+    # Top 3 of each residential customer shown offers: A at 0.2 and B at 0.1, three customers (R2 is held out).
+    annual_therms = 3 * (0.2 * 100 + 0.1 * 400) * population
     weather = run.warehouse.query("SELECT date, hdd65 FROM fct_weather_daily")
     weights = uptake.hdd_weights(plan_year(run.warehouse), uptake.normal_year_hdd(weather))
     expected_last_month = annual_therms * weights[-1] / THERMS_PER_MMCF  # every enrolment is in force by August
     assert adjustment.residential_reduction_mmcf[-1] == pytest.approx(expected_last_month)
-    assert adjustment.detail["expected_enrollments"].sum() == pytest.approx(4 * (0.2 + 0.1) * population)
+    assert adjustment.detail["expected_enrollments"].sum() == pytest.approx(3 * (0.2 + 0.1) * population)
     first_month = annual_therms / 12 * weights[0] / THERMS_PER_MMCF
     assert adjustment.residential_reduction_mmcf[0] == pytest.approx(first_month)
 
@@ -98,6 +99,17 @@ def test_commercial_customers_do_not_reduce_residential_demand(program):
     assert "commercial_rtu" not in set(adjustment.detail["offer_category"])
     frame = recommendations.frame
     boosted = frame.assign(enroll_probability=np.where(frame["customer_id"] == "K1", 0.99, frame["enroll_probability"]))
+    same = run_uptake((run, Recommendations(frame=boosted, metrics=recommendations.metrics)))
+    assert np.allclose(same.residential_reduction_mmcf, adjustment.residential_reduction_mmcf)
+
+
+def test_customers_in_the_holdout_are_never_shown_offers_so_save_nothing(program):
+    # R2 falls in the hash holdout the lift is measured against, so the programs never reach R2.
+    run, recommendations = program
+    assert in_holdout(["R2"])[0] and not in_holdout(["R1", "R3", "R4"]).any()
+    adjustment = run_uptake(program)
+    frame = recommendations.frame
+    boosted = frame.assign(enroll_probability=np.where(frame["customer_id"] == "R2", 0.99, frame["enroll_probability"]))
     same = run_uptake((run, Recommendations(frame=boosted, metrics=recommendations.metrics)))
     assert np.allclose(same.residential_reduction_mmcf, adjustment.residential_reduction_mmcf)
 
