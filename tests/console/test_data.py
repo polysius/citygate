@@ -145,3 +145,13 @@ def test_an_overhaul_schedule_written_before_kept_usual_date_still_loads(tmp_pat
         schedule = data.maintenance_schedule(warehouse, "r")
     assert list(schedule["asset_id"]) == ["CS-A"]
     assert schedule["kept_usual_date"].isna().all()
+
+
+def test_a_run_in_which_no_site_floods_reads_the_every_site_row_alone():
+    with Warehouse() as warehouse:
+        warehouse.replace("art_site_protection", pd.DataFrame({
+            "run_id": ["r"], "asset_id": ["every site"], "resource": [None], "protected_cost_musd": [1.0],
+            "value_musd": [0.0], "lowest_served_fraction": [1.0],
+        }))
+        assert data.site_protection(warehouse, "r")["asset_id"].tolist() == ["every site"]
+        assert data.site_protection(warehouse, "other").empty

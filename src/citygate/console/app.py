@@ -18,9 +18,11 @@ from citygate.agent.answer import Answer
 from citygate.agent.guardrails import RateLimiter
 from citygate.ask import build_agent
 from citygate.console import charts, data, theme
+from citygate.core.contracts import EVERY_SITE
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
+from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words, service
 
 MAX_ANSWER_ROWS = 50
@@ -76,6 +78,20 @@ def _ceiling_note(ceiling: BoundSummary | None) -> str:
     )
 
 
+def _protection_note(site_protection: pd.DataFrame) -> str:
+    """How far to trust the value of protection, with the same caveats as RESULTS."""
+    if site_protection.empty:
+        return "This run did not value site protection."
+    if (site_protection["asset_id"] == EVERY_SITE).all():
+        return "No supply site loses capacity under these surges, so there is none to protect."
+    return (
+        "Each row re-solves the optimised plan with that protection. The saving is the most a year of protection "
+        "is worth to the plan under surge probabilities the twin assumes. It is a lower bound on what protection "
+        "is worth: unserved gas costs the filed penalty only, and repair costs and safety are left out. "
+        "Protecting a site need not lift the worst case when another resource binds."
+    )
+
+
 class CitygateConsole(App):
     CSS = f"""
     Screen {{ background: {theme.BACKGROUND}; color: {theme.FOREGROUND}; }}
@@ -122,9 +138,13 @@ class CitygateConsole(App):
                 yield Static("Supply strategies", classes="heading")
                 yield DataTable(id="strategies", cursor_type="row")
                 yield Static(id="capacity-ceiling", classes="muted")
+                yield Static(id="reference-note", classes="muted")
                 yield Static("Flood risk: the storm-surge states the plan weighs", classes="heading")
                 yield DataTable(id="surge-states", cursor_type="row")
                 yield Static(id="flood-premium", classes="muted")
+                yield Static("Protecting sites from flood", classes="heading")
+                yield DataTable(id="site-protection", cursor_type="row")
+                yield Static(id="protection-note", classes="muted")
                 yield Static("Monthly nomination against capacity", classes="heading")
                 yield Static(id="plan-bars")
                 yield Static("Capacity derates by asset and reason", classes="heading")
@@ -191,6 +211,7 @@ class CitygateConsole(App):
     def _show_plan(self, view: data.RunView) -> None:
         self._show_strategies(view)
         self._show_flood_risk(view)
+        self._show_site_protection(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
         fill_table(
             self.query_one("#derates", DataTable),
@@ -220,27 +241,63 @@ class CitygateConsole(App):
     def _show_strategies(self, view: data.RunView) -> None:
         ceiling = view.capacity_ceiling
         ceiling_served = None if ceiling is None else ceiling.lowest_served_fraction
+        columns = [
+            "strategy", "expected cost ($M)", "served", "flood risk premium ($M)",
+            "worst case", "ceiling", "capacity limit",
+        ]
+        rows = [
+            [
+                r.strategy,
+                _number(r.expected_cost_musd),
+                _number(r.served_fraction, ".2%"),
+                _number(r.flood_risk_premium_musd, ".2f"),
+                _service(r.lowest_served_fraction),
+                # The held-out rows have no worst case to set a ceiling beside.
+                "" if pd.isna(r.lowest_served_fraction) else _service(ceiling_served),
+                _yes_no(data.worst_case_is_capacity_limit(r.lowest_served_fraction, ceiling)),
+            ]
+            for r in view.strategies.itertuples()
+        ]
+        # On the default window the reference figures repeat the run's own, so they appear only on another one.
+        other_window = view.weather_year_count != DEFAULT_WEATHER_YEARS
+        if other_window:
+            columns += [f"{DEFAULT_WEATHER_YEARS}-year cost ($M)", f"{DEFAULT_WEATHER_YEARS}-year worst case"]
+            for row, r in zip(rows, view.strategies.itertuples(), strict=True):
+                row += [_number(r.reference_expected_cost_musd), _service(r.reference_lowest_served_fraction)]
+        fill_table(self.query_one("#strategies", DataTable), columns, rows)
+        self.query_one("#capacity-ceiling", Static).update(_ceiling_note(ceiling))
+        note = self.query_one("#reference-note", Static)
+        note.display = other_window
+        note.update(
+            f"This run was fitted to the latest {view.weather_year_count} weather years. The "
+            f"{DEFAULT_WEATHER_YEARS}-year columns score the same commitments on the latest {DEFAULT_WEATHER_YEARS}, "
+            "so compare runs with different windows on those."
+        )
+
+    def _show_site_protection(self, view: data.RunView) -> None:
+        protection = view.site_protection
+        # The every-site row alone means no site floods, which the note says in place of a table.
+        has_flooded_site = not protection.empty and (protection["asset_id"] != EVERY_SITE).any()
         fill_table(
-            self.query_one("#strategies", DataTable),
+            self.query_one("#site-protection", DataTable),
             (
-                "strategy", "expected cost ($M)", "served", "flood risk premium ($M)",
-                "worst case", "ceiling", "capacity limit",
+                "site protected", "feeds", "expected cost saved a year ($M)", "worst case with it protected",
+                f"meets the {SERVICE_TARGET:.0%} target",
             ),
             [
                 (
-                    r.strategy,
-                    _number(r.expected_cost_musd),
-                    _number(r.served_fraction, ".2%"),
-                    _number(r.flood_risk_premium_musd, ".2f"),
+                    r.asset_id,
+                    "" if pd.isna(r.resource) else r.resource,
+                    _number(r.value_musd, ",.2f"),
                     _service(r.lowest_served_fraction),
-                    # The held-out rows have no worst case to set a ceiling beside.
-                    "" if pd.isna(r.lowest_served_fraction) else _service(ceiling_served),
-                    _yes_no(data.worst_case_is_capacity_limit(r.lowest_served_fraction, ceiling)),
+                    _yes_no(None if pd.isna(r.lowest_served_fraction) else r.lowest_served_fraction >= SERVICE_TARGET),
                 )
-                for r in view.strategies.itertuples()
-            ],
+                for r in protection.itertuples()
+            ]
+            if has_flooded_site
+            else [],
         )
-        self.query_one("#capacity-ceiling", Static).update(_ceiling_note(ceiling))
+        self.query_one("#protection-note", Static).update(_protection_note(protection))
 
     def _show_flood_risk(self, view: data.RunView) -> None:
         fill_table(

@@ -7,6 +7,7 @@ as an empty frame: a run can be partial, and the front ends show what exists.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -15,19 +16,26 @@ from typing import Any
 import pandas as pd
 
 from citygate.ask import latest_run_id
+from citygate.core.contracts import EVERY_SITE
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary, summarise_capacity_bound
-from citygate.decision.planning import OPTIMISED
+from citygate.decision.planning import OPTIMISED, sites_by_value
+from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.report.sections_plan import SERVICE_TARGET
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
 
-# Runs written before flood risk or the worst case lack those columns, so the columns are picked after reading.
+# Older runs lack the flood risk, worst case or reference columns, so the columns are picked after reading.
 STRATEGIES_SQL = "SELECT * FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"
 STRATEGY_COLUMNS = [
     "strategy", "expected_cost_musd", "served_fraction",
     "expected_cost_without_flood_risk_musd", "flood_risk_premium_musd", "lowest_served_fraction",
+    "reference_expected_cost_musd", "reference_lowest_served_fraction",
 ]
+
+PROTECTION_SQL = """
+SELECT asset_id, resource, protected_cost_musd, value_musd, lowest_served_fraction
+FROM art_site_protection WHERE run_id = ?"""
 
 # The loss is the worst plan month's, because a storm takes capacity only in the months its repairs last.
 SURGE_LOSSES_SQL = """
@@ -194,6 +202,24 @@ def surge_states(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return losses.merge(costs, on="surge_m", how="left").merge(ceilings.reset_index(), on="surge_m", how="left")
 
 
+def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """What protecting each flooded site is worth, most valuable first, then every site at once.
+
+    Empty for a run that did not value it. A run in which no site floods has the every-site row alone.
+    """
+    found = _read(warehouse, "art_site_protection", PROTECTION_SQL, run_id)
+    if found.empty:
+        return found
+    return pd.concat([sites_by_value(found), found[found["asset_id"] == EVERY_SITE]], ignore_index=True)
+
+
+def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
+    """How many weather years the run's scenarios replay. A run records only the variables it was given."""
+    run = find_run(warehouse, run_id)
+    variables = {} if run is None else json.loads(run["variables_json"])
+    return int(variables.get("weather_year_count", DEFAULT_WEATHER_YEARS))
+
+
 def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return _read(warehouse, "art_supply_plan", PLAN_SQL, run_id)
 
@@ -348,6 +374,8 @@ class RunView:
     flood: pd.DataFrame
     surge_states: pd.DataFrame
     capacity_ceiling: BoundSummary | None
+    site_protection: pd.DataFrame
+    weather_year_count: int
     lineage: Lineage
 
 
@@ -366,5 +394,7 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         flood=flood_depths(warehouse, run_id),
         surge_states=surge_states(warehouse, run_id),
         capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
+        site_protection=site_protection(warehouse, run_id),
+        weather_year_count=weather_year_count(warehouse, run_id),
         lineage=load_lineage(warehouse, run_id),
     )

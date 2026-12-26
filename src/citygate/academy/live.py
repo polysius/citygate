@@ -16,7 +16,9 @@ from citygate.academy.curriculum import ChoiceExercise, Exercise, LiveExercise, 
 from citygate.academy.random import hash_string, seeded_random, shuffled
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import AT_BOUND_TOLERANCE, summarise_capacity_bound
+from citygate.decision.planning import sites_by_value
 from citygate.report.fmt import served_percent
+from citygate.report.sections_flood import NO_VALUE_MUSD
 from citygate.report.sections_plan import SERVICE_TARGET
 
 LiveGenerator = Callable[[Warehouse], ChoiceExercise | None]
@@ -194,6 +196,32 @@ def worst_case_cause(warehouse: Warehouse) -> ChoiceExercise | None:
         correct,
         [wrong, "A rounding effect: the plan in fact serves all demand in every case"],
         f"The lowest capacity ceiling of any weather year and surge is {ceiling}, against the plan's {served}.",
+    )
+
+
+@generator("protection_lower_bound")
+def protection_lower_bound(warehouse: Warehouse) -> ChoiceExercise | None:
+    protection = latest_run_rows(warehouse, "art_site_protection")
+    if protection is None:
+        return None
+    sites = sites_by_value(protection).dropna(subset=["value_musd"])
+    # With no flooded site, or one whose protection saves nothing, there is no value to ask about.
+    if sites.empty or sites.iloc[0]["value_musd"] < NO_VALUE_MUSD:
+        return None
+    top = sites.iloc[0]
+    value = f"${top['value_musd']:,.2f}M"
+    return _question(
+        "protection_lower_bound",
+        f"In the latest run, protecting {top['asset_id']} from flood saves {value} of expected plan cost a year. "
+        "Why is that a lower bound on what the protection is worth?",
+        "Unserved gas costs the filed penalty only, and repair costs and safety are left out",
+        [
+            "The surge that floods the site is taken as certain to happen",
+            "The saving counts the worst weather year alone, not the expected cost",
+            "The plan cannot change its commitments once the site is protected",
+        ],
+        f"The {value} is what the plan saves when solved again with {top['asset_id']} protected, under surge "
+        "probabilities the twin assumes. Harm the plan does not price would add to what protection is worth.",
     )
 
 

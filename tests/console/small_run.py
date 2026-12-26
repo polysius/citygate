@@ -70,7 +70,7 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
         brief_path.write_text(BRIEF_HTML, encoding="utf-8")
 
     forecast_days = [date(2027, 1, 1 + step) for step in range(FORECAST_DAYS)]
-    return {
+    tables = {
         "artifacts": pd.DataFrame(
             {
                 "run_id": run_id,
@@ -125,7 +125,12 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "expected_cost_without_flood_risk_musd": [10.0 * scale - 0.25 * scale, 11.0 * scale],
                 "flood_risk_premium_musd": [0.25 * scale, 1.0 * scale],
                 # The optimised plan's worst case sits at the capacity ceiling; the rule of thumb's is below it.
-                **_newer_columns(run_id, lowest_served_fraction=[0.97, 0.95]),
+                **_newer_columns(
+                    run_id,
+                    lowest_served_fraction=[0.97, 0.95],
+                    reference_expected_cost_musd=[21.0, 25.0],
+                    reference_lowest_served_fraction=[0.96, 0.94],
+                ),
             }
         ),
         # Two states, two months each: the worst month of the 3 m surge is February.
@@ -275,6 +280,31 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
             }
         ),
     }
+    if run_id == NEW:  # run-old predates the value of site protection
+        tables["art_site_protection"] = _site_protection(keys | {"artifact_id": ids["plan"]})
+    return tables
+
+
+def _site_protection(keys: dict[str, str]) -> pd.DataFrame:
+    """Two flooded sites and all at once, stored out of order. LNG-A narrowly misses the target."""
+    return pd.DataFrame(
+        {
+            **keys,
+            "asset_id": ["every site", "LNG-B", "LNG-A"],
+            "resource": [None, "peaking", "peaking"],
+            "protected_cost_musd": [19.0, 19.9, 19.6],
+            "value_musd": [1.0, 0.1, 0.4],
+            "lowest_served_fraction": [0.99, 0.979996, 0.9882],
+        }
+    )
+
+
+def set_weather_year_count(settings: Settings, run_id: str, count: int) -> None:
+    """Record the run as fitted to another window, as ``--set weather_year_count`` stores it."""
+    with Warehouse(settings.warehouse_path) as warehouse:
+        warehouse.execute(
+            "UPDATE runs SET variables_json = ? WHERE run_id = ?", [f'{{"weather_year_count": "{count}"}}', run_id]
+        )
 
 
 def _write_library(settings: Settings) -> pd.DataFrame:

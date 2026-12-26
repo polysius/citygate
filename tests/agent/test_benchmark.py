@@ -63,6 +63,7 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
     assert gold("q32") == (("pipeline, peaking",),)  # the limits of the case with the lowest ceiling
     assert gold("q33") == (("hdd_linear",),)  # the only positive bias in the latest run
     assert gold("q34") == (("gbm",),)
+    assert gold("q35") == (("LNG-A", 0.50),)  # not the every-site row; in the older run LNG-B is worth more
 
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
@@ -84,7 +85,7 @@ def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):
     report = evaluate(Agent(real_gold, llm), real_gold, QUESTIONS, llm.mode)
 
     assert report["summary"]["questions"] == 16
-    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 35)}
+    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 36)}
     assert report["summary"]["execution_accuracy"] == 1.0
 
 

@@ -8,7 +8,7 @@ from textual.widgets import DataTable, Input, OptionList, RichLog, Static, Tabbe
 
 from citygate.console.app import CitygateConsole
 from citygate.core.settings import Settings
-from tests.console.small_run import NEW, OLD
+from tests.console.small_run import NEW, OLD, set_weather_year_count
 
 SIZE = (150, 60)
 
@@ -74,6 +74,40 @@ async def test_plan_tab_shows_each_worst_case_beside_the_capacity_ceiling(small_
 
 
 @pilot_test
+async def test_plan_tab_shows_what_protecting_each_flooded_site_is_worth(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert _cells(app, "#site-protection") == [
+            ["LNG-A", "peaking", "0.40", "98.8%", "yes"],
+            ["LNG-B", "peaking", "0.10", "97.9996%", "no"],  # a narrow miss never prints as the target
+            ["every site", "", "1.00", "99.0%", "yes"],
+        ]
+        assert "lower bound" in _text(app, "#protection-note")
+
+
+@pilot_test
+async def test_plan_tab_adds_the_30_year_figures_only_for_a_run_on_another_window(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert len(app.query_one("#strategies", DataTable).columns) == 7
+        assert not app.query_one("#reference-note").display
+
+    set_weather_year_count(small_settings, NEW, 15)
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert [row[7:] for row in _cells(app, "#strategies")] == [["21.0", "96.0%"], ["25.0", "94.0%"]]
+        assert "latest 15 weather years" in _text(app, "#reference-note")
+
+
+@pilot_test
+async def test_an_older_run_on_another_window_shows_blank_30_year_figures(small_settings):
+    set_weather_year_count(small_settings, OLD, 15)
+    app = CitygateConsole(small_settings, run_id=OLD)
+    async with app.run_test(size=SIZE):
+        assert [row[7:] for row in _cells(app, "#strategies")] == [["", ""], ["", ""]]
+
+
+@pilot_test
 async def test_a_run_from_before_these_findings_shows_them_as_missing(small_settings):
     app = CitygateConsole(small_settings, run_id=OLD)
     async with app.run_test(size=SIZE):
@@ -81,6 +115,8 @@ async def test_a_run_from_before_these_findings_shows_them_as_missing(small_sett
         assert "did not store capacity ceilings" in _text(app, "#capacity-ceiling")
         assert [row[7] for row in _cells(app, "#surge-states")] == ["", ""]
         assert _cells(app, "#month-ahead") == []
+        assert _cells(app, "#site-protection") == []
+        assert "did not value site protection" in _text(app, "#protection-note")
 
 
 @pilot_test

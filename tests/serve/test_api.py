@@ -104,6 +104,28 @@ def test_plan_sets_each_worst_case_beside_the_capacity_ceiling(client):
     }
 
 
+def test_plan_lists_the_value_of_protecting_each_flooded_site(client):
+    protection = client.get("/plan").json()["site_protection"]
+    assert [row["asset_id"] for row in protection] == ["LNG-A", "LNG-B", "every site"]
+    assert protection[0] == {
+        "asset_id": "LNG-A",
+        "resource": "peaking",
+        "protected_cost_musd": 19.6,
+        "value_musd": 0.4,
+        "lowest_served_fraction": 0.9882,
+    }
+    assert protection[2]["resource"] is None
+
+
+def test_plan_gives_each_strategys_figures_on_the_reference_years(client):
+    figures = lambda params: [  # noqa: E731
+        (s["reference_expected_cost_musd"], s["reference_lowest_served_fraction"])
+        for s in client.get("/plan", params=params).json()["strategies"]
+    ]
+    assert figures({}) == [(21.0, 0.96), (25.0, 0.94)]
+    assert figures({"run_id": OLD}) == [(None, None), (None, None)]
+
+
 def test_plan_of_a_run_from_before_the_ceilings_returns_none_for_them(client):
     plan = client.get("/plan", params={"run_id": OLD}).json()
     assert {s["lowest_served_fraction"] for s in plan["strategies"]} == {None}
@@ -111,6 +133,7 @@ def test_plan_of_a_run_from_before_the_ceilings_returns_none_for_them(client):
     assert {s["ceiling_served_fraction"] for s in plan["surge_states"]} == {None}
     assert plan["capacity_ceiling"] is None
     assert plan["capacity_bound_cases"] == []
+    assert plan["site_protection"] == []
 
 
 def test_forecast_gives_each_models_month_ahead_scores_and_none_for_an_older_run(client):

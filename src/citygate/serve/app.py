@@ -152,6 +152,10 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
             surge_states=[
                 models.SurgeState(**s) for s in records(data.surge_states(scope.warehouse, scope.run_id))
             ],
+            site_protection=[
+                models.SiteProtection(**row)
+                for row in records(data.site_protection(scope.warehouse, scope.run_id))
+            ],
             capacity_ceiling=None if ceiling is None else _capacity_ceiling(ceiling),
             capacity_bound_cases=[] if ceiling is None else [_bound_case(row) for row in records(surge_cases)],
         )
