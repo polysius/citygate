@@ -265,21 +265,23 @@ class CitygateConsole(App):
             ]
             for r in view.strategies.itertuples()
         ]
-        # The plan scores on the default window only when the run asked for another one. Data with fewer complete
-        # years than the default can replay fewer than asked, so the stored count alone cannot decide this.
-        other_window = view.requested_weather_year_count != DEFAULT_WEATHER_YEARS
-        if other_window:
+        # The plan scores on the default weather only when the run asked for another window or for trended years.
+        # Data with fewer complete years than the default can replay fewer than asked, so the stored count alone
+        # cannot decide this.
+        other_weather = view.requested_weather_year_count != DEFAULT_WEATHER_YEARS or view.trended_weather_years
+        if other_weather:
             columns += [f"{DEFAULT_WEATHER_YEARS}-year cost ($M)", f"{DEFAULT_WEATHER_YEARS}-year worst case"]
             for row, r in zip(rows, view.strategies.itertuples(), strict=True):
                 row += [_number(r.reference_expected_cost_musd), _service(r.reference_lowest_served_fraction)]
         fill_table(self.query_one("#strategies", DataTable), columns, rows)
         self.query_one("#capacity-ceiling", Static).update(_ceiling_note(ceiling))
         note = self.query_one("#reference-note", Static)
-        note.display = other_window
+        note.display = other_weather
+        trended = ", moved along the warming trend" if view.trended_weather_years else ""
         note.update(
-            f"This run was fitted to the latest {view.weather_year_count} weather years. The "
-            f"{DEFAULT_WEATHER_YEARS}-year columns score the same commitments on the latest {DEFAULT_WEATHER_YEARS}, "
-            "so compare runs with different windows on those."
+            f"This run was fitted to the latest {view.weather_year_count} weather years{trended}. The "
+            f"{DEFAULT_WEATHER_YEARS}-year columns score the same commitments on the latest {DEFAULT_WEATHER_YEARS} "
+            "as recorded, so compare runs that replay different weather years on those."
         )
 
     def _show_site_protection(self, view: data.RunView) -> None:

@@ -43,8 +43,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   The plan chooses the month of each turbine overhaul. Service is also judged on each strategy's single
   worst weather year and storm surge, beside a ceiling on what any commitment could serve in that case, so
   a shortfall can be told apart as a capacity limit or a planning choice. The number of weather years the
-  scenarios replay is a graph variable; a plan fitted to another window is also costed on the default 30
-  years, so windows are compared on the same years.
+  scenarios replay is a graph variable, and so is moving them along the warming trend; a plan fitted to
+  another window or to trended years is also costed on the default 30 years as recorded, so they are compared on
+  the same years.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.

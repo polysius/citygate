@@ -91,7 +91,8 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         ),
         "art_demand_scenarios": (
             "Monthly residential and commercial demand in MMcf for the plan year "
-            "under each historical weather year (scenario)."
+            "under each historical weather year (scenario). trend_f_per_year is the warming trend in degrees F a "
+            "year that the weather years were moved along, NULL when they were replayed as recorded."
         ),
         "art_demand_adjustment": (
             "Residential demand removed by recommended efficiency programs, per "
@@ -193,9 +194,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "lowest_served_fraction is the single worst case: the lowest served fraction in any weather year "
             "under any storm surge with a chance above zero. reference_expected_cost_musd and "
             "reference_lowest_served_fraction are the same two figures for the same commitments on the latest "
-            "30 weather years, whatever window the run was fitted to; use them to compare runs with different "
-            "windows. The flood and reference columns and lowest_served_fraction are NULL on the _out_of_sample "
-            "rows, and the reference columns are NULL on runs made before they existed."
+            "30 weather years as recorded, whatever window or trend the run was fitted to; use them to compare "
+            "runs with different windows or trends. The flood and reference columns and lowest_served_fraction are "
+            "NULL on the _out_of_sample rows, and the reference columns are NULL on runs made before they existed."
         ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "

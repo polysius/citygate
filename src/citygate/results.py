@@ -36,7 +36,12 @@ from citygate.decision.planning import (
     sites_by_value,
 )
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
-from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backtest, scenario_bias
+from citygate.forecast.scenario_backtest import (
+    ScenarioBias,
+    past_plan_starts,
+    scenario_backtest,
+    scenario_bias,
+)
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
@@ -75,6 +80,7 @@ WHAT_IFS: tuple[dict[str, str], ...] = (
     # Half the default window: it takes about a quarter off the scenarios' warm bias. Ten years takes off
     # more, but then the plan holds only one weather year per held-out fold.
     {"weather_year_count": "15"},
+    {"trend_weather_years": "True"},
 )
 
 STRATEGY_LABELS = {
@@ -116,7 +122,7 @@ TEMPLATE = """# Results
 
 <!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
 
-`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and four
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and five
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
 real data or on the seeded synthetic world. The numbers the source projects published are in
 [docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
@@ -166,7 +172,8 @@ Real demand and weather, with a synthetic coast, assets and storm surge probabil
 ## What-if runs
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
-baseline's weather years, so that a run fitted to a different window is compared on the same years.
+baseline's weather years, so that a run fitted to a different window or to trended years is compared on the same
+years.
 
 {what_if_table}
 
@@ -299,6 +306,7 @@ def _scenario_backtest(warehouse: Warehouse, baseline: Tables, variants: Sequenc
         past_plan_starts(pd.Timestamp(baseline["art_supply_plan"]["month"].min()).date()),
         sorted({_weather_year_count(tables) for tables in (baseline, *variants)}),
         weather_candidates(baseline["art_forecast_backtest"]),
+        sorted({_is_trended(tables) for tables in (baseline, *variants)}),
     )
 
 
@@ -338,7 +346,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         demand_low=f"{demand.min():,.0f}",
         demand_high=f"{demand.max():,.0f}",
         demand_mean=f"{demand.mean():,.0f}",
-        scenario_bias_sentence=_scenario_bias_sentence(baseline),
+        scenario_bias_sentence=_scenario_bias_sentence(baseline, what_ifs),
         strategy_table=_strategy_table(baseline),
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
@@ -519,9 +527,27 @@ def _weather_year_count(tables: Tables) -> int:
     return int(tables["art_demand_scenarios"]["scenario"].nunique())
 
 
-def _scenario_bias_sentence(tables: Tables) -> str:
+def _trend_f_per_year(tables: Tables) -> float | None:
+    """The warming trend the run moved its weather years along, or None when it replayed them as recorded."""
+    scenarios = tables["art_demand_scenarios"]
+    # Runs made before the trend existed lack the column, or hold nulls where the warehouse added it later.
+    if "trend_f_per_year" not in scenarios or scenarios["trend_f_per_year"].isna().all():
+        return None
+    return float(scenarios["trend_f_per_year"].iloc[0])
+
+
+def _is_trended(tables: Tables) -> bool:
+    return _trend_f_per_year(tables) is not None
+
+
+def _run_bias(backtest: pd.DataFrame, tables: Tables) -> ScenarioBias:
+    """The backtest of the window and trend setting that the run planned with."""
+    return scenario_bias(backtest, _weather_year_count(tables), _is_trended(tables))
+
+
+def _scenario_bias_sentence(tables: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
     window = _weather_year_count(tables)
-    measured = scenario_bias(tables["eval_scenario_backtest"], window)
+    measured = _run_bias(tables["eval_scenario_backtest"], tables)
     sentence = (
         f"Rebuilt for the plan years starting {_month(measured.first_plan_start)} to "
         f"{_month(measured.last_plan_start)}, each from the send-out and weather before it, the mean of the scenarios "
@@ -536,7 +562,25 @@ def _scenario_bias_sentence(tables: Tables) -> str:
         sentence += (
             f" The earliest of those plan years had only {measured.fewest_weather_years} weather years to replay."
         )
+    trended_run = next((run for _, run in what_ifs if _is_trended(run)), None)
+    if trended_run is not None and not _is_trended(tables):
+        sentence += _trended_bias_sentences(tables, trended_run)
     return sentence
+
+
+def _trended_bias_sentences(baseline: Tables, trended_run: Tables) -> str:
+    """The same rebuilds with their weather years moved along the trend, and the trend the plan year gets."""
+    measured = scenario_bias(baseline["eval_scenario_backtest"], _weather_year_count(baseline), trended=True)
+    per_decade = 10 * _trend_f_per_year(trended_run)
+    direction = "rises" if per_decade >= 0 else "falls"
+    return (
+        " With the weather years of each rebuild moved along a temperature trend fitted to the weather years before "
+        f"that plan year, the mean ran {_above_or_below(measured.bias)} the actual monthly send-out on average, and "
+        f"{_above_or_below(measured.winter_bias)} it in December to February. For this plan year, the straight line "
+        "through the mean temperature of every complete weather year before it "
+        f"{direction} {abs(per_decade):.2f} F a decade. The trended figures rest on {measured.plan_years} rebuilt "
+        "plan years, which limits how far they can be trusted."
+    )
 
 
 def _peaking_months(plan: pd.DataFrame) -> list[str]:
@@ -862,9 +906,12 @@ def _what_if_table(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> 
 
 
 def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
-    """Both sides of the weather window, for the runs that changed it. Empty when none did."""
-    window = _weather_year_count(baseline)
-    others = [tables for _, tables in what_ifs if _weather_year_count(tables) != window]
+    """Both sides of the weather window, for the runs that changed it or trended it. Empty when none did."""
+    weather_replayed = (_weather_year_count(baseline), _is_trended(baseline))
+    others = [
+        tables for _, tables in what_ifs
+        if (_weather_year_count(tables), _is_trended(tables)) != weather_replayed
+    ]
     if not others:
         return ""
     runs = (baseline, *others)
@@ -876,8 +923,10 @@ def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tabl
 
 
 def _window_label(tables: Tables, baseline: Tables) -> str:
-    count = _weather_year_count(tables)
-    return f"{count} (baseline)" if tables is baseline else str(count)
+    label = str(_weather_year_count(tables))
+    if _is_trended(tables):
+        label += ", trended"
+    return f"{label} (baseline)" if tables is baseline else label
 
 
 def _same_years_comparison(runs: Sequence[Tables]) -> str:
@@ -897,6 +946,8 @@ def _same_years_comparison(runs: Sequence[Tables]) -> str:
         f"Each plan's commitments are costed on the same {years} weather years, those of the baseline. The baseline "
         "was fitted to all of them, which favours it on cost."
     )
+    if any(_is_trended(tables) for tables in runs[1:]) and not _is_trended(baseline):
+        note += " Those years are as recorded, not trended, which favours the baseline over a trended plan."
     return f"{_table(header, rows)}\n\n{note}"
 
 
@@ -913,7 +964,7 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
             _window_label(tables, baseline),
             f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
             _served(tables["art_plan_surge_outcomes"]["served_fraction"].min()),
-            f"{scenario_bias(backtest, _weather_year_count(tables)).bias:+.1%}",
+            f"{_run_bias(backtest, tables).bias:+.1%}",
         ]
         for tables in runs
     ]
@@ -923,8 +974,26 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
         "the two columns are not on one basis. They say what each plan expects. The window trades warm bias "
         "against the cold the plan prepares for."
     )
+    note += _trend_effect_sentence(runs)
     note += "".join(_left_out_sentence(baseline, tables) for tables in runs[1:])
     return f"{_table(header, rows)}\n\n{note}"
+
+
+def _trend_effect_sentence(runs: Sequence[Tables]) -> str:
+    """What the trend does to the backtest bias of every window the runs used. Empty when no run is trended."""
+    if not any(_is_trended(tables) for tables in runs):
+        return ""
+    backtest = runs[0]["eval_scenario_backtest"]
+    windows = sorted({_weather_year_count(tables) for tables in runs}, reverse=True)
+    changes = [
+        f"from {scenario_bias(backtest, window).bias:+.1%} to "
+        f"{scenario_bias(backtest, window, trended=True).bias:+.1%} with {window} years"
+        for window in windows
+    ]
+    return (
+        " In the backtest, moving the weather years along the trend takes the scenario mean against actual months "
+        f"{joined(changes)}."
+    )
 
 
 def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:

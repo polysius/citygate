@@ -111,10 +111,11 @@ def _derates(rows=()):
     return pd.DataFrame(list(rows), columns=["asset_id", "resource", "month", "lost_fraction", "reason"])
 
 
-def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None):
+def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None, trended=False):
     """Past plan months that all turned out at 100 MMcf."""
     return pd.DataFrame({
         "weather_year_count": count,
+        "trended": trended,
         "plan_start": date(2025, 9, 1),
         "month": MONTHS,
         "replayed_years": count if replayed is None else replayed,
@@ -598,6 +599,44 @@ def test_a_shorter_window_is_compared_with_the_baseline_on_the_same_years_first(
     assert "| `weather_year_count=1` | 100.3 | +0.3 |" in text
 
 
+def _trended_run(trend_f_per_year=0.05):
+    return _tables(
+        art_plan_strategies=_strategies(optimised=(97.0, 99.5), reference=(100.8, 0.89)),
+        art_demand_scenarios=_scenarios(shift=-2.0).assign(trend_f_per_year=trend_f_per_year),
+    )
+
+
+def _render_trended(trend_f_per_year=0.05):
+    backtest = pd.concat([_backtest(count=2), _backtest(count=2, scenario=101.0, trended=True)])
+    what_ifs = [("trend_weather_years=True", _trended_run(trend_f_per_year))]
+    return _render(_tables(eval_scenario_backtest=backtest), what_ifs)
+
+
+def test_a_trended_run_joins_the_weather_window_tables():
+    text = _render_trended()
+
+    assert "| 2, trended | 100.8 | 89.0% |" in text
+    assert "| 2, trended | 99.5 | 91.0% | +1.0% |" in text
+    assert "which favours the baseline over a trended plan." in _flat(text)
+    assert "takes the scenario mean against actual months from +5.0% to +1.0% with 2 years." in _flat(text)
+
+
+@pytest.mark.parametrize(("trend", "wording"), [(0.05, "rises 0.50 F a decade"), (-0.02, "falls 0.20 F a decade")])
+def test_the_scenario_bias_sentences_add_the_trended_rebuilds_and_the_trend_per_decade(trend, wording):
+    text = _flat(_render_trended(trend))
+
+    assert "trend fitted to the weather years before that plan year, the mean ran 1.0% above" in text
+    assert wording in text
+    assert "rest on 1 rebuilt plan years, which limits how far they can be trusted." in text
+
+
+def test_nothing_is_said_about_a_trend_when_no_run_used_one():
+    text = _flat(_render(what_ifs=[("uptake_scale=0", _tables())]))
+
+    assert "trended" not in text.split("## What-if runs")[0]
+    assert "trended plan" not in text
+
+
 def test_no_weather_window_section_when_no_run_changed_the_window():
     assert "### The weather window" not in _render(what_ifs=[("uptake_scale=0", _tables())])
 
@@ -633,7 +672,7 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
 
     assert seen == [
         (7, {}), (7, {"storm_surge_m": "3"}), (7, {"uptake_scale": "0"}), (7, {"temperature_shift_f": "-3"}),
-        (7, {"weather_year_count": "15"}),
+        (7, {"weather_year_count": "15"}), (7, {"trend_weather_years": "True"}),
     ]
     assert (tmp_path / "data" / "real" / "gas.csv").exists()
     text = out.read_text(encoding="utf-8")

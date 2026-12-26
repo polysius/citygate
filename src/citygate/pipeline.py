@@ -34,6 +34,7 @@ VARIABLES: dict[str, tuple[str, Any, str]] = {
     "uptake_scale": ("float", 1.0, "multiplier on expected program enrolment; 0 turns the programs off"),
     "temperature_shift_f": ("float", 0.0, "degrees F added to every weather year in the scenarios; negative is colder"),
     "weather_year_count": ("int", DEFAULT_WEATHER_YEARS, "recent complete weather years the scenarios replay"),
+    "trend_weather_years": ("bool", False, "move each replayed weather year along the warming trend to the plan year"),
 }
 
 # Each analysis step in Exec order, and the artifact pins it reads from earlier steps:
@@ -83,6 +84,7 @@ VARIABLE_INPUTS: dict[str, tuple[str, str]] = {
     "uptake_scale": ("recsys.uptake", "uptake_scale"),
     "temperature_shift_f": ("forecast.scenarios", "temperature_shift_f"),
     "weather_year_count": ("forecast.scenarios", "weather_year_count"),
+    "trend_weather_years": ("forecast.scenarios", "trend_weather_years"),
 }
 
 COLUMN_WIDTH = 260.0

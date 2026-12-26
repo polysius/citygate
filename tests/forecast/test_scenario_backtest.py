@@ -57,3 +57,18 @@ def test_demand_the_scenarios_fall_short_of_gives_a_negative_bias(warming_world)
     low = scenario_backtest(surprise, weather, PLAN_STARTS[-1:], [8], ["hdd_regression"])
 
     assert scenario_bias(low, 8).bias < -0.4
+
+
+def test_the_backtest_scores_each_window_with_and_without_the_trend(warming_world):
+    by_sector, weather = warming_world
+    both = scenario_backtest(
+        by_sector, weather, PLAN_STARTS, [20, 8], ["hdd_regression"], trend_settings=[False, True]
+    )
+
+    for count in (20, 8):
+        assert scenario_bias(both, count, trended=False) == scenario_bias(
+            scenario_backtest(by_sector, weather, PLAN_STARTS, [20, 8], ["hdd_regression"]), count
+        )
+    # The older weather years of this world were colder, so moving them along the trend removes most of the bias.
+    assert abs(scenario_bias(both, 20, trended=True).bias) < scenario_bias(both, 20).bias / 2
+    assert scenario_bias(both, 20).plan_years == len(PLAN_STARTS)
