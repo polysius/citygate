@@ -127,10 +127,11 @@ def claim_method(claims, starting: str) -> set[str]:
     "starting",
     ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan", "Saving of"],
 )
-def test_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
+def test_in_sample_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
     _, claims, _ = rendered
-    assert claim_method(claims, starting) == {"recomputes"}
-    for claim in claims[claims["text"].str.startswith(starting)].itertuples():
+    in_sample = claims[claims["text"].str.startswith(starting) & claims["text"].str.contains("in sample")]
+    assert set(in_sample["method"]) == {"recomputes"}
+    for claim in in_sample.itertuples():
         assert "art_plan_outcomes" in claim.sql
 
 
@@ -162,11 +163,37 @@ def test_variables_of_the_run_appear_with_their_values(rendered):
     assert "storm_surge_m" in text and "uptake_scale" in text and "1.25" in text
 
 
-def test_bottom_line_states_saving_service_and_peaking_months(rendered):
+def headline(soup: BeautifulSoup) -> str:
+    return reading_text(soup.find(id="bottom-line").find_next("div", class_="card").find("strong"))
+
+
+def test_bottom_line_headlines_the_out_of_sample_saving_and_labels_the_in_sample_one(rendered):
     _, _, soup = rendered
+    assert headline(soup).startswith("On weather years held out from the fit,")
+    for figure in ("$120.50M", "$5.00M", "4.0%", "$125.50M"):
+        assert figure in headline(soup)
     text = section_text(soup, "bottom-line")
-    assert "$118.50M" in text and "$7.50M" in text and "6.0%" in text and "99.1%" in text
+    assert "98.5%" in text
+    in_sample = text[text.index("In sample"):]
+    for figure in ("$118.50M", "$7.50M", "6.0%", "$126.00M", "99.1%"):
+        assert figure in in_sample
     assert "3 of 12 months" in text and "Jan 2027" in text
+
+
+def test_a_plan_without_held_out_years_headlines_the_in_sample_saving_as_such(brief_context):
+    soup = parse(render_brief(make_artifacts(plan=make_plan(held_out=False)), brief_context)[0])
+    assert headline(soup).startswith("In sample,")
+    assert "$7.50M" in headline(soup)
+    assert "held out" not in section_text(soup, "bottom-line")
+
+
+def test_requirements_are_judged_on_the_out_of_sample_figures(brief_context):
+    plan = make_plan()
+    held_out_optimised = plan.strategies["strategy"] == "optimised_out_of_sample"
+    plan.strategies.loc[held_out_optimised, ["expected_cost_musd", "served_fraction"]] = [140.0, 0.90]
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    card = soup.find(id="strategy-optimised")
+    assert "Fails R1, R3" in card.get_text()
 
 
 def test_requirement_matrix_marks_each_cell(rendered):
@@ -231,8 +258,8 @@ def test_changing_the_plan_cost_changes_the_bottom_line(artifacts, brief_context
     base = section_text(parse(render_brief(artifacts, brief_context)[0]), "bottom-line")
     cheaper = make_artifacts(plan=make_plan(optimised_cost=100.0))
     changed = section_text(parse(render_brief(cheaper, brief_context)[0]), "bottom-line")
-    assert "$118.50M" in base and "$100.00M" in changed and "$118.50M" not in changed
-    assert "$26.00M" in changed
+    assert "$120.50M" in base and "$102.00M" in changed and "$120.50M" not in changed
+    assert "$23.50M" in changed and "$26.00M" in changed
 
 
 def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):

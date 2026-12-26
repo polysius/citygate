@@ -29,7 +29,10 @@ MONTHS = plan_months(date(2026, 11, 1))
 WEATHER_YEARS = (2019, 2020, 2021)
 
 
-def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991) -> SupplyPlan:
+def make_plan(
+    optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991, *, held_out: bool = True,
+) -> SupplyPlan:
+    """With ``held_out``, the optimised plan does worse on weather it was not fitted to, the rule a little better."""
     by_month = pd.DataFrame({
         "month": list(MONTHS),
         "nomination_mmcf": np.linspace(2000.0, 3000.0, 12),
@@ -55,6 +58,12 @@ def make_plan(optimised_cost: float = 118.5, rule_cost: float = 126.0, served: f
         "expected_cost_musd": [optimised_cost, rule_cost],
         "served_fraction": [served, 0.962],
     })
+    if held_out:
+        strategies = pd.concat([strategies, pd.DataFrame({
+            "strategy": ["optimised_out_of_sample", "rule_of_thumb_out_of_sample"],
+            "expected_cost_musd": [optimised_cost + 2.0, rule_cost - 0.5],
+            "served_fraction": [served - 0.006, 0.955],
+        })], ignore_index=True)
     return SupplyPlan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
         expected_cost_musd=optimised_cost, served_fraction=served,

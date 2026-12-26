@@ -149,7 +149,7 @@ def render_appendix(claims: tuple[Claim, ...]) -> str:
 
 METHOD_NOTES = {
     "recomputes": "This query computes the figure from rows in the warehouse.",
-    "reads": "This query reads the figure as the run stored it. It does not recompute it.",
+    "reads": "This query reads the figure as the run stored it. It does not recompute it from lower-level rows.",
 }
 
 
