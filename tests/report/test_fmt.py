@@ -12,9 +12,11 @@ from citygate.report.sections_plan import limits_in_words
         (0.9796, "97.96%"),  # one decimal would print 98.0% for a miss
         (0.97996, "97.996%"),
         (0.9712, "97.1%"),  # a clear miss needs no extra decimal
+        (0.9995, "99.95%"),  # one decimal would print a shortfall as full service
+        (1.0, "100.0%"),
     ],
 )
-def test_a_miss_of_the_target_never_prints_as_the_target(fraction, shown):
+def test_a_miss_never_prints_as_the_target_or_as_full_service(fraction, shown):
     assert served_percent(fraction, 0.98) == shown
 
 
