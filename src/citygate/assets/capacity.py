@@ -45,7 +45,7 @@ Assumptions
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, replace
 from datetime import date
 
@@ -54,11 +54,13 @@ import pandas as pd
 
 from citygate.assets.data import DAYS_PER_CYCLE
 from citygate.core.contracts import (
+    EVERY_SITE,
     RESOURCES,
     AssetHealth,
     Capacity,
     FloodImpact,
     InspectionFindings,
+    SiteProtection,
     SurgeCapacity,
 )
 
@@ -100,7 +102,8 @@ def build_capacity(
     """Apply every rule to every asset in ``assets`` (``asset_id, resource, capacity_share``).
 
     The result holds the certain derates, a what-if storm among them. It also carries the capacity under
-    each of the flood's surge states and with no storm at all.
+    each of the flood's surge states and with no storm at all, and the capacity there would be with each
+    flooded site protected.
     """
     _require_known_assets(assets, health.frame, findings.frame, flood.frame, *(s.frame for s in flood.surge_states))
     calendar = _Calendar(months)
@@ -115,17 +118,45 @@ def build_capacity(
         maintenance = _maintenance_jobs(assets, overhaul_starts, calendar)
         return Capacity(months=months, detail=detail, maintenance=maintenance, **available)
 
-    certain = capacity_with(_flood_outages(flood.frame, flood.storm_month, calendar))
-    if not flood.surge_states:
-        return certain
-    surge_states = tuple(
-        SurgeCapacity(
-            state.surge_m, state.probability,
-            capacity_with(_flood_outages(state.frame, flood.risk_month, calendar)),
+    certain_outages = _flood_outages(flood.frame, flood.storm_month, calendar)
+    state_outages = [_flood_outages(state.frame, flood.risk_month, calendar) for state in flood.surge_states]
+
+    def capacity_protecting(protected: Set[str]) -> Capacity:
+        """The capacity, certain and under each surge state, when the ``protected`` sites cannot flood."""
+        certain = capacity_with(_without_sites(certain_outages, protected))
+        if not flood.surge_states:
+            return certain
+        surge_states = tuple(
+            SurgeCapacity(state.surge_m, state.probability, capacity_with(_without_sites(outages, protected)))
+            for state, outages in zip(flood.surge_states, state_outages, strict=True)
         )
-        for state in flood.surge_states
-    )
-    return replace(certain, surge_states=surge_states, without_flood=capacity_with({}))
+        return replace(certain, surge_states=surge_states, without_flood=capacity_with({}))
+
+    base = capacity_protecting(frozenset())
+    if not flood.surge_states:
+        return base
+    flooded = {
+        asset_id
+        for state, outages in zip(flood.surge_states, state_outages, strict=True) if state.probability > 0
+        for asset_id in outages
+    }
+    return replace(base, protections=_protections(assets, flooded, capacity_protecting))
+
+
+def _without_sites(outages: dict[str, list[Outage]], protected: Set[str]) -> dict[str, list[Outage]]:
+    return {asset_id: found for asset_id, found in outages.items() if asset_id not in protected}
+
+
+def _protections(
+    assets: pd.DataFrame, flooded: Set[str], capacity_protecting: Callable[[Set[str]], Capacity]
+) -> tuple[SiteProtection, ...]:
+    """One what-if for each flooded site, then one that protects every site."""
+    one_site = [
+        SiteProtection(asset.asset_id, asset.resource, capacity_protecting({asset.asset_id}))
+        for asset in assets.itertuples() if asset.asset_id in flooded
+    ]
+    every_site = SiteProtection(EVERY_SITE, None, capacity_protecting(set(assets["asset_id"])))
+    return (*one_site, every_site)
 
 
 def _derates(

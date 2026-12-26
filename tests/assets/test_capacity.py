@@ -12,6 +12,7 @@ from citygate.assets.health import predict_health
 from citygate.assets.preprocess import RUL_CAP
 from citygate.core.contracts import (
     DEFECT_CLASSES,
+    EVERY_SITE,
     RESOURCES,
     AssetHealth,
     Capacity,
@@ -442,3 +443,51 @@ def test_the_surge_states_table_lists_each_state_with_its_probability_and_capaci
     assert january.loc[3.0, "probability"] == 0.1
     assert january.loc[3.0, "peaking_lost"] == pytest.approx(0.6)
     assert january.loc[0.0, "peaking_lost"] == 0.0
+
+
+# --- protecting a site from flood ------------------------------------------------------------------
+
+
+def make_two_surges(months):
+    """LNG-B floods at 2 m and up, LNG-A only at 3 m; no other site floods."""
+    return make_risk(months, [(0.0, 0.9, {}), (2.0, 0.07, {"LNG-B": 1.0}), (3.0, 0.03, {"LNG-A": 2.0, "LNG-B": 2.0})])
+
+
+def test_each_flooded_site_and_then_every_site_gets_the_capacity_with_it_protected(assets, months, real_gold):
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), make_two_surges(months))
+
+    protections = {p.asset_id: p for p in result.protections}
+
+    assert list(protections) == ["LNG-A", "LNG-B", EVERY_SITE]  # a site that never floods gets none
+    assert protections["LNG-A"].resource == "peaking"
+    assert protections[EVERY_SITE].resource is None
+
+
+def test_protecting_a_site_removes_its_flood_outage_and_no_other(assets, months, real_gold):
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), make_two_surges(months))
+
+    only_a = next(p.capacity for p in result.protections if p.asset_id == "LNG-A")
+    _, two_metres, three_metres = only_a.surge_states
+    _, base_two_metres, base_three_metres = result.surge_states
+
+    assert np.array_equal(two_metres.capacity.peaking, base_two_metres.capacity.peaking)
+    assert lost(three_metres.capacity, "LNG-A").empty
+    assert lost(three_metres.capacity, "LNG-B").equals(lost(base_three_metres.capacity, "LNG-B"))
+
+
+def test_protecting_every_site_leaves_every_surge_state_with_the_flood_free_capacity(assets, months, real_gold):
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), make_two_surges(months))
+
+    every_site = result.protections[-1].capacity
+
+    for state in every_site.surge_states:
+        for resource in RESOURCES:
+            assert np.array_equal(state.capacity.available(resource), result.without_flood.available(resource))
+
+
+def test_a_surge_with_no_chance_gives_no_site_a_protection(assets, months, real_gold):
+    flood = make_risk(months, [(0.0, 1.0, {}), (3.0, 0.0, {"LNG-A": 2.0})])
+
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), flood)
+
+    assert [p.asset_id for p in result.protections] == [EVERY_SITE]

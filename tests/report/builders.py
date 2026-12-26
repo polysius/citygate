@@ -146,7 +146,17 @@ def make_plan(
         months=MONTHS, by_month=by_month, outcomes=outcomes, strategies=strategies,
         strategy_outcomes=make_strategy_outcomes(strategies), surge_outcomes=make_surge_outcomes(outcomes),
         expected_cost_musd=optimised_cost, served_fraction=served,
+        site_protection=make_site_protection(optimised_cost),
         **({"maintenance": make_schedule()} if movable else {}),
+    )
+
+
+def make_site_protection(optimised_cost: float) -> pd.DataFrame:
+    """Protecting the LNG plant is worth more than the other flooded site and still misses the target."""
+    rows = [("CS-A-1", "pipeline", 0.05, 0.961), ("LNG-A", "peaking", 0.3, 0.975), ("every site", None, 0.4, 0.975)]
+    return pd.DataFrame(
+        [(asset, resource, optimised_cost - value, value, lowest) for asset, resource, value, lowest in rows],
+        columns=list(SupplyPlan.PROTECTION_COLUMNS),
     )
 
 
