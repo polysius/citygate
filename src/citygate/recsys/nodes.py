@@ -30,6 +30,12 @@ def _recommend(ctx: NodeContext) -> None:
     events = _read(warehouse, "fct_interactions", ("customer_id", "offer_id", "event", "ts"))
     result = run_recsys(customers, offers, events, seed=ctx.run.settings.seed)
 
+    participation = result.lift.participation
+    low, high = participation.difference_ci
+    ctx.log(f"recsys.recommend in the last year {participation.rate_treatment:.1%} of offered and "
+            f"{participation.rate_control:.1%} of holdout customers enrolled (difference {low:.1%} to {high:.1%}); "
+            f"each click brought {result.lift.enrolments_per_click:.4f} extra enrolments")
+
     by_model = result.metrics.set_index("model")["ndcg_at_10"]
     ctx.log("recsys.recommend NDCG@10 " + ", ".join(f"{m}={v:.3f}" for m, v in by_model.items()))
     lift = by_model[TWO_STAGE] - by_model["popularity"]
@@ -62,7 +68,7 @@ def _uptake(ctx: NodeContext) -> None:
 def register(registry: NodeRegistry) -> None:
     registry.register(NodeDescription(
         id="recsys.recommend", title="Recommend offers", category="Recommender",
-        tooltip="Two-stage recommender: top 10 efficiency offers per customer with calibrated enrolment odds.",
+        tooltip="Two-stage recommender: top 10 efficiency offers per customer, with the enrolments each would cause.",
         kind=NodeKind.ACTION,
         inputs=(exec_in(), pin("lakehouse", "LakehouseBuild")),
         outputs=(exec_out(), pin("recommendations", "Recommendations")),

@@ -5,6 +5,11 @@ carries one derived from its category plus noise. Their dot product is the affin
 steers who is shown an offer a little, who clicks a lot, and who enrols from a click. Offers also
 differ in popularity (a skew independent of affinity), and exposure follows the heating season.
 That gives popularity a strong baseline, and leaves room for personalisation to beat it.
+
+Enrolment has two sources. A few customers enrol on their own, without ever being shown anything.
+Showing an offer adds to that, through a click. The customers in the holdout are shown nothing, so
+the difference between them and everyone else is what the offers cause. Both rates are assumed, and
+chosen so that a few percent of customers take part in a year, as utility efficiency programs do.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from citygate.recsys.domain import (
     RESIDENTIAL_HEATING,
     THERMS_PER_SQFT,
     heating_fit,
+    in_holdout,
     offer_segment,
 )
 
@@ -43,7 +49,7 @@ LATENT_DIM = 8
 CUSTOMER_NOISE, OFFER_NOISE = 0.35, 0.3  # standard deviation of the part of taste that attributes do not explain
 
 # Streams, so changing the customer count does not reshuffle the offers.
-CUSTOMER_STREAM, OFFER_STREAM, EVENT_STREAM = 1, 2, 3
+CUSTOMER_STREAM, OFFER_STREAM, EVENT_STREAM, OWN_ENROLMENT_STREAM = 1, 2, 3, 4
 
 # Towns with their share of customers, how old their housing is (years added) and income mix
 # (probabilities of low, moderate, middle, high).
@@ -69,8 +75,9 @@ VARIANTS = ("Standard", "Income-Eligible", "Spring Promotion", "Fall Promotion",
 EXPOSURE_TARGETING = 0.9
 POPULARITY_SKEW = 0.7
 CLICK_BASE, CLICK_SLOPE = -2.2, 1.6
-ENROLL_BASE, ENROLL_SLOPE = -2.6, 1.0
+ENROLL_BASE, ENROLL_SLOPE = -6.0, 1.0
 VIEWS_PER_CUSTOMER_YEAR = 9.0
+OWN_ENROLMENTS_PER_CUSTOMER_YEAR = 0.015  # nobody showed them an offer
 
 
 def _rng(settings: Settings, stream: int) -> np.random.Generator:
@@ -220,36 +227,53 @@ def _event_days(rng: np.random.Generator, size: int) -> np.ndarray:
     return rng.choice(days, size=size, p=weight / weight.sum())
 
 
-def make_interactions(
+def _exposure_cdf(
     rng: np.random.Generator, customers: pd.DataFrame, offers: pd.DataFrame, affinity: np.ndarray
-) -> pd.DataFrame:
-    n_customers, n_offers = affinity.shape
-    log_start = pd.Timestamp(LOG_START)
-    log_end = pd.Timestamp(LOG_END) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+) -> np.ndarray:
+    """Which offer each customer comes across: its popularity skew, tilted a little toward offers that suit them.
 
-    # Exposure: an offer's popularity skew, tilted a little toward customers it suits. Segments never mix.
-    popularity = rng.lognormal(0, POPULARITY_SKEW, n_offers)
+    Segments never mix.
+    """
+    popularity = rng.lognormal(0, POPULARITY_SKEW, affinity.shape[1])
     same_segment = customers["segment"].to_numpy()[:, None] == np.array([offer_segment(c) for c in offers["category"]])
     weight = same_segment * popularity[None, :] * np.exp(EXPOSURE_TARGETING * affinity)
     cdf = weight.cumsum(axis=1)
-    cdf /= cdf[:, -1:]
+    return cdf / cdf[:, -1:]
 
+
+def _draw_offers(rng: np.random.Generator, cdf: np.ndarray, customer: np.ndarray) -> np.ndarray:
+    return (cdf[customer] < rng.random(len(customer))[:, None]).sum(axis=1).clip(0, cdf.shape[1] - 1)
+
+
+def _active_days(customers: pd.DataFrame) -> np.ndarray:
+    log_end = pd.Timestamp(LOG_END) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
     signup = pd.to_datetime(customers["signup_date"])
-    active_days = (log_end - signup.clip(lower=log_start)).dt.days.clip(lower=0).to_numpy()
-    activity = rng.lognormal(0, 0.6, n_customers)
-    views_expected = VIEWS_PER_CUSTOMER_YEAR * activity * active_days / 365.0
+    return (log_end - signup.clip(lower=pd.Timestamp(LOG_START))).dt.days.clip(lower=0).to_numpy()
+
+
+def _available_from(customers: pd.DataFrame, offers: pd.DataFrame, customer: np.ndarray, offer: np.ndarray):
+    """A customer cannot act on an offer before it launches or before they signed up."""
+    return np.maximum(
+        pd.to_datetime(offers["launched_on"]).to_numpy()[offer],
+        pd.to_datetime(customers["signup_date"]).to_numpy()[customer],
+    )
+
+
+def _shown_offers(
+    rng: np.random.Generator, customers: pd.DataFrame, offers: pd.DataFrame, affinity: np.ndarray, cdf: np.ndarray
+) -> pd.DataFrame:
+    """Views, the clicks they lead to and the enrolments the clicks lead to. The holdout gets none."""
+    activity = rng.lognormal(0, 0.6, len(customers))
+    views_expected = VIEWS_PER_CUSTOMER_YEAR * activity * _active_days(customers) / 365.0
     views_per_customer = rng.poisson(views_expected)
 
-    customer = np.repeat(np.arange(n_customers), views_per_customer)
-    offer = (cdf[customer] < rng.random(len(customer))[:, None]).sum(axis=1).clip(0, n_offers - 1)
+    customer = np.repeat(np.arange(len(customers)), views_per_customer)
+    offer = _draw_offers(rng, cdf, customer)
 
     day = _event_days(rng, len(customer))
     seconds = rng.integers(0, 86_400, len(customer))
-    view_time = log_start + pd.to_timedelta(day, unit="D") + pd.to_timedelta(seconds, unit="s")
-    # A customer cannot see an offer before it launches or before they signed up.
-    earliest = np.maximum(
-        pd.to_datetime(offers["launched_on"]).to_numpy()[offer], signup.to_numpy()[customer]
-    )
+    view_time = pd.Timestamp(LOG_START) + pd.to_timedelta(day, unit="D") + pd.to_timedelta(seconds, unit="s")
+    earliest = _available_from(customers, offers, customer, offer)
     view_time = pd.DatetimeIndex(np.maximum(view_time.to_numpy(), earliest)) + pd.to_timedelta(
         rng.integers(0, 14 * 86_400, len(customer)), unit="s"
     )
@@ -265,7 +289,38 @@ def make_interactions(
         _events("click", customer[clicked], offer[clicked], click_time[clicked]),
         _events("enroll", customer[enrolled], offer[enrolled], enroll_time[enrolled]),
     ])
-    events = events[events["ts"] <= log_end]
+    holdout = in_holdout(customers["customer_id"])
+    return events[~holdout[events["customer"].to_numpy()]]
+
+
+def _own_enrolments(
+    rng: np.random.Generator, customers: pd.DataFrame, offers: pd.DataFrame, cdf: np.ndarray
+) -> pd.DataFrame:
+    """Enrolments nobody prompted, at the same rate for every customer, in the holdout or not."""
+    active_days = _active_days(customers)
+    per_customer = rng.poisson(OWN_ENROLMENTS_PER_CUSTOMER_YEAR * active_days / 365.0)
+    customer = np.repeat(np.arange(len(customers)), per_customer)
+    offer = _draw_offers(rng, cdf, customer)
+    log_end = pd.Timestamp(LOG_END) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+    seconds_before_end = rng.random(len(customer)) * active_days[customer] * 86_400
+    time = log_end - pd.to_timedelta(seconds_before_end.astype(int), unit="s")
+    time = pd.DatetimeIndex(np.maximum(time.to_numpy(), _available_from(customers, offers, customer, offer)))
+    return _events("enroll", customer, offer, time)
+
+
+def make_interactions(
+    rng: np.random.Generator,
+    own_rng: np.random.Generator,
+    customers: pd.DataFrame,
+    offers: pd.DataFrame,
+    affinity: np.ndarray,
+) -> pd.DataFrame:
+    cdf = _exposure_cdf(rng, customers, offers, affinity)
+    events = pd.concat([
+        _shown_offers(rng, customers, offers, affinity, cdf),
+        _own_enrolments(own_rng, customers, offers, cdf),
+    ])
+    events = events[events["ts"] < pd.Timestamp(LOG_END) + pd.Timedelta(days=1)]
     events = _drop_after_enrolment(events)
     events = events.sort_values(["ts", "customer", "offer", "event"], kind="stable")
     return pd.DataFrame({
@@ -300,7 +355,8 @@ def make_world(
     offers = make_offers(_rng(settings, OFFER_STREAM), n_offers)
     event_rng = _rng(settings, EVENT_STREAM)
     affinity = affinity_matrix(event_rng, customers, offers)
-    return customers, offers, make_interactions(event_rng, customers, offers, affinity)
+    events = make_interactions(event_rng, _rng(settings, OWN_ENROLMENT_STREAM), customers, offers, affinity)
+    return customers, offers, events
 
 
 def generate(settings: Settings, *, n_customers: int = DEFAULT_CUSTOMERS, n_offers: int = DEFAULT_OFFERS) -> list[Path]:
