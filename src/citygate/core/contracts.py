@@ -45,6 +45,11 @@ def plan_months(start: date) -> tuple[date, ...]:
     return tuple(months)
 
 
+def _require_probabilities_sum_to_one(probabilities: list[float], name: str) -> None:
+    if min(probabilities) < 0 or abs(sum(probabilities) - 1.0) > 1e-9:
+        raise ValueError(f"{name} probabilities must be non-negative and sum to 1, got {probabilities}")
+
+
 def _require_columns(frame: pd.DataFrame, columns: tuple[str, ...], what: str) -> None:
     missing = [c for c in columns if c not in frame.columns]
     if missing:
@@ -289,9 +294,23 @@ class InspectionFindings(Artifact):
         return {"art_inspection_findings": self.frame, "art_inspection_metrics": self.metrics}
 
 
+@dataclass(frozen=True, eq=False)
+class SurgeFlood:
+    """One storm surge the plan year may bring, how likely it is, and the water it leaves (``FloodImpact.COLUMNS``)."""
+
+    surge_m: float
+    probability: float
+    frame: pd.DataFrame
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class FloodImpact(Artifact):
-    """The deepest water a storm surge leaves at each asset site, from the shallow-water solver."""
+    """The deepest water a storm surge leaves at each asset site, from the shallow-water solver.
+
+    ``surge_m``, ``storm_month`` and ``frame`` describe a storm that is certain to happen (a what-if);
+    without one they are 0, None and dry. ``surge_states`` are the storms the plan weighs, all of them
+    in ``risk_month``. Their probabilities sum to 1, and a certain storm is the only state.
+    """
 
     KIND: ClassVar[str] = "FloodImpact"
     COLUMNS: ClassVar[tuple[str, ...]] = ("asset_id", "max_depth_m")
@@ -299,12 +318,29 @@ class FloodImpact(Artifact):
     surge_m: float
     storm_month: date | None
     frame: pd.DataFrame
+    risk_month: date | None = None
+    surge_states: tuple[SurgeFlood, ...] = ()
 
     def __post_init__(self) -> None:
         _require_columns(self.frame, self.COLUMNS, "FloodImpact.frame")
+        for state in self.surge_states:
+            _require_columns(state.frame, self.COLUMNS, "FloodImpact.surge_states.frame")
+        if self.surge_states:
+            _require_probabilities_sum_to_one([s.probability for s in self.surge_states], "FloodImpact.surge_states")
+            if self.risk_month is None:
+                raise ValueError("FloodImpact.surge_states need a risk_month")
 
     def tables(self) -> dict[str, pd.DataFrame]:
         return {"art_flood_impact": self.frame.assign(surge_m=self.surge_m, storm_month=self.storm_month)}
+
+
+@dataclass(frozen=True, eq=False)
+class SurgeCapacity:
+    """What is available if one storm surge happens, and how likely that is."""
+
+    surge_m: float
+    probability: float
+    capacity: Capacity
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -316,6 +352,10 @@ class Capacity(Artifact):
     ``share`` of its resource for ``duration_days`` in one month from ``earliest_month`` to
     ``latest_month`` (both plan-month indexes, 0 to 11). ``rule_start_day`` is the day of the plan year
     (0 is the first) on which a planner who does not optimise would start it.
+
+    The shares and ``detail`` hold every derate that is certain, including a what-if storm. ``surge_states``
+    give the capacity under each storm the plan weighs, and ``without_flood`` the capacity with no storm
+    at all, which prices what the flood risk costs.
     """
 
     KIND: ClassVar[str] = "Capacity"
@@ -332,8 +372,14 @@ class Capacity(Artifact):
     maintenance: pd.DataFrame = field(
         default_factory=lambda: pd.DataFrame(columns=list(Capacity.MAINTENANCE_COLUMNS))
     )
+    surge_states: tuple[SurgeCapacity, ...] = ()
+    without_flood: Capacity | None = None
 
     def __post_init__(self) -> None:
+        if self.surge_states:
+            _require_probabilities_sum_to_one([s.probability for s in self.surge_states], "Capacity.surge_states")
+            if self.without_flood is None:
+                raise ValueError("Capacity.surge_states need without_flood to measure their losses against")
         for resource in RESOURCES:
             values = getattr(self, resource)
             _require_plan_vector(values, f"Capacity.{resource}")
@@ -352,11 +398,26 @@ class Capacity(Artifact):
             "peaking": self.peaking,
             "storage": self.storage,
         })
-        return {
+        tables = {
             "art_capacity": by_month,
             "art_capacity_derates": self.detail,
             "art_maintenance_jobs": self.maintenance,
         }
+        if self.surge_states:
+            tables["art_capacity_surge_states"] = self._surge_state_table()
+        return tables
+
+    def _surge_state_table(self) -> pd.DataFrame:
+        """Each surge state's probability, and the share of each resource it takes away in each month."""
+        return pd.concat([
+            pd.DataFrame({
+                "surge_m": state.surge_m,
+                "probability": state.probability,
+                "month": list(self.months),
+                **{f"{r}_lost": self.without_flood.available(r) - state.capacity.available(r) for r in RESOURCES},
+            })
+            for state in self.surge_states
+        ], ignore_index=True)
 
 
 # --- Recommendations -----------------------------------------------------------------------------
@@ -416,6 +477,8 @@ class SupplyPlan(Artifact):
     maintenance: pd.DataFrame = field(
         default_factory=lambda: pd.DataFrame(columns=list(SupplyPlan.MAINTENANCE_COLUMNS))
     )
+    # One row per surge state and weather year; `outcomes` holds their probability-weighted mean.
+    surge_outcomes: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
@@ -428,12 +491,15 @@ class SupplyPlan(Artifact):
         return self.by_month["nomination_mmcf"].to_numpy(dtype=float)
 
     def tables(self) -> dict[str, pd.DataFrame]:
-        return {
+        tables = {
             "art_supply_plan": self.by_month,
             "art_plan_outcomes": self.outcomes,
             "art_plan_strategies": self.strategies,
             "art_maintenance_schedule": self.maintenance,
         }
+        if not self.surge_outcomes.empty:
+            tables["art_plan_surge_outcomes"] = self.surge_outcomes
+        return tables
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)

@@ -1,4 +1,5 @@
 from calendar import monthrange
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -16,6 +17,7 @@ from citygate.core.contracts import (
     Capacity,
     FloodImpact,
     InspectionFindings,
+    SurgeFlood,
 )
 from citygate.core.plan import as_of, plan_year
 from citygate.graph.model import NodeRegistry
@@ -392,3 +394,51 @@ def test_the_capacity_node_sets_a_capacity_and_the_detail_table(run_context):
     assert run_context.warehouse.has_table("art_capacity_derates")
     assert run_context.warehouse.has_table("art_maintenance_jobs")
     assert [d.id for d in registry.all()] == ["assets.capacity", "assets.health"]
+
+
+# --- flood risk ----------------------------------------------------------------------------------
+
+
+def make_risk(months, states):
+    """A base run's flood impact: no certain storm, and ``states`` of (surge_m, probability, depths) in January."""
+    surge_states = tuple(
+        SurgeFlood(surge_m, probability, make_flood(depths).frame) for surge_m, probability, depths in states
+    )
+    return replace(make_flood(), risk_month=months[4], surge_states=surge_states)
+
+
+def test_each_surge_state_has_its_own_capacity_and_the_base_stays_dry(assets, months, real_gold):
+    flood = make_risk(months, [(0.0, 0.9, {}), (3.0, 0.1, {"LNG-A": 2.0})])
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), flood)
+
+    calm, surged = result.surge_states
+    assert (calm.probability, surged.probability) == (0.9, 0.1)
+    assert np.array_equal(result.peaking, np.ones(12))
+    assert np.array_equal(calm.capacity.peaking, result.peaking)
+    assert surged.capacity.peaking[4] == pytest.approx(1 - 0.6)
+    assert np.array_equal(result.without_flood.peaking, np.ones(12))
+
+
+def test_a_certain_storm_is_the_only_state_and_is_measured_against_the_dry_capacity(assets, months, real_gold):
+    frame = make_flood({"LNG-A": 2.0}).frame
+    flood = FloodImpact(
+        surge_m=3.0, storm_month=months[4], frame=frame,
+        risk_month=months[4], surge_states=(SurgeFlood(3.0, 1.0, frame),),
+    )
+    result = build_capacity(assets, months, make_health(real_gold), make_findings(), flood)
+
+    (certain,) = result.surge_states
+    assert result.peaking[4] == pytest.approx(0.4)
+    assert np.array_equal(certain.capacity.peaking, result.peaking)
+    assert result.without_flood.peaking[4] == 1.0
+
+
+def test_the_surge_states_table_lists_each_state_with_its_probability_and_capacity_loss(assets, months, real_gold):
+    flood = make_risk(months, [(0.0, 0.9, {}), (3.0, 0.1, {"LNG-A": 2.0})])
+    table = build_capacity(assets, months, make_health(real_gold), make_findings(), flood).tables()[
+        "art_capacity_surge_states"
+    ]
+    january = table[table["month"] == months[4]].set_index("surge_m")
+    assert january.loc[3.0, "probability"] == 0.1
+    assert january.loc[3.0, "peaking_lost"] == pytest.approx(0.6)
+    assert january.loc[0.0, "peaking_lost"] == 0.0
