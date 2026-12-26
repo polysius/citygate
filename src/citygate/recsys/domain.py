@@ -6,12 +6,21 @@ same tables, so a feature such as heating fit measures something the world reall
 
 from __future__ import annotations
 
+import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
+
+import numpy as np
 
 # What each kind of event is worth. Views are exposure; clicks and enrolments are engagement.
 EVENT_RATING = {"view": 1.0, "click": 2.0, "enroll": 3.0}
 ENGAGED_RATING = EVENT_RATING["click"]
 ENROLLED_RATING = EVENT_RATING["enroll"]
+
+# The utility never shows offers to a random share of its customers, so that what the offers cause can be
+# measured against what people do on their own. The list is a hash of the customer id, which has nothing
+# to do with the customer's attributes.
+HOLDOUT_ONE_IN = 5
 
 RESIDENTIAL = "residential"
 COMMERCIAL = "commercial"
@@ -87,6 +96,11 @@ COMMERCIAL_CATEGORIES = frozenset(c.name for c in CATEGORIES if c.segment == COM
 def heating_fit(category: str, heating_system: str) -> float:
     """How well an offer category suits a heating system, from 0.15 (barely) to 1 (made for it)."""
     return CATEGORY_BY_NAME[category].heating_fit.get(heating_system, DEFAULT_FIT)
+
+
+def in_holdout(customer_ids: Iterable[str]) -> np.ndarray:
+    """True for each customer the utility keeps out of all offers."""
+    return np.array([zlib.crc32(str(customer).encode()) % HOLDOUT_ONE_IN == 0 for customer in customer_ids])
 
 
 def offer_segment(category: str) -> str:

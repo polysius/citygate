@@ -2,7 +2,8 @@
 
 Ported from two-stage-recsys src/ranking/mod.rs. The source builds a stage only for users with a
 positive in the evaluation window. This builds it for every user with history, because calibrating
-enrolment odds needs the users who did not enrol as much as those who did.
+click odds needs the users who did not click as much as those who did, and at serving time for every
+customer, with history or without.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from citygate.recsys.candidates import CandidateFrame, generate_candidates, label_candidates
-from citygate.recsys.domain import ENGAGED_RATING, ENROLLED_RATING
+from citygate.recsys.domain import ENGAGED_RATING, EVENT_RATING
 from citygate.recsys.features import build_features, item_statistics, user_statistics
 from citygate.recsys.registry import RetrieverSet
 from citygate.recsys.table import pair_matrix
@@ -41,9 +42,8 @@ class Stage:
     frame: CandidateFrame
     features: pd.DataFrame
     engaged: np.ndarray  # label per candidate: clicked or enrolled in the window
-    enrolled: np.ndarray  # label per candidate: enrolled in the window
+    shown: np.ndarray  # True per candidate the customer viewed in the window
     blocked: np.ndarray  # (users, items) pairs that cannot be recommended
-    window_days: float
     candidate_recall: float  # share of engaged pairs in the window that the candidates contain
 
 
@@ -57,18 +57,18 @@ def build_stage(
     retrievers: RetrieverSet,
     history: pd.DataFrame,
     window: pd.DataFrame | None,
-    window_days: float,
     catalogue: Catalogue,
     per_retriever: int,
     seed: int,
 ) -> Stage:
-    """Candidates and features for every user in ``history``, labelled by what happens in ``window``.
+    """Candidates and features for users, labelled by what happens in ``window``.
 
-    With no window (serving time) the labels are all zero.
+    The users are those in ``history``. With no window it is serving time: every customer gets candidates
+    and the labels are all zero.
     """
     n_users, n_items = catalogue.n_users, catalogue.n_items
     blocked = blocked_pairs(history, catalogue)
-    query_users = np.unique(history["user"].to_numpy())
+    query_users = np.arange(n_users) if window is None else np.unique(history["user"].to_numpy())
     frame = generate_candidates(retrievers, query_users, blocked, per_retriever, seed)
     features = build_features(
         frame,
@@ -80,12 +80,13 @@ def build_stage(
         history,
     )
     if window is None:
-        engaged = enrolled = np.zeros(len(frame), dtype=int)
+        engaged = np.zeros(len(frame), dtype=int)
+        shown = np.zeros(len(frame), dtype=bool)
         recall = float("nan")
     else:
         engaged_in_window = pair_matrix(window, n_users, n_items, ENGAGED_RATING) & ~blocked
-        enrolled_in_window = pair_matrix(window, n_users, n_items, ENROLLED_RATING) & ~blocked
+        viewed_in_window = pair_matrix(window[window["rating"] == EVENT_RATING["view"]], n_users, n_items)
         engaged = label_candidates(frame, engaged_in_window)
-        enrolled = label_candidates(frame, enrolled_in_window)
+        shown = label_candidates(frame, viewed_in_window).astype(bool)
         recall = engaged.sum() / max(engaged_in_window[query_users].sum(), 1)
-    return Stage(frame, features, engaged, enrolled, blocked, window_days, float(recall))
+    return Stage(frame, features, engaged, shown, blocked, float(recall))

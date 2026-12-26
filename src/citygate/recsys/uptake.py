@@ -2,18 +2,22 @@
 
 Assumptions, all of them:
 
-1. Only residential customers count. Each one's expected enrolments are the sum of ``enroll_probability``
-   over their top 3 recommended offers, times ``uptake_scale`` (a what-if knob, 1.0 = as modelled).
-2. The customer sample is scaled to the population by the latest residential customer count in
+1. Only residential customers count. The program shows each one their top 3 recommended offers once, so
+   their expected extra enrolments are the sum of ``enroll_probability`` over those offers.
+   ``uptake_scale`` multiplies it (a what-if knob, 1.0 = as measured).
+2. ``enroll_probability`` counts only enrolments that showing the offer causes. Enrolments that would happen
+   anyway are part of the demand history already, so turning the programs off (``uptake_scale`` 0) removes
+   nothing.
+3. The customer sample is scaled to the population by the latest residential customer count in
    ``dim_customer_counts`` divided by the sample's residential customer count.
-3. Enrolments arrive evenly over the twelve plan months, the period ``enroll_probability`` covers.
-4. An enrolment saves its offer's ``annual_therm_savings`` per year from its enrolment month on. The month
+4. Offers go out evenly over the plan year, so enrolments arrive evenly over the twelve plan months.
+5. An enrolment saves its offer's ``annual_therm_savings`` per year from its enrolment month on. The month
    of enrolment counts in full.
-5. A year's savings are spread over the twelve plan months in proportion to normal-year heating degree
+6. A year's savings are spread over the twelve plan months in proportion to normal-year heating degree
    days (the mean monthly HDD over the years in ``fct_weather_daily`` that have the whole month).
    Every offer is treated as heating-driven, including water heaters and audits.
-6. 1 MMcf = 10,370 therms.
-7. Savings last the whole plan year and do not decay.
+7. 1 MMcf = 10,370 therms.
+8. Savings last the whole plan year and do not decay.
 """
 
 from __future__ import annotations

@@ -1,0 +1,55 @@
+"""What showing offers causes, measured against the customers who were never shown one.
+
+The utility keeps a random holdout of customers out of all offers (``in_holdout``). They still enrol
+now and then, on their own. Whatever the offered customers enrol in beyond that rate is what the offers
+caused. An offer causes an enrolment through a click, so over the whole log
+
+    extra enrolments per click = (offered customers' enrolments
+                                  - holdout enrolments per customer x number of offered customers)
+                                 / offers they clicked
+
+Only residential customers are compared, because only their demand reaches the supply plan.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+from citygate.recsys.domain import RESIDENTIAL, in_holdout
+from citygate.recsys.stats import ProportionResult, compare_proportions
+
+PARTICIPATION_DAYS = 365
+ALPHA = 0.05
+
+
+@dataclass(frozen=True)
+class ProgramLift:
+    # Share of customers who enrolled in the log's last year: holdout (control) against offered (treatment).
+    participation: ProportionResult
+    enrolments_per_click: float  # extra enrolments each clicked offer brought, never negative
+
+
+def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
+    residential = customers.loc[customers["segment"] == RESIDENTIAL, "customer_id"]
+    held_out = in_holdout(residential)
+    holdout, offered = residential[held_out], residential[~held_out]
+    if holdout.empty or offered.empty:
+        raise ValueError("measuring lift needs residential customers both in the holdout and outside it")
+
+    # A customer counts once per offer, however often they clicked it.
+    pairs = events.drop_duplicates(["customer_id", "offer_id", "event"])
+    enrolments = pairs[pairs["event"] == "enroll"]
+    clicks = int(((pairs["event"] == "click") & pairs["customer_id"].isin(offered)).sum())
+    if clicks == 0:
+        raise ValueError("no offered customer clicked an offer, so there is nothing to measure lift on")
+
+    base_rate = enrolments["customer_id"].isin(holdout).sum() / len(holdout)
+    extra = enrolments["customer_id"].isin(offered).sum() - base_rate * len(offered)
+
+    times = pd.to_datetime(events["ts"])
+    last_year = times.max() - pd.Timedelta(days=PARTICIPATION_DAYS)
+    recent = events.loc[(times > last_year) & (events["event"] == "enroll"), "customer_id"]
+    participation = compare_proportions(holdout.isin(recent), offered.isin(recent), ALPHA)
+    return ProgramLift(participation, enrolments_per_click=max(float(extra) / clicks, 0.0))
