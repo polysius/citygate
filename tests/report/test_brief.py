@@ -341,6 +341,127 @@ def test_r2_renders_for_a_run_without_stored_ceilings(brief_context):
     assert "capacity limit" not in r2_of_the_optimised_plan(plan, brief_context)
 
 
+def bottom_line_r2(run, brief_context, plan) -> str:
+    """The bottom line's sentence about R2, after checking that every claim of the brief returns its value."""
+    built = make_artifacts(plan=plan)
+    save_all(run, built)
+    html, claims = render_brief(built, brief_context)
+    assert_claims_hold(run.warehouse, claims)
+    assert not claims.duplicated(["source_ref", "sql", "verdict"]).any()
+    items = parse(html).find(id="bottom-line").find_next("div", class_="card").select("li")
+    matching = [reading_text(item) for item in items if "R2" in item.get_text()]
+    assert len(matching) <= 1
+    return matching[0] if matching else ""
+
+
+def plan_missing_r2_at_the_ceiling(*, protected_lowest: dict[str, float] | None = None):
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.95)
+    for asset_id, lowest in (protected_lowest or {}).items():
+        plan.site_protection.loc[plan.site_protection["asset_id"] == asset_id, "lowest_served_fraction"] = lowest
+    return plan
+
+
+def test_the_bottom_line_says_r2_is_met_with_the_worst_case(run, brief_context):
+    plan = make_plan()
+    plan.surge_outcomes["served_fraction"] = 0.99
+    plan.surge_outcomes["capacity_bound_served_fraction"] = 0.995
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert sentence.startswith("The plan meets R2")
+    assert "the worst case serves 99.0%" in sentence
+
+
+def test_the_bottom_line_names_the_protection_that_would_meet_r2(run, brief_context):
+    plan = plan_missing_r2_at_the_ceiling(protected_lowest={"LNG-A": 0.9882})
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "misses R2" in sentence and "serves 95.0%" in sentence
+    assert "no commitment could serve more than 95.0% there" in sentence
+    assert "Protecting LNG-A from flood would meet it, with a worst case of 98.8%" in sentence
+    assert "save $0.30M of expected cost a year (a lower bound, under assumed surge probabilities)" in sentence
+
+
+def test_the_bottom_line_names_a_less_valuable_site_when_only_it_meets_r2(run, brief_context):
+    plan = plan_missing_r2_at_the_ceiling(protected_lowest={"CS-A-1": 0.985})
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "Protecting CS-A-1 from flood would meet it, with a worst case of 98.5%" in sentence
+    assert "$0.05M" in sentence
+
+
+@pytest.mark.parametrize("sites", ["none meets the target", "no table", "no flooded site"])
+def test_the_bottom_line_states_the_gas_needed_when_no_protection_meets_r2(run, brief_context, sites):
+    plan = plan_missing_r2_at_the_ceiling()
+    if sites == "no table":
+        plan = dataclasses.replace(plan, site_protection=plan.site_protection.head(0))
+    if sites == "no flooded site":
+        every_site = plan.site_protection[plan.site_protection["asset_id"] == "every site"]
+        plan = dataclasses.replace(plan, site_protection=every_site)
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "This is a capacity limit" in sentence
+    assert "needs 600 MMcf more gas" in sentence
+    assert "Protecting" not in sentence
+
+
+def test_the_bottom_line_calls_a_miss_below_the_ceiling_a_planning_choice(run, brief_context):
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.96)
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "Planning choices cost service here" in sentence
+    assert "at least 96.0% in every case" in sentence
+    assert "capacity limit" not in sentence
+
+
+def test_the_bottom_line_does_not_print_a_narrow_miss_as_the_target(run, brief_context):
+    plan = make_plan()
+    plan.surge_outcomes["served_fraction"] = 1.0
+    stormy_coldest_case(plan, 0.97963, bound=0.97963)
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "97.96%" in sentence and "98.0%" not in sentence
+
+
+@pytest.mark.parametrize(
+    ("protected_lowest", "ending"),
+    [
+        (None, "the worst case serves 95.0%."),
+        ({"LNG-A": 0.9882}, "(a lower bound, under assumed surge probabilities)."),
+    ],
+)
+def test_the_bottom_line_omits_the_ceiling_a_run_did_not_store(run, brief_context, protected_lowest, ending):
+    plan = plan_missing_r2_at_the_ceiling(protected_lowest=protected_lowest)
+    plan = dataclasses.replace(plan, surge_outcomes=plan.surge_outcomes.drop(columns=[
+        "capacity_bound_served_fraction", "capacity_bound_unserved_mmcf", "capacity_bound_limits",
+    ]))
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert sentence.endswith(ending)
+    assert "commitment could" not in sentence and "capacity limit" not in sentence
+
+
+def test_the_bottom_line_judges_a_run_with_no_surge_states_on_its_weather_years(run, brief_context):
+    plan = make_plan()
+    plan = dataclasses.replace(
+        plan, surge_outcomes=plan.surge_outcomes.head(0), site_protection=plan.site_protection.head(0),
+    )
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert "in every weather year it was fitted to" in sentence
+    assert "storm" not in sentence
+    assert "serves 97.3%" in sentence
+
+
 def champion_from_the_brief_query(run, brief_context, forecast) -> str:
     """What the champion claim's own SQL answers against the backtest rows of ``forecast``."""
     run.save(forecast, node_id=0, node_type="test", consumed=[])

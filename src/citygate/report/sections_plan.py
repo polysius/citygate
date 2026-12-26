@@ -7,8 +7,15 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from citygate.decision.capacity_bound import shortfall_to_target_sql, summarise_capacity_bound
-from citygate.decision.planning import OPTIMISED, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB, RULE_OF_THUMB_OUT_OF_SAMPLE
+from citygate.core.contracts import EVERY_SITE
+from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
+from citygate.decision.planning import (
+    OPTIMISED,
+    OPTIMISED_OUT_OF_SAMPLE,
+    RULE_OF_THUMB,
+    RULE_OF_THUMB_OUT_OF_SAMPLE,
+    sites_by_value,
+)
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, joined, month_key, month_label, musd, plain, served_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
@@ -109,6 +116,49 @@ def cite_lowest_case_served(
                                   verdict=verdict)
     sql = scope.select("max(lowest_served_fraction)", "art_plan_strategies", _of_strategy(strategy))
     return book.cite_artifact(scope, service(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
+
+
+PROTECTION_TABLE = "art_site_protection"
+# A value below this would print as $0.00M.
+NO_VALUE_MUSD = 0.005
+
+
+def _of_site(asset_id: str) -> str:
+    return f"asset_id = {sql_literal(asset_id)}"
+
+
+def _cite_first_site_by_value(
+    scope: Scope, book: ClaimBook, asset_id: str, *, text: str, conditions: tuple[str, ...] = (),
+) -> str:
+    most_valuable = scope.rows(
+        "asset_id AS value", PROTECTION_TABLE, f"asset_id <> {sql_literal(EVERY_SITE)}", *conditions,
+    )
+    return book.cite_artifact(
+        scope, asset_id, value=asset_id, recomputes=True, text=f"{text}: {asset_id}",
+        sql=f"{most_valuable}\nORDER BY value_musd DESC, asset_id\nLIMIT 1",
+    )
+
+
+def cite_most_valuable_site(scope: Scope, book: ClaimBook, asset_id: str) -> str:
+    return _cite_first_site_by_value(
+        scope, book, asset_id, text="Flooded site whose protection is worth most to the plan",
+    )
+
+
+def cite_protection_value(scope: Scope, book: ClaimBook, asset_id: str, value: float) -> str:
+    return book.cite_artifact(
+        scope, musd(value), value=value,
+        text=f"Expected plan cost a year of protecting {asset_id} saves, in $M: {value:.4f}",
+        sql=scope.select("max(value_musd)", PROTECTION_TABLE, _of_site(asset_id)),
+    )
+
+
+def cite_protected_lowest_served(scope: Scope, book: ClaimBook, asset_id: str, lowest: float) -> str:
+    return book.cite_artifact(
+        scope, service(lowest), value=lowest,
+        text=f"Lowest served fraction in any case with {asset_id} protected: {lowest:.4f}",
+        sql=scope.select("max(lowest_served_fraction)", PROTECTION_TABLE, _of_site(asset_id)),
+    )
 
 
 def has_held_out(plan) -> bool:
@@ -218,6 +268,71 @@ def _direction(comparison: Comparison) -> str:
     return "less" if comparison.saving >= 0 else "more"
 
 
+def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> str:
+    """What protecting one flooded site would do for R2; empty when no single protection would meet it."""
+    if plan.site_protection.empty:
+        return ""
+    sites = sites_by_value(plan.site_protection)
+    meeting = sites[sites["lowest_served_fraction"] >= SERVICE_TARGET]
+    if meeting.empty:
+        return ""
+    site = meeting.iloc[0]
+    asset_id = str(site["asset_id"])
+    value, lowest = float(site["value_musd"]), float(site["lowest_served_fraction"])
+    if asset_id == str(sites.iloc[0]["asset_id"]):
+        site_cited = cite_most_valuable_site(scope, book, asset_id)
+    else:
+        site_cited = _cite_first_site_by_value(
+            scope, book, asset_id, text="Most valuable flooded site whose protection meets the service target",
+            conditions=(f"lowest_served_fraction >= {SERVICE_TARGET!r}",),
+        )
+    lowest_cited = cite_protected_lowest_served(scope, book, asset_id, lowest)
+    sentence = f" Protecting {site_cited} from flood would meet it, with a worst case of {lowest_cited}"
+    if value < NO_VALUE_MUSD:
+        return f"{sentence}."
+    value_cited = cite_protection_value(scope, book, asset_id, value)
+    return (
+        f"{sentence}, and save {value_cited} of expected cost a year (a lower bound, under assumed surge "
+        "probabilities)."
+    )
+
+
+def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
+    """Whether the optimised plan meets R2 and, if not, why and what would fix it."""
+    worst = _cite_worst_case(plan, scope, book, OPTIMISED)
+    if worst is None:
+        return ""
+    cases = "weather year" if plan.surge_outcomes.empty else "weather year and storm surge"
+    requirement = f"R2 (at least {SERVICE_TARGET:.0%} of demand served in every {cases} it was fitted to)"
+    if worst.verdict == "Y":
+        return f"<li>The plan meets {requirement}: the worst case serves {worst.cited}.</li>"
+
+    missed = f"The plan misses {requirement}: the worst case serves {worst.cited}"
+    bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
+    if bound is not None and not bound.is_reached_by(worst.served):
+        ceiling = _cite_ceiling(bound, scope, book)
+        short = ", which is still short of the target" if bound.lowest_served_fraction < SERVICE_TARGET else ""
+        return (
+            f"<li>{missed}. Planning choices cost service here: a commitment could serve at least {ceiling} in "
+            f"every case{short}.</li>"
+        )
+
+    at_ceiling = bound is not None and bound.lowest_served_fraction < SERVICE_TARGET
+    protection = _protecting_site_that_meets_target(plan, scope, book)
+    if protection:
+        limit = ""
+        if at_ceiling:
+            limit = f", and no commitment could serve more than {_cite_ceiling(bound, scope, book)} there"
+        return f"<li>{missed}{limit}.{protection}</li>"
+    if not at_ceiling:
+        return f"<li>{missed}.</li>"
+    return (
+        f"<li>{missed}. This is a capacity limit: no commitment could serve more than "
+        f"{_cite_ceiling(bound, scope, book)} there, and reaching {SERVICE_TARGET:.0%} needs "
+        f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short.</li>"
+    )
+
+
 def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
@@ -266,6 +381,7 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 {_direction(main)} than the rule of thumb at {cited.rule}.</strong></p>
 <ul>
 <li>Expected served fraction of demand under the optimised plan: {cited.served}.</li>
+{_service_target_item(plan, scope, book)}
 {context_item}
 <li>{peaking_html}</li>
 </ul>
@@ -342,31 +458,46 @@ def _service_verdict(served: float) -> str:
     return "P" if served >= SERVICE_PARTIAL else "N"
 
 
-def _worst_case_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell:
-    """The optimiser minimises expected cost, so nothing forces every weather year and storm to be served."""
+@dataclass(frozen=True)
+class WorstCase:
+    served: float
+    verdict: str
+    cited: str  # html, with its citation
+
+
+def _cite_worst_case(plan, scope: Scope, book: ClaimBook, strategy: str) -> WorstCase | None:
+    """The case R2 judges a strategy on; None when the run did not store it."""
     if plan.surge_outcomes.empty:
         # A run that weighed no storm surge has one case per weather year.
         years = strategy_years(plan, strategy)
         if years.empty:
-            return Cell("unknown", "no weather year outcomes are stored for this strategy")
-        verdict = _service_verdict(float(years["served_fraction"].min()))
-        return Cell(verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
+            return None
+        lowest = float(years["served_fraction"].min())
+        verdict = _service_verdict(lowest)
+        return WorstCase(lowest, verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
     lowest = lowest_case_served(plan, strategy)
     if lowest is None:
-        return Cell("unknown", "the run did not store this strategy's service under each storm surge")
+        return None
     verdict = _service_verdict(lowest)
-    detail = cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict)
-    if verdict != "Y":
-        detail += _capacity_limit_note(plan, scope, book, lowest)
-    return Cell(verdict, detail)
+    cited = cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict)
+    return WorstCase(lowest, verdict, cited)
 
 
-def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> str:
-    """Says so when no plan could have done better than this strategy's failing worst case."""
-    bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
-    if bound is None or bound.lowest_served_fraction >= SERVICE_TARGET or not bound.is_reached_by(lowest):
-        return ""
-    ceiling = book.cite_artifact(
+def _worst_case_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell:
+    """The optimiser minimises expected cost, so nothing forces every weather year and storm to be served."""
+    worst = _cite_worst_case(plan, scope, book, strategy)
+    if worst is None:
+        if plan.surge_outcomes.empty:
+            return Cell("unknown", "no weather year outcomes are stored for this strategy")
+        return Cell("unknown", "the run did not store this strategy's service under each storm surge")
+    detail = worst.cited
+    if worst.verdict != "Y" and not plan.surge_outcomes.empty:
+        detail += _capacity_limit_note(plan, scope, book, worst.served)
+    return Cell(worst.verdict, detail)
+
+
+def _cite_ceiling(bound: BoundSummary, scope: Scope, book: ClaimBook) -> str:
+    return book.cite_artifact(
         scope, service(bound.lowest_served_fraction), value=bound.lowest_served_fraction, recomputes=True,
         text=(
             "Highest served fraction any commitment could reach in the worst weather year and storm surge: "
@@ -374,11 +505,23 @@ def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> 
         ),
         sql=scope.select("min(capacity_bound_served_fraction)", SURGE_OUTCOMES_TABLE),
     )
-    shortfall = book.cite_artifact(
+
+
+def _cite_shortfall(bound: BoundSummary, scope: Scope, book: ClaimBook) -> str:
+    return book.cite_artifact(
         scope, f"{bound.shortfall_mmcf:,.0f} MMcf", value=bound.shortfall_mmcf, recomputes=True,
         text=f"Most gas any case lacks to reach the service target, in MMcf: {bound.shortfall_mmcf:.1f}",
         sql=scope.select(f"max({shortfall_to_target_sql(SERVICE_TARGET)})", SURGE_OUTCOMES_TABLE),
     )
+
+
+def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> str:
+    """Says so when no plan could have done better than this strategy's failing worst case."""
+    bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
+    if bound is None or bound.lowest_served_fraction >= SERVICE_TARGET or not bound.is_reached_by(lowest):
+        return ""
+    ceiling = _cite_ceiling(bound, scope, book)
+    shortfall = _cite_shortfall(bound, scope, book)
     return (
         f"<br>This is a capacity limit, not a planning choice: no commitment could serve more than {ceiling} "
         f"there. Reaching {SERVICE_TARGET:.0%} needs {shortfall} more gas in the months that run short"
