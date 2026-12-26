@@ -83,7 +83,7 @@ def _worst_case_sentence(surges: pd.DataFrame, scope: Scope, book: ClaimBook) ->
     if len(surge_heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
     else:
-        labels = ", ".join(surge_label(s).lower() for s in surge_heights)
+        labels = " and ".join(f"a {surge_label(s)}" if s else "no surge" for s in surge_heights)
         where = "with " + cite_where("surge_m", labels, surge_heights, "Surge heights in metres")
     return (
         f"The lowest single case serves {lowest_cited} of demand, in weather year {year_cited} {where}."

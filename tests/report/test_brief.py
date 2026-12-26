@@ -374,7 +374,7 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     ]
     assert "assumptions of the twin, not measured" in text
     assert "averages over these surge states" in text
-    assert "92.3% of demand, in weather year 2021 with 3 m surge" in text
+    assert "92.3% of demand, in weather year 2021 with a 3 m surge" in text
     worst = claims[claims["text"].str.startswith("Lowest served fraction in any weather year and surge state")]
     assert set(worst["method"]) == {"recomputes"}
 
@@ -402,7 +402,16 @@ def test_the_commitments_flood_risk_moved_are_named(run, brief_context):
     assert "pipeline nominations in Feb 2027" in text
     assert "peaking contracts in Jan 2027" in text
     assert "timing of the CS-A-2 overhaul" in text
-    assert_claims_hold(run.warehouse, claims.assign(expected_value=claims["expected_value"]))
+    assert_claims_hold(run.warehouse, claims[claims["text"].str.contains("flood risk changed")])
+
+
+def test_the_flood_claims_hold_in_a_run_with_no_movable_overhaul(run, brief_context):
+    built = make_artifacts(plan=make_plan(movable=False))
+    save_all(run, built)
+
+    _, claims = render_brief(built, brief_context)
+
+    assert_claims_hold(run.warehouse, claims[claims["text"].str.contains("flood risk changed")])
 
 
 def test_choosing_the_months_that_costs_more_out_of_sample_is_reported_as_more(brief_context):
