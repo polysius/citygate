@@ -20,6 +20,8 @@ from citygate.ask import build_agent
 from citygate.console import charts, data, theme
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.capacity_bound import BoundSummary
+from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, service
 
 MAX_ANSWER_ROWS = 50
 
@@ -48,6 +50,30 @@ def fill_table(table: DataTable, columns: Sequence[str], rows: Sequence[Sequence
 
 def _number(value: Any, spec: str = ",.1f") -> str:
     return "" if pd.isna(value) else format(value, spec)
+
+
+def _service(fraction: float | None) -> str:
+    """A served fraction as the brief prints it, so a narrow miss never reads as the target."""
+    return "" if pd.isna(fraction) else service(fraction)
+
+
+def _yes_no(value: bool | None) -> str:
+    return "" if value is None else "yes" if value else "no"
+
+
+def _ceiling_note(ceiling: BoundSummary | None) -> str:
+    """What the capacity ceiling rules out, in the brief's words."""
+    if ceiling is None:
+        return "This run did not store capacity ceilings."
+    served = service(ceiling.lowest_served_fraction)
+    note = f"No commitment could serve more than {served} in the worst weather year and storm surge"
+    if ceiling.lowest_served_fraction >= SERVICE_TARGET:
+        return f"{note}, so capacity does not rule out the target."
+    limits = at_limit_clause(ceiling.limits, ceiling.limits) if ceiling.limits else ""
+    return (
+        f"{note}. Reaching {SERVICE_TARGET:.0%} needs {ceiling.shortfall_mmcf:,.0f} MMcf more gas in the months "
+        f"that run short{limits}. A worst case marked as a capacity limit is not a planning choice."
+    )
 
 
 class CitygateConsole(App):
@@ -95,6 +121,7 @@ class CitygateConsole(App):
             with TabPane("Plan", id="plan"), VerticalScroll():
                 yield Static("Supply strategies", classes="heading")
                 yield DataTable(id="strategies", cursor_type="row")
+                yield Static(id="capacity-ceiling", classes="muted")
                 yield Static("Flood risk: the storm-surge states the plan weighs", classes="heading")
                 yield DataTable(id="surge-states", cursor_type="row")
                 yield Static(id="flood-premium", classes="muted")
@@ -110,6 +137,9 @@ class CitygateConsole(App):
                 yield Static(id="forecast-chart")
                 yield Static("Backtest", classes="heading")
                 yield DataTable(id="backtest", cursor_type="row")
+                yield Static("Whole months forecast from the eve, against published totals", classes="heading")
+                yield DataTable(id="month-ahead", cursor_type="row")
+                yield Static("A bias above zero means the model forecasts months too high.", classes="muted")
             with TabPane("Assets", id="assets"), VerticalScroll():
                 yield Static("Compressor health", classes="heading")
                 yield DataTable(id="health", cursor_type="row")
@@ -159,19 +189,7 @@ class CitygateConsole(App):
         self._show_lineage(self.view)
 
     def _show_plan(self, view: data.RunView) -> None:
-        fill_table(
-            self.query_one("#strategies", DataTable),
-            ("strategy", "expected cost ($M)", "served", "flood risk premium ($M)"),
-            [
-                (
-                    r.strategy,
-                    _number(r.expected_cost_musd),
-                    _number(r.served_fraction, ".2%"),
-                    _number(r.flood_risk_premium_musd, ".2f"),
-                )
-                for r in view.strategies.itertuples()
-            ],
-        )
+        self._show_strategies(view)
         self._show_flood_risk(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
         fill_table(
@@ -199,10 +217,38 @@ class CitygateConsole(App):
             lines.append(f"Efficiency programs remove {view.reduction_mmcf:,.0f} MMcf of residential demand.")
         self.query_one("#reduction", Static).update("\n".join(lines))
 
+    def _show_strategies(self, view: data.RunView) -> None:
+        ceiling = view.capacity_ceiling
+        ceiling_served = None if ceiling is None else ceiling.lowest_served_fraction
+        fill_table(
+            self.query_one("#strategies", DataTable),
+            (
+                "strategy", "expected cost ($M)", "served", "flood risk premium ($M)",
+                "worst case", "ceiling", "capacity limit",
+            ),
+            [
+                (
+                    r.strategy,
+                    _number(r.expected_cost_musd),
+                    _number(r.served_fraction, ".2%"),
+                    _number(r.flood_risk_premium_musd, ".2f"),
+                    _service(r.lowest_served_fraction),
+                    # The held-out rows have no worst case to set a ceiling beside.
+                    "" if pd.isna(r.lowest_served_fraction) else _service(ceiling_served),
+                    _yes_no(data.worst_case_is_capacity_limit(r.lowest_served_fraction, ceiling)),
+                )
+                for r in view.strategies.itertuples()
+            ],
+        )
+        self.query_one("#capacity-ceiling", Static).update(_ceiling_note(ceiling))
+
     def _show_flood_risk(self, view: data.RunView) -> None:
         fill_table(
             self.query_one("#surge-states", DataTable),
-            ("surge (m)", "chance", "pipeline lost", "peaking lost", "storage lost", "plan cost ($M)", "served"),
+            (
+                "surge (m)", "chance", "pipeline lost", "peaking lost", "storage lost", "plan cost ($M)", "served",
+                "lowest ceiling",
+            ),
             [
                 (
                     f"{r.surge_m:g}",
@@ -212,6 +258,7 @@ class CitygateConsole(App):
                     _number(r.storage_lost, ".0%"),
                     _number(r.expected_cost_musd),
                     _number(r.served_fraction, ".2%"),
+                    _service(r.ceiling_served_fraction),
                 )
                 for r in view.surge_states.itertuples()
             ],
@@ -232,6 +279,14 @@ class CitygateConsole(App):
             [
                 (r.model, r.horizon_days, _number(r.mase, ".3f"), _number(r.coverage_80, ".1%"), r.folds)
                 for r in view.backtest.itertuples()
+            ],
+        )
+        fill_table(
+            self.query_one("#month-ahead", DataTable),
+            ("model", "MAPE", "bias"),
+            [
+                (r.model, _number(r.month_ahead_mape, ".1%"), _number(r.month_ahead_bias, "+.1%"))
+                for r in data.month_ahead_scores(view.backtest).itertuples()
             ],
         )
 

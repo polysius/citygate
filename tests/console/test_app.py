@@ -8,7 +8,7 @@ from textual.widgets import DataTable, Input, OptionList, RichLog, Static, Tabbe
 
 from citygate.console.app import CitygateConsole
 from citygate.core.settings import Settings
-from tests.console.small_run import NEW
+from tests.console.small_run import NEW, OLD
 
 SIZE = (150, 60)
 
@@ -52,11 +52,35 @@ async def test_plan_tab_shows_the_surge_states_and_the_flood_risk_premium(small_
     async with app.run_test(size=(140, 50)):
         assert _cells(app, "#strategies")[0][3] == "0.50"
         assert _cells(app, "#surge-states") == [
-            ["0", "90.0%", "0%", "0%", "0%", "18.0", "100.00%"],
-            ["3", "10.0%", "0%", "60%", "0%", "30.0", "98.00%"],
+            ["0", "90.0%", "0%", "0%", "0%", "18.0", "100.00%", "100.0%"],
+            ["3", "10.0%", "0%", "60%", "0%", "30.0", "98.00%", "97.0%"],
         ]
         premium = str(app.query_one("#flood-premium", Static).render())
         assert "Flood risk adds $0.50M to the optimised plan's expected cost" in premium
+
+
+@pilot_test
+async def test_plan_tab_shows_each_worst_case_beside_the_capacity_ceiling(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert [row[4:] for row in _cells(app, "#strategies")] == [
+            ["97.0%", "97.0%", "yes"],
+            ["95.0%", "97.0%", "no"],
+        ]
+        note = _text(app, "#capacity-ceiling")
+        assert "No commitment could serve more than 97.0%" in note
+        assert "needs 2 MMcf more gas" in note
+        assert "pipeline, peaking are all at their limits, and more of any of them would serve more" in note
+
+
+@pilot_test
+async def test_a_run_from_before_these_findings_shows_them_as_missing(small_settings):
+    app = CitygateConsole(small_settings, run_id=OLD)
+    async with app.run_test(size=SIZE):
+        assert [row[4:] for row in _cells(app, "#strategies")] == [["", "", ""], ["", "", ""]]
+        assert "did not store capacity ceilings" in _text(app, "#capacity-ceiling")
+        assert [row[7] for row in _cells(app, "#surge-states")] == ["", ""]
+        assert _cells(app, "#month-ahead") == []
 
 
 @pilot_test
@@ -68,6 +92,7 @@ async def test_forecast_tab_shows_the_chart_and_the_backtest(small_settings):
         assert "2027-01-04" in _text(app, "#forecast-chart")
         assert _cells(app, "#backtest")[0] == ["gbm", "7", "0.300", "75.0%", "6"]
         assert _cells(app, "#backtest")[1][3] == ""  # a missing coverage is blank, not "nan"
+        assert _cells(app, "#month-ahead") == [["gbm", "5.0%", "+2.0%"], ["seasonal_naive", "12.0%", "-4.0%"]]
 
 
 @pilot_test

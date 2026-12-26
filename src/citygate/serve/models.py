@@ -29,6 +29,33 @@ class Strategy(BaseModel):
     # None on the held-out rows, which are not fitted without flood.
     expected_cost_without_flood_risk_musd: float | None
     flood_risk_premium_musd: float | None
+    # The single worst case: the lowest served fraction in any fitted weather year under any surge. None on
+    # the held-out rows and for runs written before it was stored.
+    lowest_served_fraction: float | None
+    # True when that worst case misses the service target and sits at the capacity ceiling: the listed
+    # resources are at their limits, so no commitment could do better. None without a worst case or ceiling.
+    worst_case_is_capacity_limit: bool | None
+
+
+class CapacityCeiling(BaseModel):
+    """The most any commitment could serve in the worst weather year and storm surge, ignoring cost."""
+
+    service_target: float
+    lowest_served_fraction: float
+    shortfall_mmcf: float  # the most gas any case lacks for the target at its ceiling
+    # In that case, more of each listed resource would serve more. It does not mean one alone closes the gap.
+    limits: list[str]
+
+
+class CapacityBoundCase(BaseModel):
+    """One weather year under one surge state: the optimised plan's service beside the ceiling."""
+
+    weather_year: int
+    surge_m: float
+    served_fraction: float | None
+    capacity_bound_served_fraction: float | None
+    capacity_bound_unserved_mmcf: float | None
+    capacity_bound_limits: list[str]  # empty when the ceiling serves all demand
 
 
 class SurgeState(BaseModel):
@@ -41,6 +68,7 @@ class SurgeState(BaseModel):
     storage_lost: float | None
     expected_cost_musd: float | None  # of the optimised plan if this surge happens, mean over weather years
     served_fraction: float | None
+    ceiling_served_fraction: float | None  # lowest ceiling of any weather year; None for runs without ceilings
 
 
 class PlanMonth(BaseModel):
@@ -75,6 +103,8 @@ class PlanResponse(BaseModel):
     program_reduction_mmcf: float | None
     flood_risk_premium_musd: float | None  # what flood risk adds to the optimised plan's expected cost
     surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
+    capacity_ceiling: CapacityCeiling | None  # None for runs written before ceilings were stored
+    capacity_bound_cases: list[CapacityBoundCase]  # empty for runs written before ceilings were stored
 
 
 class CapacityMonth(BaseModel):
@@ -114,6 +144,10 @@ class BacktestRow(BaseModel):
     coverage_80: float | None
     folds: int
     drift_psi: float | None
+    # Whole months forecast from the eve of their first day; one value per model, repeated on every horizon.
+    # None for runs written before the score.
+    month_ahead_mape: float | None
+    month_ahead_bias: float | None  # mean signed error; positive means the model forecasts months too high
 
 
 class ForecastResponse(BaseModel):
