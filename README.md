@@ -1,8 +1,8 @@
 # citygate
 
 citygate is a digital twin of a Massachusetts gas utility. It combines twelve earlier projects into one
-system, and each project's work changes the same decision: how much gas the utility buys for the coming
-year, and when.
+system built around one decision: how much gas the utility buys for the coming year, and when. The
+modelling projects change what that plan decides. The others run it, question it, report on it and teach it.
 
 One run of the twin does the following:
 
@@ -12,10 +12,12 @@ One run of the twin does the following:
 3. It reads the contracted pipeline, storage and peaking terms out of the filed supply plan, with the page
    each term came from.
 4. It scores turbine wear, searches inspection photos for defects, and floods the coast with a storm surge.
-   Each result removes capacity in the months it happens.
+   Repairs, alerts and flooding remove capacity in the months they happen. A worn turbine also needs an
+   overhaul, and the plan chooses its month.
 5. It recommends efficiency offers to customers. Expected enrolments remove residential demand.
-6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief in which every
-   number links to the query that reproduces it.
+6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief. Each claim in the
+   brief stores its SQL and its value, and a slow test runs every query again. Some claims recompute their
+   value from lower-level rows. Others read back a stored row.
 
 The run is a node graph, [graphs/decision_cycle.json](graphs/decision_cycle.json). Each step passes typed
 artifacts along its wires, and the warehouse records which artifacts each result was computed from.
@@ -29,7 +31,8 @@ uv sync
 uv run citygate demo
 ```
 
-The demo takes about 30 seconds on a laptop CPU and needs no network or GPU. It prints the plan, the
+The demo needs no network or GPU. One run took 139 seconds on a 4 CPU Linux machine that was busy with
+other jobs, at a load average of about 5. It prints the plan, the
 capacity lost by each asset, and the path of the brief under `data/out/`.
 
 To ask what happens if something changes, set a graph variable and run again:
@@ -70,8 +73,9 @@ uv run citygate graph palette
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 
 - `citygate ask` answers questions with read-only SQL over the warehouse, or with page-cited passages from
-  the filings. By default it runs offline. Offline, it can answer only its 28 benchmark questions, and every
-  answer says so. Install the `llm` extra and sign in to the Anthropic API to have Claude write the SQL:
+  the filings. By default it runs offline. Offline, it answers a data question only when it means the same
+  as one of its 28 benchmark questions. It declines the rest and says why. Filing questions go to a keyword
+  search that returns passages with their pages. Install the `llm` extra and sign in to the Anthropic API to have Claude write the SQL:
   `uv sync --extra llm`, then `ant auth login` or set `ANTHROPIC_API_KEY`, then add `--live`.
 - `citygate learn` plays one session of the Academy. It teaches how each part of the twin works, and it
   grades SQL exercises against the twin's own warehouse.
@@ -84,15 +88,31 @@ uv run citygate graph palette
 | `forecast.scenarios` | `ScenarioSet` | The demand the plan must meet in each weather year |
 | `recsys.uptake` | `DemandAdjustment` | Residential demand the efficiency programs remove |
 | `docs.supply_terms` | `SupplyTerms` | Contracted capacities, fees and penalties, each cited to a page |
-| `assets.health` | `AssetHealth` | Turbine overhauls and inspection outages at the compressor stations |
+| `assets.health` | `AssetHealth` | Which compressor turbines need an overhaul or raise an anomaly alert |
 | `vision.inspect` | `InspectionFindings` | Repair outages for assets whose photos show a defect |
 | `hazard.flood` | `FloodImpact` | Outages at sites the storm surge floods |
-| `assets.capacity` | `Capacity` | The share of pipeline, peaking and storage available each month |
-| `decision.plan` | `SupplyPlan` | Monthly nominations and peaking contracts |
+| `assets.capacity` | `Capacity` | Monthly availability, and the window for each overhaul that can still move |
+| `decision.plan` | `SupplyPlan` | Monthly nominations, peaking contracts and the month of each overhaul |
+
+The plan is compared with a rule of thumb and, when an overhaul can move, with the same optimiser held to
+the usual overhaul dates. Each strategy is also costed on weather years it was not fitted to.
 
 `tests/integration` proves each link. Each test changes one upstream artifact and asserts that the plan
 moves. Without the programs the plan costs more. A 3 m surge cuts January peaking. The plan obeys the
-pipeline capacity read from the filing.
+pipeline capacity read from the filing. It moves a winter overhaul to a cheaper month, and a turbine closer
+to failure gets its overhaul sooner.
+
+## Results
+
+[RESULTS.md](RESULTS.md) is written by a command, so its numbers are not copied by hand:
+
+```
+uv run citygate results
+```
+
+It runs the decision cycle on seed 7 and the what-if runs `storm_surge_m=3`, `uptake_scale=0` and
+`temperature_shift_f=-3` in a temporary data folder. It then reads each number from the warehouse those runs
+wrote. `--data-dir DIR` keeps the runs, and `--out FILE` writes somewhere else.
 
 ## Where the twelve projects went
 
@@ -137,7 +157,7 @@ uv run ruff check .
 ```
 
 The first command runs what CI runs. The second adds the slow tests, which include a full what-if run
-of the graph.
+of the graph and a check of every claim in a real brief.
 
 ## License
 

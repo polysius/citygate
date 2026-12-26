@@ -21,6 +21,9 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Became:** `src/citygate/forecast`, which forecasts daily send-out.
 - **Ported:** the Forecaster protocol, seasonal naive, rolling-origin folds with a purge gap, MASE,
   split-conformal intervals, PSI drift and the champion and challenger gate.
+- **Changed:** the backtest and the production forecast see only the weather known on the day the forecast is
+  made. A score given the actual weather is kept as a diagnostic. Each month is also forecast whole and
+  compared with the published EIA total.
 - **Left out:** the LSTM, MLflow, ONNX serving, FastAPI, Prometheus, Grafana and the EIA client. The LSTM
   lost to seasonal naive in the source project, so it was not worth the torch dependency.
 - **Source results:** on UCI electricity load, the LSTM had MASE 1.03 to 1.19 against 0.74 for seasonal
@@ -34,7 +37,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   revenue variance split into weather, volume, mix and price, the normal-weather regression, and
   weather-year scenarios (in `forecast`).
 - **Changed:** capacity is now a value per month, so outages land in the months they happen. Contract terms
-  come from the filed supply plan document.
+  come from the filed supply plan document. Take-or-pay is owed on the contracted pipeline capacity, even in
+  a month that cannot receive it. Both strategies are also scored on weather years they were not fitted to.
+  The plan chooses the month of each turbine overhaul.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.
@@ -45,6 +50,8 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Ported:** the C-MAPSS column layout, operating-condition normalisation, sensor selection, the RUL cap of
   125, windowed features, the linear and gradient-boosting baselines, the isolation forest, fault injection,
   RMSE and the NASA score. The test-fleet generator became the synthetic telemetry generator.
+- **Changed:** one turbine cycle counts as four days, so a predicted end of life can fall in any plan month.
+  An overhaul that still has slack is no longer a fixed outage. It is a decision in the supply plan.
 - **Left out:** the LSTM, the 1D-CNN, the autoencoder, the Gaussian-process failure forecast, ONNX INT8
   export and the Kafka streaming demo. Gradient boosting beat the networks in the source project.
 - **Source results:** test RMSE on FD001 was 14.53 for gradient boosting and 16.10 for the LSTM.
@@ -54,6 +61,7 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Became:** `src/citygate/vision`, which classifies inspection photos against a labelled defect library.
 - **Ported:** the gallery index (exact numpy search returns the same neighbours as FAISS IndexFlatIP), the
   Searcher, recall@k and average precision, the preprocessing, and the FastAPI upload app with its limits.
+- **Changed:** a colour-histogram embedder is scored beside raw pixels, as a harder baseline for the default.
 - **Left out:** LoRA contrastive training, ONNX export, YOLO cropping (AGPL licence) and the product
   datasets. CLIP stays as an optional extra (`uv sync --extra clip`).
 - **Source results:** on Stanford Online Products, CLIP with LoRA reached recall@1 0.831.
@@ -74,10 +82,11 @@ Repositories that are personal tooling, coursework or a website were left out on
 
 - **Became:** `src/citygate/docs`, which parses the utility's filed documents and reads the contracted supply
   terms out of the gas supply plan.
-- **Ported:** the HTML parser with physical pages and tables, the section-aware chunker, the BM25 index,
-  retrieval evaluation, the extraction loop that retries on validation errors, and the EDGAR client.
-- **Changed:** the EDGAR client runs only when you set `SEC_USER_AGENT` and has no built-in identity.
-- **Left out:** the Claude bridge script, the XBRL scoring, and the corpus CLI.
+- **Ported:** the HTML parser with physical pages and tables, the section-aware chunker and the BM25 index.
+- **Changed:** the parser is small and reads only the filings the twin writes. A supply term filed in an
+  unexpected unit is rejected.
+- **Left out:** the EDGAR client, the 10-K extraction loop, retrieval evaluation, fixed-size chunking, the
+  Claude bridge script, the XBRL scoring and the corpus CLI. The twin never ran them.
 - **Source results:** none were published. The source project was not yet run on real filings.
 
 ## nl-analytics-agent
@@ -87,7 +96,9 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Ported:** the read-only SQL guard, the input and output guardrails, the hybrid schema retrieval with
   rank fusion, the repair loop, the benchmark harness, execution-accuracy scoring and the regression gate.
 - **Changed:** Postgres became DuckDB, and the guard now also rejects DuckDB's file readers. LangGraph became
-  an explicit state machine. A TF-IDF leg replaces the embedding search.
+  an explicit state machine. A TF-IDF leg replaces the embedding search. Offline, a question matches a
+  stored one only when both mean the same, and the rest are declined. DuckDB external access is off on the
+  connection the agent queries.
 - **Left out:** pgvector, the cross-encoder rerank, Langfuse tracing, the LLM judge and the MCP server.
 - **Source results:** 92.9% execution accuracy on 56 Formula 1 questions, with 17 of 17 attacks stopped.
 
@@ -99,6 +110,8 @@ Repositories that are personal tooling, coursework or a website were left out on
   format, and the interpreter (Exec wires, pure nodes memoised per step, and the step and depth limits).
   The MAC-grid shallow-water solver now floods the twin's coast.
 - **Changed:** pins can carry artifacts, and the run records lineage from the artifacts each node reads.
+  The surge is a 12.4 hour storm tide, so water has to travel inland, and the bed has Manning friction. A
+  `flow.fail` node ends a run that fails its quality gate as failed.
 - **Left out:** the Vulkan renderer, the ImGui graph editor, physics, crowds, animation, characters,
   materials and every game node.
 
@@ -117,6 +130,8 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Ported:** the report format only. That is the light and dark theme, bracketed source links after each
   claim, verdict tags on candidate cards, a requirement matrix, interpretation marked apart from fact, and
   a method footer.
+- **Changed:** each claim stores its SQL and its value, so a test can run the query again. A claim either
+  recomputes its value from rows or reads back a stored one, and the brief says which.
 - **Left out:** the report's content. deep-research is private.
 
 ## ghostty-windows
