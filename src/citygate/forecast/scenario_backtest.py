@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from citygate.core.contracts import plan_months
@@ -50,6 +51,15 @@ def past_plan_starts(plan_start: date, count: int = PAST_PLAN_YEARS) -> list[dat
     return [plan_start.replace(year=plan_start.year - back) for back in range(count, 0, -1)]
 
 
+def actual_monthly_sendout(by_sector: pd.DataFrame, months: tuple[date, ...]) -> np.ndarray:
+    """The send-out of all sectors in each plan month, in MMcf."""
+    days = plan_days(months)
+    daily = total_sendout(by_sector).reindex(days)
+    if daily.isna().any():
+        raise ValueError(f"send-out does not cover the plan year starting {months[0]}")
+    return daily.groupby(days.to_period("M")).sum().to_numpy()
+
+
 def scenario_backtest(
     by_sector: pd.DataFrame, weather: pd.DataFrame, plan_starts: Sequence[date],
     weather_year_counts: Sequence[int], candidates: list[str], trend_settings: Sequence[bool] = (False,),
@@ -58,15 +68,10 @@ def scenario_backtest(
 
     ``trend_settings`` says whether to move the replayed years along the warming trend. See build_demand_scenarios.
     """
-    actual_daily = total_sendout(by_sector)
     rows = []
     for plan_start in plan_starts:
         months = plan_months(plan_start)
-        days = plan_days(months)
-        actual = actual_daily.reindex(days)
-        if actual.isna().any():
-            raise ValueError(f"send-out does not cover the plan year starting {plan_start}")
-        actual = actual.groupby(days.to_period("M")).sum().to_numpy()
+        actual = actual_monthly_sendout(by_sector, months)
 
         model_name = select_weather_model(by_sector, weather["hdd65"], plan_start, candidates)
         models = fit_sector_models(by_sector, weather["hdd65"], plan_start, model_name)

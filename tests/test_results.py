@@ -125,6 +125,19 @@ def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None, tren
     })
 
 
+def _plan_backtest(optimised=(1000.0, 1200.0), trended=(998.0, 1210.0), rule=(1010.0, 1190.0)):
+    """Two past plan years, costed under each strategy."""
+    strategies = {"optimised": optimised, "optimised_trended": trended, "rule_of_thumb": rule}
+    return pd.DataFrame([
+        (start, name, years, cost, 0.99 if name == "optimised_trended" else 1.0, 0, 0.0)
+        for name, costs in strategies.items()
+        for start, years, cost in zip((date(2024, 9, 1), date(2025, 9, 1)), (29, 30), costs, strict=True)
+    ], columns=[
+        "plan_start", "strategy", "weather_years", "realised_cost_musd", "served_fraction", "filled_price_months",
+        "relative_gap",
+    ])
+
+
 def _scenarios(shift=0.0, weather_years=(2014, 2015)):
     return pd.DataFrame({
         "scenario": [0, 0, 1, 1],
@@ -178,6 +191,7 @@ def _tables(**replaced):
         "art_capacity_derates": _derates(),
         "art_demand_scenarios": _scenarios(),
         "eval_scenario_backtest": _backtest(),
+        "eval_plan_backtest": _plan_backtest(),
         "art_demand_adjustment": pd.DataFrame(
             {"month": MONTHS, "expected_enrollments": 10.0, "reduction_mmcf": 5.0}
         ),
@@ -647,6 +661,20 @@ def test_the_scenario_bias_sentences_add_the_trended_rebuilds_and_the_trend_per_
     assert "rest on 1 rebuilt plan years, which limits how far they can be trusted." in text
 
 
+def test_the_plans_for_past_years_are_compared_on_what_they_cost_in_those_years():
+    text = _flat(_render_trended())
+
+    assert "#### Plans costed on the years that happened" in text
+    assert "| Optimised plan, weather years as recorded | 1,100.0 | 100.0% | 0 of 2 |" in text
+    assert "| Optimised plan, weather years trended | 1,104.0 | 99.0% | 1 of 2: 2024 |" in text
+    assert "| Rule of thumb | 1,100.0 | 100.0% | 1 of 2: 2025 |" in text
+    assert "trended plan's realised cost was $4.0M (0.4%) more than the as-recorded plan's" in text
+    assert "cheaper in 1 of the 2 years and dearer in 1" in text
+    assert "ran from -$2.0M to +$10.0M" in text
+    assert "in the plan year starting September 2025; without that year the average difference is -$2.0M." in text
+    assert "as few as 29 weather years to replay, not 30" in text
+
+
 def test_nothing_is_said_about_a_trend_when_no_run_used_one():
     text = _flat(_render(what_ifs=[("uptake_scale=0", _tables())]))
 
@@ -685,6 +713,7 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
     monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
     monkeypatch.setattr(results, "plan_inputs_of", lambda *args: None)
     monkeypatch.setattr(results, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
+    monkeypatch.setattr(results, "_plan_backtest", lambda *args: _plan_backtest())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)

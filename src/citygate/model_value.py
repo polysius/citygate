@@ -196,9 +196,9 @@ def value_views(decision: Decision, truth: AssetReading, views: Mapping[tuple[st
 
 def value_models(warehouse: Warehouse, run_id: str, settings: Settings) -> pd.DataFrame:
     """``value_views`` for the run ``run_id``, whose warehouse and photos are under ``settings``."""
-    decision = _decision_of(warehouse, run_id)
-    reported = _reading_of(warehouse, run_id)
-    predicted, default_findings = reported.health, reported.findings
+    decision = decision_of(warehouse, run_id)
+    stored = stored_reading(warehouse, run_id)
+    predicted, default_findings = stored.health, stored.findings
     truth = AssetReading(_true_health(warehouse, predicted), _true_findings(warehouse, default_findings))
 
     inspection_findings = {
@@ -219,14 +219,14 @@ def value_models(warehouse: Warehouse, run_id: str, settings: Settings) -> pd.Da
 
 def plan_inputs_of(warehouse: Warehouse, run_id: str) -> PlanInputs:
     """What the supply plan of the run ``run_id`` was fitted from."""
-    decision = _decision_of(warehouse, run_id)
+    decision = decision_of(warehouse, run_id)
     return PlanInputs(
         months=decision.months,
         demand_before_programs=_demand_before_programs(warehouse, run_id),
         program_reduction=_program_reduction(warehouse, run_id),
         prices=decision.prices,
         terms=decision.terms,
-        capacity=decision.capacity(_reading_of(warehouse, run_id)),
+        capacity=decision.capacity(stored_reading(warehouse, run_id)),
     )
 
 
@@ -234,7 +234,22 @@ def _rows(warehouse: Warehouse, table: str, run_id: str) -> pd.DataFrame:
     return warehouse.query(f"SELECT * FROM {table} WHERE run_id = ?", [run_id])
 
 
-def _decision_of(warehouse: Warehouse, run_id: str) -> Decision:
+def stored_reading(warehouse: Warehouse, run_id: str) -> AssetReading:
+    """The state of the assets as the run ``run_id`` read it."""
+    stored_health = _rows(warehouse, "art_asset_health", run_id)
+    predicted = AssetHealth(
+        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
+        frame=stored_health[list(AssetHealth.COLUMNS)],
+        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
+    )
+    findings = InspectionFindings(
+        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
+        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
+    )
+    return AssetReading(predicted, findings)
+
+
+def decision_of(warehouse: Warehouse, run_id: str) -> Decision:
     months = plan_year(warehouse)
     demand = _demand_before_programs(warehouse, run_id) - _program_reduction(warehouse, run_id)
     terms = _rows(warehouse, "art_supply_terms", run_id)
@@ -271,21 +286,6 @@ def _program_reduction(warehouse: Warehouse, run_id: str) -> np.ndarray:
     """(12,) MMcf the efficiency programs remove from each plan month."""
     adjustment = _rows(warehouse, "art_demand_adjustment", run_id)
     return adjustment.groupby("month")["reduction_mmcf"].sum().to_numpy()
-
-
-def _reading_of(warehouse: Warehouse, run_id: str) -> AssetReading:
-    """The asset state the run's models reported, which its plan took for the truth."""
-    stored_health = _rows(warehouse, "art_asset_health", run_id)
-    health = AssetHealth(
-        as_of=pd.Timestamp(stored_health["as_of"].iloc[0]).date(),
-        frame=stored_health[list(AssetHealth.COLUMNS)],
-        metrics=_rows(warehouse, "art_asset_health_metrics", run_id),
-    )
-    findings = InspectionFindings(
-        frame=_rows(warehouse, "art_inspection_findings", run_id)[list(InspectionFindings.COLUMNS)],
-        metrics=_rows(warehouse, "art_inspection_metrics", run_id),
-    )
-    return AssetReading(health, findings)
 
 
 def _true_health(warehouse: Warehouse, predicted: AssetHealth) -> AssetHealth:
