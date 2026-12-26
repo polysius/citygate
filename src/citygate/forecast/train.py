@@ -43,8 +43,12 @@ def forecast_with_intervals(
     is ignored, and normals stand in for it. Half-widths come from a model fitted without the last
     year and scored on that year, under the same weather rule. The points come from a model refitted
     on every day, so the forecast uses the freshest data.
+
+    Send-out must end on a month end. A month cut short was spread using weather after the cut.
     """
     origin = sendout.index[-1]
+    if not origin.is_month_end:
+        raise ValueError(f"send-out must end on a month end, not {origin.date()}")
     steps = list(range(1, horizon + 1))
     train = sendout.iloc[:-CALIBRATION_DAYS]
     calibration_model = factory().fit(train, hdd.reindex(train.index))

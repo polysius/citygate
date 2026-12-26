@@ -15,12 +15,16 @@ Two more scores are reported beside it.
 target days. It says how well a model turns weather into demand, never how well it forecasts, so it
 plays no part in choosing the champion. Demand scenarios supply their own weather and do use it.
 
+No score reads send-out or weather from after its origin. Daily send-out is a monthly total spread
+over its days by HDD, so a day's value depends on the weather of its whole month. From an origin
+inside a month the models read send-out only through the previous month end, though weather up to the
+origin is known. The purge gap between calibration and test is a month longer than the longest
+horizon, so the month of the last calibration day is over before the first test origin.
+
 ``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
 utility nominates the month's supply, and compares the sum with the real published monthly total.
-Daily send-out is a monthly total spread over its days by HDD, so a daily score partly measures
-that construction, and an origin inside a month sees send-out already scaled by the rest of the
-month. A month's days sum to the published figure exactly and its eve is a month boundary, so this
-score depends on neither.
+A daily score partly measures how the monthly total was spread over the days. A month's days sum to
+the published figure exactly, so this score does not.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ HORIZONS = (1, 7, 30)
 N_FOLDS = 6
 TEST_DAYS = 3 * 365
 CALIBRATION_DAYS = 365  # a full year, so calibration residuals see every season
+LONGEST_MONTH_DAYS = 31
 LEVEL = 0.8
 
 ModelFactory = Callable[[], Forecaster]
@@ -124,7 +129,8 @@ def run_backtest(
 ) -> BacktestResult:
     """``hdd`` is observed weather covering ``sendout``; the backtest hides what each origin could not know."""
     folds = generate_folds(
-        len(sendout), n_folds, test_days // n_folds, purge_size=max(horizons), calibration_size=calibration_days
+        len(sendout), n_folds, test_days // n_folds, purge_size=max(horizons) + LONGEST_MONTH_DAYS,
+        calibration_size=calibration_days,
     )
     predictions, months = [], []
     for factory in factories:

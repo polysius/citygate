@@ -9,6 +9,7 @@ import pytest
 from citygate.forecast.backtest import run_backtest
 from citygate.forecast.models import HddRegression, SeasonalNaive, predict_path
 from citygate.forecast.promote import MIN_RELATIVE_IMPROVEMENT
+from citygate.forecast.series import sendout_known_through
 
 
 class FitSpy:
@@ -94,14 +95,19 @@ def test_every_model_is_scored_at_every_horizon(trained):
 
 
 def test_seasonal_naive_scores_exactly_one_on_a_weekly_cycle_plus_trend():
-    """Ported from lstm-load-forecasting: with a pure cycle and trend, a naive miss is one week of trend."""
+    """Ported from lstm-load-forecasting: with a pure cycle and trend, a naive miss is one week of trend
+    for every week it looks back, counted from the last month end on or before the origin."""
     days = pd.date_range("2010-01-01", periods=3000)
     cycle = np.sin(np.arange(3000) * 2 * np.pi / 7)
     y = pd.Series(100 + cycle + 0.01 * np.arange(3000), index=days)
     result = run_backtest([SeasonalNaive], y, pd.Series(0.0, index=days))
     mase = result.scores.set_index("horizon_days")["mase"]
-    # a day-30 target copies the weekday 35 days back, five weeks of trend instead of one
-    assert mase.to_dict() == pytest.approx({1: 1.0, 7: 1.0, 30: 5.0}, abs=1e-6)
+    targets = days[result.folds[0].test_start :]
+    expected = {}
+    for horizon in (1, 7, 30):
+        known = sendout_known_through(targets - pd.Timedelta(days=horizon))
+        expected[horizon] = np.ceil((targets - known).days / 7).to_numpy().mean()
+    assert mase.to_dict() == pytest.approx(expected, abs=1e-6)
 
 
 def test_the_mase_scale_comes_from_each_folds_training_slice_only(spied, sendout):
