@@ -124,7 +124,10 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "The month the plan chose for each turbine overhaul: asset_id, earliest_month, latest_month, "
             "rule_month (the usual month), chosen_month and share of pipeline capacity. All months are dates."
         ),
-        "art_recommendations": "Ranked offers per customer: rank 1 is the best, with score and enroll_probability.",
+        "art_recommendations": (
+            "Ranked offers per customer: rank 1 is the best, with score and enroll_probability, the chance "
+            "that showing the offer causes an enrolment the customer would not have made unprompted."
+        ),
         "art_recsys_metrics": "Accuracy of the recommender models (recall_at_10, ndcg_at_10, mrr, coverage).",
         "art_supply_plan": (
             "The optimised plan, one row per plan month: pipeline nomination_mmcf, "
