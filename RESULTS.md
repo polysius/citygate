@@ -151,7 +151,7 @@ Revenue from September 2025 to August 2026 came in $383.6M above a normal-weathe
 
 ## Text-to-SQL agent
 
-The agent has 30 benchmark questions with stored SQL. Offline, it answers a question only
+The agent has 34 benchmark questions with stored SQL. Offline, it answers a question only
 when it means the same as one of them, and declines the rest. That is retrieval of known questions, not a
 language model. This run measured no live-model accuracy.
 
