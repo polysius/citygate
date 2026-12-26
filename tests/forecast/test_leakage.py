@@ -19,11 +19,11 @@ from citygate.world import sendout as world_sendout
 from tests.conftest import REAL_DIR
 
 COLDER_F = 15.0
-# The last backtest's two newest folds; enough to cover both kinds of origin without the full run.
-FOLDS, TEST_DAYS = 2, 2 * 182
+# Two folds are enough to cover both kinds of origin without the full backtest. Their length puts the
+# newest fold's first origin, and so the end of its calibration span, in the middle of January.
+FOLDS, TEST_DAYS = 2, 2 * 198
 MID_MONTH_ORIGIN = pd.Timestamp("2026-01-19")
-# 30 days before the newest fold's first test day, where its calibration span ends.
-FIRST_ORIGIN_OF_A_FOLD = pd.Timestamp("2026-02-01")
+FIRST_ORIGIN_OF_A_FOLD = pd.Timestamp("2026-01-16")  # 30 days before the newest fold's first test day
 
 
 class Rebuild:
@@ -115,6 +115,9 @@ def test_the_backtest_up_to_an_origin_ignores_weather_after_it(rebuild, honest_b
         return rows[rows["target_date"] - lead <= origin][columns].reset_index(drop=True)
 
     assert len(made_by_then(honest_backtest))
+    newest = honest_backtest.folds[-1]
+    first_test_day = rebuild.honest[0].index[newest.test_start]
+    assert first_test_day - pd.Timedelta(days=30) == FIRST_ORIGIN_OF_A_FOLD
     pd.testing.assert_frame_equal(made_by_then(honest_backtest), made_by_then(tampered))
 
 

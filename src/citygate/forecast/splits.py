@@ -6,9 +6,8 @@ Each fold lays out five spans in time order, positions counted in days from the 
     0              fit_end        train_end             test_end
 
 The model trains on ``fit`` only. Conformal half-widths come from residuals on ``calibration``,
-which the model never saw. The caller makes the purge gap at least as long as the longest horizon, so
-no day the model trained or calibrated on sits within a horizon of a test day. Test windows tile the
-end of the series.
+which the model never saw. The purge gap is as long as the longest horizon, so no day the model
+trained or calibrated on sits within a horizon of a test day. Test windows tile the end of the series.
 """
 
 from __future__ import annotations

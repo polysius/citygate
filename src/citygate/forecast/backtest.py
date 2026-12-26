@@ -18,8 +18,8 @@ plays no part in choosing the champion. Demand scenarios supply their own weathe
 No score reads send-out or weather from after its origin. Daily send-out is a monthly total spread
 over its days by HDD, so a day's value depends on the weather of its whole month. From an origin
 inside a month the models read send-out only through the previous month end, though weather up to the
-origin is known. The purge gap between calibration and test is a month longer than the longest
-horizon, so the month of the last calibration day is over before the first test origin.
+origin is known. A fold's interval widths come only from calibration days whose month was over at
+its first test origin.
 
 ``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
 utility nominates the month's supply, and compares the sum with the real published monthly total.
@@ -38,14 +38,13 @@ import pandas as pd
 from citygate.forecast.conformal import conformal_halfwidths
 from citygate.forecast.metrics import interval_coverage, mase, mase_scale
 from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster, predict_path
-from citygate.forecast.series import known_weather
+from citygate.forecast.series import known_weather, sendout_known_through
 from citygate.forecast.splits import Fold, generate_folds
 
 HORIZONS = (1, 7, 30)
 N_FOLDS = 6
 TEST_DAYS = 3 * 365
 CALIBRATION_DAYS = 365  # a full year, so calibration residuals see every season
-LONGEST_MONTH_DAYS = 31
 LEVEL = 0.8
 
 ModelFactory = Callable[[], Forecaster]
@@ -81,6 +80,8 @@ def _score_fold(
     """The fitted model's test-day forecasts, one frame per horizon."""
     scale = mase_scale(sendout.iloc[: fold.fit_end + 1].to_numpy(), SEASONAL_PERIOD_DAYS)
     calibration = sendout.index[fold.calibration_start : fold.train_end + 1]
+    first_origin = sendout.index[[fold.test_start]] - pd.Timedelta(days=max(horizons))
+    calibration = calibration[calibration <= sendout_known_through(first_origin)[0]]
     widths = calibration_halfwidths(model, sendout, outlook, calibration, horizons, (LEVEL,))[LEVEL]
     targets = sendout.index[fold.test_start : fold.test_end]
     frames = []
@@ -129,8 +130,7 @@ def run_backtest(
 ) -> BacktestResult:
     """``hdd`` is observed weather covering ``sendout``; the backtest hides what each origin could not know."""
     folds = generate_folds(
-        len(sendout), n_folds, test_days // n_folds, purge_size=max(horizons) + LONGEST_MONTH_DAYS,
-        calibration_size=calibration_days,
+        len(sendout), n_folds, test_days // n_folds, purge_size=max(horizons), calibration_size=calibration_days
     )
     predictions, months = [], []
     for factory in factories:
