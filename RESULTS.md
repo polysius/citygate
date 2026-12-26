@@ -63,13 +63,23 @@ Weighing storm surges adds $0.40M to the expected cost of the optimised plan on 
 | 2 m surge | 3% | 60% of peaking | 97.96% |
 | 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal, peaking are all at their limits, and more of any of them would serve more.
+The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal and peaking are all at their limits, and more of any of them would serve more.
 
 Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
+### Protecting sites from flood
+
+The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and with it protected the worst case meets the 98% target. Each row re-solves the optimised plan with that protection. The saving is the most a year of protection is worth to the plan under the surge probabilities above, which are assumptions of the twin. It is a lower bound on what protection is worth, as the premium is: unserved gas costs the filed penalty only, and repair costs and safety are left out. Protecting a site need not lift the worst case when another resource binds.
+
+| Site protected | Feeds | Expected plan cost saved a year ($M) | Lowest single case served | Meets the 98% target |
+| --- | --- | --- | --- | --- |
+| LNG-A | peaking | 0.40 | 98.8% | yes |
+| every site | | 0.40 | 98.8% | yes |
+
 ## What-if runs
 
-Each run changes one graph variable and reruns the whole decision cycle. Expected cost is on the fitted years.
+Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
+baseline's weather years, so that a run fitted to a different window is compared on the same years.
 
 | Variable | Expected cost ($M) | Change | What moved |
 | --- | --- | --- | --- |
@@ -77,16 +87,23 @@ Each run changes one graph variable and reruns the whole decision cycle. Expecte
 | `storm_surge_m=3` | 1,593.1 | +10.2 | Peaking availability goes from 100% to 40% in January 2027, February 2027 and March 2027; peaking availability goes from 100% to 92% in April 2027; flooding takes out LNG-A in January 2027, February 2027, March 2027 and April 2027 |
 | `uptake_scale=0` | 1,583.2 | +0.3 | The programs remove 0 MMcf instead of 35 MMcf; pipeline nominations rise by 35 MMcf |
 | `temperature_shift_f=-3` | 1,770.4 | +187.5 | Mean plan-year demand before programs rises by 21,330 MMcf; pipeline nominations rise by 7,899 MMcf; the CS-C-2 overhaul moves from November 2026 to October 2026; the CS-C-4 overhaul moves from November 2026 to October 2026 |
-| `weather_year_count=15` | 1,548.4 | -34.5 | Mean plan-year demand before programs falls by 3,940 MMcf; pipeline nominations fall by 1,173 MMcf |
+| `weather_year_count=15` | 1,583.2 | +0.3 | Mean plan-year demand before programs falls by 3,940 MMcf; pipeline nominations fall by 1,173 MMcf |
 
 ### The weather window
+
+| Weather years fitted | Expected cost ($M) | Lowest single case served |
+| --- | --- | --- |
+| 30 (baseline) | 1,582.9 | 97.96% |
+| 15 | 1,583.2 | 97.96% |
+
+Each plan's commitments are costed on the same 30 weather years, those of the baseline. The baseline was fitted to all of them, which favours it on cost.
 
 | Weather years replayed | Expected cost ($M), held-out years | Lowest single case served | Scenario mean against actual months |
 | --- | --- | --- | --- |
 | 30 (baseline) | 1,586.2 | 97.96% | +5.2% |
 | 15 | 1,555.7 | 99.47% | +3.8% |
 
-The weather window trades warm bias against the cold the plan prepares for. Each row is costed and judged on its own weather years, so its cost and worst case say what that plan expects, not how it would fare in the years it leaves out. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
+Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
 
 ## Forecasting
 
@@ -169,5 +186,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 169 claims, each with its SQL and value stored. 92
-recompute their value from lower-level rows and 77 read back a stored row.
+The baseline brief makes 172 claims, each with its SQL and value stored. 93
+recompute their value from lower-level rows and 79 read back a stored row.
