@@ -85,7 +85,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         ),
         "art_forecast_backtest": (
             "Backtest of each forecast model: mase, 80 percent interval "
-            "coverage and folds per horizon."
+            "coverage and folds per horizon. month_ahead_mape and month_ahead_bias score whole months "
+            "forecast ahead, one value per model repeated on each horizon; bias is the mean signed error "
+            "as a fraction, positive when the model over-forecasts."
         ),
         "art_demand_scenarios": (
             "Monthly residential and commercial demand in MMcf for the plan year "

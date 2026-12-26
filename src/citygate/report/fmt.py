@@ -17,6 +17,10 @@ def percent(fraction: float) -> str:
     return f"{fraction * 100:.1f}%"
 
 
+def signed_percent(fraction: float) -> str:
+    return f"{fraction * 100:+.1f}%"
+
+
 def plain(value: float) -> str:
     """A number with thousands separators and no trailing zeros."""
     text = f"{value:,.2f}".rstrip("0").rstrip(".")

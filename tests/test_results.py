@@ -108,10 +108,10 @@ def _tables(**replaced):
         "art_forecast_backtest": pd.DataFrame([
             {
                 "model": model, "horizon_days": horizon, "mase": mase, "coverage_80": 0.75, "folds": 6,
-                "mase_known_weather": known, "month_ahead_mape": mape, "drift_psi": 0.71,
+                "mase_known_weather": known, "month_ahead_mape": mape, "month_ahead_bias": bias, "drift_psi": 0.71,
             }
-            for model, mase, known, mape in (
-                ("seasonal_naive", 1.03, 1.03, 0.258), ("hdd_regression", 0.87, 0.39, 0.184)
+            for model, mase, known, mape, bias in (
+                ("seasonal_naive", 1.03, 1.03, 0.258, -0.012), ("hdd_regression", 0.87, 0.39, 0.184, 0.091)
             )
             for horizon in (1, 7, 30)
         ]),
@@ -261,8 +261,33 @@ def test_the_forecast_section_names_the_champion_and_both_kinds_of_error():
     assert "repeats the latest known week" in text
     assert "The champion is HDD regression." in text
     assert "lowers the mean MASE by at least 5%" in text
-    assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% |" in text
+    assert "| HDD regression (champion) | 0.870 | 0.870 | 0.870 | 0.750 | 0.390 | 18.4% | +9.1% |" in text
     assert "0.71" in text
+
+
+def test_the_forecast_section_says_which_way_the_month_ahead_forecasts_lean():
+    text = _flat(_render())
+
+    assert "| Month-ahead bias |" in text
+    assert (
+        "On average the month-ahead forecasts run high for HDD regression (by 9.1%), "
+        "and low for Seasonal naive (by 1.2%)."
+    ) in text
+
+
+@pytest.mark.parametrize("older_run", ["no column", "null column"])
+def test_a_run_without_the_month_ahead_bias_still_renders(older_run):
+    backtest = _tables()["art_forecast_backtest"]
+    backtest = (
+        backtest.drop(columns="month_ahead_bias") if older_run == "no column"
+        else backtest.assign(month_ahead_bias=float("nan"))
+    )
+
+    text = _flat(_render(_tables(art_forecast_backtest=backtest)))
+
+    assert "| 0.390 | 18.4% |" in text
+    assert "Month-ahead bias" not in text
+    assert "month-ahead forecasts run" not in text
 
 
 def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
