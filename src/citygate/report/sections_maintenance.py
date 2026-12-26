@@ -14,6 +14,14 @@ from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_plan import Comparison, cite_strategy_figure, cost_gap_sql, has_held_out, strategy_row
 
 SCHEDULE_TABLE = "art_maintenance_schedule"
+JOBS_TABLE = "art_maintenance_jobs"
+# The month a job column stands for, given the first plan month. Windows are stored as month indexes
+# and the usual date as a day of the plan year.
+MONTH_FROM_JOB = {
+    "earliest_month": "{start} + to_months(CAST(max(earliest_month) AS INTEGER))",
+    "latest_month": "{start} + to_months(CAST(max(latest_month) AS INTEGER))",
+    "rule_month": "{start} + CAST(max(rule_start_day) AS INTEGER)",
+}
 MONTH_COLUMNS = (
     ("earliest_month", "Earliest month"),
     ("latest_month", "Latest month"),
@@ -24,22 +32,34 @@ MONTH_COLUMNS = (
 NO_DIFFERENCE_MUSD = 0.005
 
 
-def _cite_month(book: ClaimBook, scope: Scope, asset_id: str, column: str, title: str, month: object) -> str:
+def _month_sql(plan_scope: Scope, jobs_scope: Scope, asset_id: str, column: str) -> str:
+    """Work a window or usual month out from the job; only the chosen month is the plan's own record."""
+    asset = f"asset_id = {sql_literal(asset_id)}"
+    if column not in MONTH_FROM_JOB:
+        return plan_scope.select(f"strftime(max({column}), '%Y-%m')", SCHEDULE_TABLE, asset)
+    first_month = jobs_scope.rows("CAST(min(month) AS DATE)", "art_capacity")
+    month = MONTH_FROM_JOB[column].format(start=f"({first_month})")
+    return jobs_scope.select(f"strftime({month}, '%Y-%m')", JOBS_TABLE, asset)
+
+
+def _cite_month(
+    book: ClaimBook, plan_scope: Scope, jobs_scope: Scope, asset_id: str, column: str, title: str, month: object,
+) -> str:
     key = month_key(month)
+    recomputes = column in MONTH_FROM_JOB
     return book.cite_artifact(
-        scope, month_label(month), text=f"{asset_id}: {title.lower()} of the overhaul: {key}", value=key,
-        sql=scope.select(
-            f"substr(CAST(max({column}) AS VARCHAR), 1, 7)", SCHEDULE_TABLE, f"asset_id = {sql_literal(asset_id)}",
-        ),
+        jobs_scope if recomputes else plan_scope, month_label(month),
+        text=f"{asset_id}: {title.lower()} of the overhaul: {key}", value=key,
+        sql=_month_sql(plan_scope, jobs_scope, asset_id, column), recomputes=recomputes,
     )
 
 
-def _schedule_table(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
+def _schedule_table(arts: BriefArtifacts, plan_scope: Scope, jobs_scope: Scope, book: ClaimBook) -> str:
     rows = [
         [
             esc(job["asset_id"]),
             *(
-                _cite_month(book, scope, str(job["asset_id"]), column, title, job[column])
+                _cite_month(book, plan_scope, jobs_scope, str(job["asset_id"]), column, title, job[column])
                 for column, title in MONTH_COLUMNS
             ),
         ]
@@ -88,7 +108,7 @@ def _value_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook, *, held
     saving_cited = book.cite_artifact(
         scope, musd(abs(saving)),
         text=f"Saving from choosing the overhaul months {sample}, in $M: {saving:.2f}", value=saving,
-        sql=cost_gap_sql(scope, comparison), recomputes=not held_out,
+        sql=cost_gap_sql(scope, comparison),
     )
     if abs(saving) < NO_DIFFERENCE_MUSD:
         difference = f"makes no difference to the expected cost (a gap of {saving_cited})"
@@ -121,6 +141,6 @@ def maintenance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
     return f"""{heading}
 {headline}
 {_moved_sentence(arts, scope, book)}
-{_schedule_table(arts, scope, book)}
+{_schedule_table(arts, scope, Scope(ctx.run_id, arts.capacity), book)}
 {in_sample}
 {analysis(basis if held_out else "The run stored no held-out weather years, so this figure is in sample only.")}"""

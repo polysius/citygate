@@ -94,7 +94,8 @@ def _compare(plan, *, held_out: bool) -> Comparison:
 def cost_gap_sql(scope: Scope, comparison: Comparison, template: str = "{baseline} - {opt}") -> str:
     """SQL over both strategies' costs; ``template`` uses {baseline} and {opt} for the two expected costs.
 
-    The in-sample optimised cost is computed from its outcomes; every other cost is the stored figure.
+    The in-sample optimised cost is computed from its outcomes; every other cost is the stored figure. No
+    other strategy stores its weather years, so a claim built on this is never counted as recomputed.
     """
     def stored(name: str) -> str:
         return scope.rows("max(expected_cost_musd)", "art_plan_strategies", f"strategy = {sql_literal(name)}")
@@ -134,8 +135,6 @@ def _cite_comparison(
     plan, scope: Scope, book: ClaimBook, comparison: Comparison, sample: str,
 ) -> CitedComparison:
     """Cite both costs, the saving and the service of one comparison; ``sample`` names its weather years."""
-    # A difference of two stored figures only reads them; the in-sample one starts from the outcomes.
-    recomputes = comparison.optimised_name == OPTIMISED
     saving = comparison.saving
     served = float(strategy_row(plan, comparison.optimised_name)["served_fraction"])
     optimised = cite_strategy_figure(
@@ -151,7 +150,7 @@ def _cite_comparison(
     saving_cited = book.cite_artifact(
         scope, musd(abs(saving)),
         text=f"Saving of the optimised plan against the rule of thumb {sample}, in $M: {saving:.2f}",
-        value=saving, sql=cost_gap_sql(scope, comparison), recomputes=recomputes,
+        value=saving, sql=cost_gap_sql(scope, comparison),
     )
     percent_cited = ""
     if comparison.baseline_cost > 0:
@@ -160,7 +159,6 @@ def _cite_comparison(
             scope, f"{abs(saving_percent):.1f}%",
             text=f"Saving of the optimised plan against the rule of thumb {sample}, in percent: {saving_percent:.2f}",
             value=saving_percent, sql=cost_gap_sql(scope, comparison, "100.0 * ({baseline} - {opt}) / {baseline}"),
-            recomputes=recomputes,
         )
     served_cited = cite_strategy_figure(
         book, scope, percent(served), strategy=comparison.optimised_name, column="served_fraction",
@@ -336,7 +334,6 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
     cells[OPTIMISED].append(Cell(cost, book.cite_artifact(
         scope, shown, text=f"Optimised plan: expected cost below the rule of thumb by, in $M: {saving:.2f}",
         value=saving, verdict=cost, sql=cost_gap_sql(scope, comparison),
-        recomputes=comparison.optimised_name == OPTIMISED,
     )))
     cells[RULE_OF_THUMB].append(Cell("Y", "the reference strategy"))
     return cells

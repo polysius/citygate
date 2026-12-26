@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from citygate.report.evidence import ClaimBook, esc, render_appendix
+from citygate.report.evidence import ClaimBook, esc, method_summary, render_appendix
 from citygate.report.fmt import month_label
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_drivers import (
@@ -63,7 +63,7 @@ def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str,
         render_appendix(book.claims),
         _method_footer(context),
     ]
-    page = _page(artifacts, context, "\n\n".join(body))
+    page = _page(artifacts, context, "\n\n".join(body), method_summary(book.claims))
     return page, book.frame()
 
 
@@ -72,7 +72,7 @@ def _plan_year(artifacts: BriefArtifacts) -> str:
     return f"{month_label(months[0])} to {month_label(months[-1])}"
 
 
-def _page(artifacts: BriefArtifacts, context: BriefContext, body: str) -> str:
+def _page(artifacts: BriefArtifacts, context: BriefContext, body: str, checked: str) -> str:
     plan_year = _plan_year(artifacts)
     title = f"Gas supply decision brief, {plan_year}"
     contents = "".join(f'<a href="#{anchor}">{esc(name)}</a><br>' for anchor, name in CONTENTS)
@@ -94,9 +94,9 @@ def _page(artifacts: BriefArtifacts, context: BriefContext, body: str) -> str:
 
 <div class="note">
 <p><strong>How to read this brief.</strong> Every figure links to its entry in the evidence appendix. The entry
-names the artifact or filed document page it rests on and gives a SQL query over the run's warehouse. Some
-queries compute the figure from lower-level rows and others read the value the run stored; each entry says
-which. Sentences that start with "My analysis:" are interpretation, not cited fact.</p>
+names the artifact or filed document page it rests on and gives a SQL query over the run's warehouse.
+{checked} Each entry says which kind it is. Sentences that start with "My analysis:" are interpretation,
+not cited fact.</p>
 <p class="toc">{contents}</p>
 </div>
 
@@ -127,8 +127,8 @@ def _method_footer(context: BriefContext) -> str:
     )
     return f"""<h2 id="method">Method</h2>
 <footer>
-<p>Method: run <code>{esc(context.run_id)}</code>, as of {esc(context.as_of.isoformat())}. Every figure was
-computed by the run from the artifacts listed in the appendix and has not been re-derived by hand.</p>
+<p>Method: run <code>{esc(context.run_id)}</code>, as of {esc(context.as_of.isoformat())}. Every figure comes
+from the run's artifacts and variables as listed in the appendix, and none has been checked by hand.</p>
 <p>Data behind the figures:</p>
 <ul>
 {sources}
