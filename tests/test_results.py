@@ -141,14 +141,16 @@ def _tables(**replaced):
             "mix_effect_musd": 1.0, "price_effect_musd": 4.0, "total_variance_musd": 10.0,
         }),
         "art_brief_claims": pd.DataFrame({"method": ["recomputes", "reads", "reads"]}),
-        # C00004 falls in the holdout; C00001 and C00002 are shown offers.
-        "dim_customer": pd.DataFrame({"customer_id": ["C00001", "C00002", "C00004"], "segment": "residential"}),
+        # C00004, C00016 and C00027 fall in the holdout and one of them enrols; both offered customers enrol.
+        "dim_customer": pd.DataFrame({
+            "customer_id": ["C00001", "C00002", "C00004", "C00016", "C00027"], "segment": "residential",
+        }),
         "dim_offer": pd.DataFrame({"offer_id": ["o", "p"]}),
         "fct_interactions": pd.DataFrame({
-            "customer_id": ["C00004", "C00004", "C00001", "C00001", "C00002"],
-            "offer_id": ["o", "p", "o", "o", "o"],
-            "event": ["enroll", "enroll", "click", "enroll", "click"],
-            "ts": pd.to_datetime(["2026-01-05", "2026-02-05", "2026-01-10", "2026-01-12", "2026-03-01"]),
+            "customer_id": ["C00004", "C00001", "C00001", "C00002", "C00002"],
+            "offer_id": ["o", "o", "o", "p", "p"],
+            "event": ["enroll", "click", "enroll", "click", "enroll"],
+            "ts": pd.to_datetime(["2026-01-05", "2026-01-10", "2026-01-12", "2026-03-01", "2026-03-04"]),
         }),
     }
     tables.update(replaced)
@@ -308,7 +310,7 @@ def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
 
 
 @pytest.mark.parametrize(
-    ("probability", "comparison"), [(0.012, "20% below the truth"), (0.018, "20% above the truth")]
+    ("probability", "comparison"), [(0.012, "is 20% below it"), (0.018, "is 20% above it"), (0.015, "matches it")]
 )
 def test_the_uptake_sentence_reports_the_estimate_the_truth_and_the_error(probability, comparison):
     recommendations = _tables()["art_recommendations"].assign(enroll_probability=probability)
@@ -316,8 +318,9 @@ def test_the_uptake_sentence_reports_the_estimate_the_truth_and_the_error(probab
     text = _flat(_render(_tables(art_recommendations=recommendations)))
 
     assert f"estimated to cause {probability:.2%} incremental enrolment" in text
-    assert f"put it at 1.50%, so the estimate is {comparison}." in text
-    assert "that rests on 2 enrolments, so this error changes a lot from one seed to the next" in text
+    assert f"put it at 1.50%, so the estimate {comparison}." in text
+    # Extra enrolments 2 - 2/3 = 4/3; one holdout enrolment scaled by 2/3 gives a standard error of 2/3, half.
+    assert "which rests on 1 enrolment; counting noise in those alone moves the estimate by about 50%" in text
 
 
 def test_the_brief_section_separates_recomputed_claims_from_read_ones():

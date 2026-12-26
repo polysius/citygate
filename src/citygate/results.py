@@ -8,6 +8,7 @@ from the data.
 
 from __future__ import annotations
 
+import math
 import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -238,8 +239,11 @@ def _uptake_truth(tables: Tables, seed: int) -> pd.DataFrame:
     It is computed here from the seed, not stored by the run, so that the recommender never holds the
     answer it is judged against.
     """
-    shown = shown_offers(tables["art_recommendations"], tables["dim_customer"])[["customer_id", "offer_id"]]
-    return shown.assign(true_enroll_probability=true_enrolment_probability(seed, shown))
+    customers, offers = tables["dim_customer"], tables["dim_offer"]
+    shown = shown_offers(tables["art_recommendations"], customers)[["customer_id", "offer_id"]]
+    # The world's size is part of its draw, so the truth must be drawn at the size the run's world had.
+    truth = true_enrolment_probability(seed, shown, n_customers=len(customers), n_offers=len(offers))
+    return shown.assign(true_enroll_probability=truth)
 
 
 def _run(settings: Settings, variables: dict[str, str]) -> str:
@@ -812,14 +816,23 @@ def _uptake_error_sentence(tables: Tables) -> str:
     estimate = shown_offers(tables["art_recommendations"], customers)["enroll_probability"].sum() / offered
     truth = tables["eval_uptake_truth"]["true_enroll_probability"].sum() / offered
     error = estimate / truth - 1
-    gap = f"{abs(error):.0%} {'above' if error > 0 else 'below'}"
-    holdout = estimate_lift(customers, tables["fct_interactions"]).holdout_enrolments
-    holdout_count = f"{holdout} enrolment{'s' if holdout != 1 else ''}"
+    if round(abs(error), 2) == 0:
+        verdict = "matches it"
+    else:
+        verdict = f"is {abs(error):.0%} {'above' if error > 0 else 'below'} it"
+    lift = estimate_lift(customers, tables["fct_interactions"])
+    holdout_count = f"{lift.holdout_enrolments} enrolment{'s' if lift.holdout_enrolments != 1 else ''}"
+    noise = ""
+    if math.isfinite(lift.holdout_noise):  # with no lift over the holdout there is no estimate to size
+        noise = (
+            f"; counting noise in those alone moves the estimate by about {lift.holdout_noise:.0%} "
+            "(one standard error)"
+        )
     return (
         f"Showing each offered customer their top {TOP_OFFERS} offers is estimated to cause {estimate:.2%} "
         "incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at "
-        f"{truth:.2%}, so the estimate is {gap} the truth. The estimate subtracts the holdout's own enrolment "
-        f"rate, and that rests on {holdout_count}, so this error changes a lot from one seed to the next."
+        f"{truth:.2%}, so the estimate {verdict}. The estimate subtracts the holdout's own enrolment rate, which "
+        f"rests on {holdout_count}{noise}."
     )
 
 

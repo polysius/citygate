@@ -13,6 +13,7 @@ Only residential customers are compared, because only their demand reaches the s
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import pandas as pd
@@ -31,6 +32,8 @@ class ProgramLift:
     enrolments_per_click: float  # extra enrolments each clicked offer brought, never negative
     # The holdout's own enrolments, which set the base rate subtracted. Few of them make the estimate noisy.
     holdout_enrolments: int
+    # One standard error of the extra enrolments from counting noise in the holdout alone, as a share of them.
+    holdout_noise: float
 
 
 def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
@@ -57,4 +60,12 @@ def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
     participation = compare_proportions(holdout.isin(recent), offered.isin(recent), ALPHA)
     return ProgramLift(
         participation, enrolments_per_click=max(float(extra) / clicks, 0.0), holdout_enrolments=holdout_enrolments,
+        holdout_noise=_holdout_noise(holdout_enrolments, scale=len(offered) / len(holdout), extra=float(extra)),
     )
+
+
+def _holdout_noise(holdout_enrolments: int, *, scale: float, extra: float) -> float:
+    """A count of n rare events varies by about sqrt(n); scaled up to the offered customers, that moves `extra`."""
+    if extra <= 0:
+        return math.inf
+    return math.sqrt(holdout_enrolments) * scale / extra

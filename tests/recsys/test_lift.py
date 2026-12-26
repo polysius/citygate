@@ -34,6 +34,15 @@ def test_lift_is_what_offered_customers_enrol_beyond_the_holdout_rate_per_click(
     assert lift.participation.rate_treatment == pytest.approx(0.125)
 
 
+def test_the_holdout_noise_is_one_standard_error_of_the_extra_enrolments():
+    # Holdout: 4 of 40 enrol. Offered: 40 of 160 enrol, 16 expected anyway, so 24 extra.
+    # sqrt(4) holdout enrolments, scaled by 160 / 40 offered per holdout customer, is 8: a third of 24.
+    events = log(enrolments(HOLDOUT[:4]) + enrolments(OFFERED[:40]) + clicks(OFFERED[:100]))
+    lift = estimate_lift(customers(HOLDOUT + OFFERED), events)
+    assert lift.holdout_enrolments == 4
+    assert lift.holdout_noise == pytest.approx(8 / 24)
+
+
 def test_offers_that_add_nothing_over_the_holdout_cause_nothing():
     events = log(enrolments(HOLDOUT[:4]) + enrolments(OFFERED[:4]) + clicks(OFFERED[:100]))
     assert estimate_lift(customers(HOLDOUT + OFFERED), events).enrolments_per_click == 0
