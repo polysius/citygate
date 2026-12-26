@@ -54,7 +54,7 @@ uv run citygate run --set temperature_shift_f=-3
 | `uptake_scale` | 1 | Multiplier on the enrolments the programs cause; 0 turns the programs off |
 | `temperature_shift_f` | 0 | Degrees F added to every weather year; negative is colder |
 | `weather_year_count` | 30 | How many recent complete weather years the scenarios replay; at least 10 |
-| `trend_weather_years` | false | Move each replayed weather year along the warming trend to the plan year's climate |
+| `trend_weather_years` | false | Move each replayed weather year along the warming trend to the plan year's climate. Off by default: in RESULTS, plans for past years cost less with it in most years and far more in one with a cold March |
 
 ## Use the results
 
