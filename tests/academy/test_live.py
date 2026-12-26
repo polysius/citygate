@@ -38,6 +38,14 @@ def add_run(
             [{"asset_id": a, "resource": "pipeline", "month": MONTHS[0], "lost_fraction": f, "reason": why}
              for a, (f, why) in derates.items()]
         ),
+        "art_maintenance_schedule": pd.DataFrame({
+            "asset_id": ["CS-N-1", "CS-N-2"],
+            "earliest_month": [MONTHS[0], MONTHS[0]],
+            "latest_month": [MONTHS[peak], MONTHS[peak]],
+            "rule_month": [MONTHS[peak], MONTHS[peak]],
+            "chosen_month": [MONTHS[0], MONTHS[peak]],
+            "share": [0.1, 0.1],
+        }),
         "art_recommendations": pd.DataFrame({
             "customer_id": ["C1", "C2", "C3", "C4"], "offer_id": [offer, offer, "O9", "O8"], "rank": [1, 1, 1, 2],
         }),
@@ -72,6 +80,7 @@ def test_each_generator_answers_from_the_latest_run(world):
         "derate_reason": "flood",
         "backtest_winner": "gbm",
         "top_ranked_offer": "O3",
+        "moved_overhaul": "January 2027",
     }
     assert set(expected) == set(GENERATORS)
     for name, answer in expected.items():
@@ -83,7 +92,9 @@ def test_each_generator_answers_from_the_latest_run(world):
 
 def test_the_older_runs_answers_are_never_used(world):
     old_only = {"CS-1", "overhaul", "rule of thumb", "O1", "March 2027"}
-    for generator in GENERATORS.values():
+    for name, generator in GENERATORS.items():
+        if name == "moved_overhaul":
+            continue  # its options are months of one window, which both runs share
         question = generator(world)
         assert right_answer(question) not in old_only
         assert not old_only & set(question.options) - {"rule of thumb"}
@@ -136,6 +147,34 @@ def test_the_strategy_question_compares_out_of_sample_costs_when_the_run_has_the
     assert right_answer(question) == "rule_of_thumb"
     assert sorted(question.options) == ["optimised", "rule_of_thumb"]
     assert "not fitted to" in question.prompt
+
+
+def test_the_moved_overhaul_question_offers_the_usual_month_as_a_wrong_answer(world):
+    question = GENERATORS["moved_overhaul"](world)
+    assert right_answer(question) == "January 2027"
+    assert "June 2027" in question.options
+    assert "CS-N-1" in question.prompt
+
+
+def test_the_overhaul_moved_furthest_is_asked_about(world):
+    world.execute(
+        "UPDATE art_maintenance_schedule SET chosen_month = ? WHERE run_id = ? AND asset_id = 'CS-N-2'",
+        [MONTHS[4], NEW],
+    )
+    assert "CS-N-1" in GENERATORS["moved_overhaul"](world).prompt
+
+
+def test_no_overhaul_moved_means_no_question(world):
+    world.execute("UPDATE art_maintenance_schedule SET chosen_month = rule_month")
+    assert GENERATORS["moved_overhaul"](world) is None
+
+
+def test_strategies_that_cost_the_same_as_shown_make_no_question(world):
+    world.execute(
+        "UPDATE art_plan_strategies SET expected_cost_musd = 100.000001 WHERE run_id = ? AND strategy = ?",
+        [NEW, "storage heavy"],
+    )
+    assert GENERATORS["cheapest_strategy"](world) is None
 
 
 def test_a_tie_for_first_means_no_question(world):
