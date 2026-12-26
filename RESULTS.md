@@ -63,7 +63,7 @@ Weighing storm surges adds $0.40M to the expected cost of the optimised plan on 
 | 2 m surge | 3% | 60% of peaking | 97.96% |
 | 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The probabilities are assumptions of the twin, not measured. The premium is a lower bound: within the plan year the plan reacts, even before the storm month, as if it knew from the start whether the storm will come. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal and peaking are all at their limits, and more of any of them would serve more.
+The probabilities are assumptions of the twin, not measured. The premium is a lower bound on what flood risk costs, because unserved gas costs the filed penalty only and repair costs and safety are left out. Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees each weather year's demand in advance, which is optimistic. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal and peaking are all at their limits, and more of any of them would serve more.
 
 Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
@@ -180,7 +180,7 @@ Revenue from September 2025 to August 2026 came in $383.6M above a normal-weathe
 
 ## Text-to-SQL agent
 
-The agent has 34 benchmark questions with stored SQL. Offline, it answers a question only
+The agent has 35 benchmark questions with stored SQL. Offline, it answers a question only
 when it means the same as one of them, and declines the rest. That is retrieval of known questions, not a
 language model. This run measured no live-model accuracy.
 
