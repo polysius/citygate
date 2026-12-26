@@ -161,7 +161,8 @@
             "Leakage is when the model sees, while training, something it could not know when it forecasts. Daily data is ordered in time, so the test days must come after the training days. A shuffled split puts future days in training and flatters the model.",
             "A purge gap sits between the end of training and the start of the test window. It should be at least as long as the longest forecast horizon, so no training label overlaps the days being tested.",
             "A calibration window, kept apart from the training days, is where the model's errors are measured so that prediction intervals can be built from them.",
-            "Weather is the easiest thing to leak. Each backtest forecast sees temperatures observed up to the day it is made, and the day-of-year normal, taken from training days, after it. The real 30-day forecast follows the same rule. The score with the actual weather handed in is kept as mase_known_weather, a diagnostic of how well a model turns weather into demand. A month-ahead score also forecasts each calendar month from the eve of its first day and compares the total with the published EIA monthly figure."
+            "Weather is the easiest thing to leak. Each backtest forecast sees temperatures observed up to the day it is made, and the day-of-year normal, taken from training days, after it. The real 30-day forecast follows the same rule. The score with the actual weather handed in is kept as mase_known_weather, a diagnostic of how well a model turns weather into demand. A month-ahead score also forecasts each calendar month from the eve of its first day and compares the total with the published EIA monthly figure.",
+            "For the month-ahead score the model is refitted every third month on everything known on that month's eve, the last day before it starts. A fold's own model ends more than a year before some of the fold's months, so scoring those months with it charged the model for demand trends that a forecaster on the eve has already seen. MAPE drops the sign of each monthly miss. The month_ahead_bias column of art_forecast_backtest keeps it: the average of (forecast - actual) / actual over the months, positive when the model forecasts months too high."
           ],
           "exercises": [
             {
@@ -244,48 +245,31 @@
               ]
             },
             {
-              "id": "forecasting-leakage-q6",
-              "prompt": "A model scores far better than any baseline on the test set. What should you suspect first?",
-              "explain": "A result that looks too good is more often a leak than a breakthrough.",
+              "id": "forecasting-leakage-q9",
+              "prompt": "A month-ahead score uses a model fitted more than a year before the month. Demand has trended down since, and the score shows over-forecasting. What is the fair fix?",
+              "explain": "A forecaster on the eve of the month has seen the trend, so the model being scored should have seen it too.",
               "concepts": [
-                "leakage"
+                "month-ahead",
+                "time-split"
               ],
               "type": "choice",
               "options": [
-                "The test set is too large",
-                "Leakage between training and test",
-                "The model is simply good",
-                "The baseline is too strong"
+                "Fit the model once on all the data, including the months it is scored on",
+                "Refit the model regularly on what was known on each month's eve",
+                "Report only the MAPE, so that the direction of the error does not show",
+                "Subtract the average error of the scored months from every forecast"
               ],
               "answer": 1
             },
             {
-              "id": "forecasting-leakage-q7",
-              "prompt": "Match each part of a split to its job.",
-              "explain": "Each window answers a separate question, so none of them may be reused for another.",
+              "id": "forecasting-leakage-q10",
+              "prompt": "Which way do the champion's month-ahead forecasts lean on average?",
+              "explain": "The answer is read from the latest run's tables.",
               "concepts": [
-                "time-split",
-                "purge-gap"
+                "month-ahead"
               ],
-              "type": "match",
-              "pairs": [
-                [
-                  "Training window",
-                  "Fit the model"
-                ],
-                [
-                  "Purge gap",
-                  "Keep overlapping labels out of the test"
-                ],
-                [
-                  "Calibration window",
-                  "Measure residuals for the intervals"
-                ],
-                [
-                  "Test window",
-                  "Score the model honestly"
-                ]
-              ]
+              "type": "live",
+              "generator": "champion_month_ahead_bias"
             },
             {
               "id": "forecasting-leakage-q8",

@@ -255,7 +255,8 @@
             "Power is the chance that a test detects a real effect of the size you care about. The usual target is 0.8. A smaller effect needs far more customers: halving the effect roughly quadruples the sample. Decide the sample size before the test starts, because checking early and stopping on a good-looking result raises the false-positive rate.",
             "Some customers enrol in an efficiency program without ever being shown an offer. Their enrolments would happen anyway, and the savings are already in the demand history the forecast learned from. Only the enrolments that showing an offer causes lower the gas the supply plan needs to buy.",
             "To measure that, the utility keeps a random one in five residential customers out of every offer, chosen by a hash of the customer id. Whatever the offered customers enrol in beyond the holdout's rate is what the offers caused. The twin divides those extra enrolments by the clicks offered customers made, so a customer's chance of an extra enrolment from an offer is the ranker's click probability times the extra enrolments per click.",
-            "The supply plan then shows each residential customer outside the holdout their top three offers once over the plan year; the holdout stays unshown so the next year can be measured too. Their extra enrolments, scaled to the whole service area, save each offer's annual therms spread over the months by heating degree days. That reduction is subtracted from every weather scenario before the plan is solved."
+            "The supply plan then shows each residential customer outside the holdout their top three offers once over the plan year; the holdout stays unshown so the next year can be measured too. Their extra enrolments, scaled to the whole service area, save each offer's annual therms spread over the months by heating degree days. That reduction is subtracted from every weather scenario before the plan is solved.",
+            "In the twin the truth is known, because a simulator made the log. `uv run citygate results` compares the estimated uptake with the simulator's own enrolment probabilities, which the recommender never sees. The estimate subtracts the holdout's enrolment rate, and that rate rests on few enrolments, so its error is noisy. RESULTS.md gives the number of holdout enrolments and, when the offers show a lift, how far their counting noise alone moves the estimate (one standard error). A gap of about that size is what chance produces, and is no proof that the method is biased."
           ],
           "exercises": [
             {
@@ -375,20 +376,21 @@
               "answer": 1
             },
             {
-              "id": "recommenders-holdout-q3",
-              "prompt": "Why does subtracting every enrolment from the forecast overstate the saving?",
-              "explain": "The forecast learned from demand that already includes the unprompted enrolments, so they would be taken off twice.",
+              "id": "recommenders-holdout-q4",
+              "prompt": "The estimated uptake is 20 percent below the simulator's truth. The holdout had few enrolments, and their counting noise alone moves the estimate by 40 percent (one standard error). What can you conclude?",
+              "explain": "The gap is half of one standard error, so noise in the holdout's small count can explain it on its own.",
               "concepts": [
+                "holdout",
                 "incremental-uptake"
               ],
               "type": "choice",
               "options": [
-                "Enrolments are counted in therms, not MMcf",
-                "Unprompted enrolments are already in the demand history, so they would be subtracted twice",
-                "Commercial customers enrol more often",
-                "The holdout enrols more than the offered customers"
+                "The method always underestimates uptake by 20 percent",
+                "The simulator's probabilities are wrong",
+                "The gap is well within the noise, so this run cannot tell it from chance",
+                "The estimate is accurate to within 1 percent"
               ],
-              "answer": 1
+              "answer": 2
             }
           ]
         }
