@@ -154,7 +154,7 @@ def _cmd_results(args: argparse.Namespace, settings: Settings) -> int:
     from citygate.results import ResultsError, write_results
 
     data_dir = Path(args.data_dir) if args.data_dir else None
-    console.print("running the decision cycle four times; this takes a few minutes")
+    console.print("running the decision cycle five times; this takes a few minutes")
     try:
         write_results(Path(args.out), data_dir, settings.real_dir)
     except ResultsError as error:

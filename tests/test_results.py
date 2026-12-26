@@ -3,6 +3,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -83,9 +84,23 @@ def _derates(rows=()):
     return pd.DataFrame(list(rows), columns=["asset_id", "resource", "month", "lost_fraction", "reason"])
 
 
-def _scenarios(shift=0.0):
+def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None):
+    """Past plan months that all turned out at 100 MMcf."""
+    return pd.DataFrame({
+        "weather_year_count": count,
+        "plan_start": date(2025, 9, 1),
+        "month": MONTHS,
+        "replayed_years": count if replayed is None else replayed,
+        "scenario_mean_mmcf": scenario,
+        "actual_weather_mmcf": actual_weather,
+        "actual_mmcf": 100.0,
+    })
+
+
+def _scenarios(shift=0.0, weather_years=(2014, 2015)):
     return pd.DataFrame({
         "scenario": [0, 0, 1, 1],
+        "weather_year": np.repeat(weather_years, 2),
         "residential_mmcf": [100.0 + shift, 100.0 + shift, 120.0 + shift, 120.0 + shift],
         "commercial_mmcf": [50.0, 50.0, 60.0, 60.0],
     })
@@ -102,6 +117,7 @@ def _tables(**replaced):
         "art_capacity": _capacity(),
         "art_capacity_derates": _derates(),
         "art_demand_scenarios": _scenarios(),
+        "eval_scenario_backtest": _backtest(),
         "art_demand_adjustment": pd.DataFrame(
             {"month": MONTHS, "expected_enrollments": 10.0, "reduction_mmcf": 5.0}
         ),
@@ -415,6 +431,45 @@ def test_a_run_that_changes_nothing_says_so():
     assert results.what_moved(_tables(), _tables()) == ["nothing in the plan moved"]
 
 
+@pytest.mark.parametrize(
+    ("scenario", "direction"), [(105.0, "5.0% above"), (97.0, "3.0% below")]
+)
+def test_the_scenario_bias_sentence_reports_the_sign_of_the_backtest(scenario, direction):
+    text = _flat(_render(_tables(eval_scenario_backtest=_backtest(scenario=scenario))))
+
+    assert "plan years starting September 2025 to September 2025" in text
+    assert f"ran {direction} the actual monthly send-out on average, and {direction} it in December" in text
+    assert "the same models ran 0.4% above it, so most of the gap comes from the weather years replayed." in text
+
+
+def test_a_bias_the_actual_weather_does_not_remove_is_not_blamed_on_the_weather_years():
+    text = _flat(_render(_tables(eval_scenario_backtest=_backtest(actual_weather=104.0, replayed=1))))
+
+    assert "comes from the weather years replayed" not in text
+    assert "The earliest of those plan years had only 1 weather years to replay." in text
+
+
+def _window_run(weather_years):
+    return _tables(
+        art_plan_strategies=_strategies(optimised=(98.0, 101.5)),
+        art_demand_scenarios=_scenarios(weather_years=weather_years).query("scenario == 0"),
+    )
+
+
+def test_the_weather_window_table_shows_cost_worst_case_and_bias_of_each_window():
+    backtest = pd.concat([_backtest(count=2), _backtest(count=1, scenario=103.0)])
+
+    text = _render(_tables(eval_scenario_backtest=backtest), [("weather_year_count=1", _window_run((2014, 2014)))])
+
+    assert "| 2 (baseline) | 110.0 | 91.00% | +5.0% |" in text
+    assert "| 1 | 101.5 | 91.00% | +3.0% |" in text
+    assert "The 1-year window leaves out weather year 2015, where the baseline's lowest single case falls." in text
+
+
+def test_no_weather_window_section_when_no_run_changed_the_window():
+    assert "### The weather window" not in _render(what_ifs=[("uptake_scale=0", _tables())])
+
+
 def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(tmp_path, monkeypatch):
     real_dir = tmp_path / "source-real"
     real_dir.mkdir()
@@ -438,12 +493,14 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
         )
 
     monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
+    monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)
 
     assert seen == [
-        (7, {}), (7, {"storm_surge_m": "3"}), (7, {"uptake_scale": "0"}), (7, {"temperature_shift_f": "-3"})
+        (7, {}), (7, {"storm_surge_m": "3"}), (7, {"uptake_scale": "0"}), (7, {"temperature_shift_f": "-3"}),
+        (7, {"weather_year_count": "15"}),
     ]
     assert (tmp_path / "data" / "real" / "gas.csv").exists()
     text = out.read_text(encoding="utf-8")

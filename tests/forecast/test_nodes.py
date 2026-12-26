@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -11,6 +12,7 @@ from citygate.core.plan import as_of, plan_year
 from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.planning import HOLDOUT_FOLDS
 from citygate.forecast.drift import complete_heating_seasons, hdd_drift_psi
 from citygate.forecast.train import build_forecast
 from citygate.graph.testing import run_node
@@ -99,3 +101,30 @@ def test_train_and_scenarios_run_within_the_time_budget(trained, scenario_runs):
     total = trained.seconds + scenario_runs["seconds"]
     print(f"\ntrain {trained.seconds:.1f}s + scenarios {scenario_runs['seconds']:.1f}s = {total:.1f}s")
     assert total < TIME_BUDGET_SECONDS
+
+
+def _run_scenarios(trained, nodes, lakehouse, real_gold_frames, data_dir, **inputs):
+    with Warehouse() as warehouse:
+        for table, frame in real_gold_frames.items():
+            warehouse.replace(table, frame)
+        run = RunContext(Settings(data_dir=data_dir), warehouse, run_id="window", graph_name="test")
+        run.start()
+        node = nodes.find("forecast.scenarios")
+        inputs = {"forecast": trained.forecast, "lakehouse": lakehouse, **inputs}
+        return run_node(node, run, inputs=inputs)["scenarios"]
+
+
+def test_a_shorter_weather_window_replays_only_the_latest_years(
+    scenario_runs, trained, nodes, lakehouse, real_gold_frames, tmp_path
+):
+    shorter = _run_scenarios(trained, nodes, lakehouse, real_gold_frames, tmp_path, weather_year_count=15)
+
+    assert shorter.weather_years == tuple(range(2011, 2026))
+    np.testing.assert_allclose(shorter.total_mmcf, scenario_runs["base"].total_mmcf[-15:])
+
+
+def test_a_weather_window_with_fewer_years_than_held_out_folds_is_refused(
+    trained, nodes, lakehouse, real_gold_frames, tmp_path
+):
+    with pytest.raises(ValueError, match="weather_year_count must be at least 10"):
+        _run_scenarios(trained, nodes, lakehouse, real_gold_frames, tmp_path, weather_year_count=HOLDOUT_FOLDS - 1)

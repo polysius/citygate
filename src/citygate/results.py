@@ -32,6 +32,9 @@ from citygate.decision.planning import (
     commitments_moved_by_flood,
 )
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
+from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backtest, scenario_bias
+from citygate.forecast.scenarios import weather_candidates
+from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
@@ -57,6 +60,9 @@ WHAT_IFS: tuple[dict[str, str], ...] = (
     {"storm_surge_m": "3"},
     {"uptake_scale": "0"},
     {"temperature_shift_f": "-3"},
+    # Half the default window: it takes about a quarter off the scenarios' warm bias. Ten years takes off
+    # more, but then the plan holds only one weather year per held-out fold.
+    {"weather_year_count": "15"},
 )
 
 STRATEGY_LABELS = {
@@ -92,7 +98,7 @@ TEMPLATE = """# Results
 
 <!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
 
-`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and three
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and four
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
 real data or on the seeded synthetic world. The numbers the source projects published are in
 [docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
@@ -111,6 +117,8 @@ Real demand, weather and prices, with synthetic capacity derates, program saving
 The plan year runs from {first_month} to {last_month}. The optimiser buys against {scenario_count} weather-year
 demand scenarios. Total plan-year demand across them ranges from {demand_low} to {demand_high} MMcf, with a
 mean of {demand_mean} MMcf.
+
+{scenario_bias_sentence}
 
 {strategy_table}
 
@@ -138,6 +146,8 @@ Real demand and weather, with a synthetic coast, assets and storm surge probabil
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is on the fitted years.
 
 {what_if_table}
+
+{weather_window}
 
 ## Forecasting
 
@@ -230,8 +240,12 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
 
     with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
         baseline = read_run(warehouse, baseline_id)
-        baseline = {**baseline, "eval_uptake_truth": _uptake_truth(baseline, settings.seed)}
         what_ifs = [(label, read_run(warehouse, run_id)) for label, run_id in what_if_ids]
+        baseline = {
+            **baseline,
+            "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
+            "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
+        }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
 
@@ -247,6 +261,17 @@ def _uptake_truth(tables: Tables, seed: int) -> pd.DataFrame:
     # The world's size is part of its draw, so the truth must be drawn at the size the run's world had.
     truth = true_enrolment_probability(seed, shown, n_customers=len(customers), n_offers=len(offers))
     return shown.assign(true_enroll_probability=truth)
+
+
+def _scenario_backtest(warehouse: Warehouse, baseline: Tables, variants: Sequence[Tables]) -> pd.DataFrame:
+    """The past plan years replayed with every weather window that the runs planned with."""
+    return scenario_backtest(
+        sendout_by_sector(warehouse.query("SELECT date, sector, mmcf FROM fct_sendout_daily")),
+        weather_daily(warehouse.query("SELECT date, tavg_f, hdd65 FROM fct_weather_daily")),
+        past_plan_starts(pd.Timestamp(baseline["art_supply_plan"]["month"].min()).date()),
+        sorted({_weather_year_count(tables) for tables in (baseline, *variants)}),
+        weather_candidates(baseline["art_forecast_backtest"]),
+    )
 
 
 def _run(settings: Settings, variables: dict[str, str]) -> str:
@@ -285,12 +310,14 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         demand_low=f"{demand.min():,.0f}",
         demand_high=f"{demand.max():,.0f}",
         demand_mean=f"{demand.mean():,.0f}",
+        scenario_bias_sentence=_scenario_bias_sentence(baseline),
         strategy_table=_strategy_table(baseline),
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
         maintenance=_maintenance_section(baseline),
         flood=_flood_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
+        weather_window=_weather_window_section(baseline, what_ifs),
         min_improvement=f"{MIN_RELATIVE_IMPROVEMENT:.0%}",
         min_coverage=f"{MIN_INTERVAL_COVERAGE:.0%}",
         folds=int(baseline["art_forecast_backtest"]["folds"].max()),
@@ -346,6 +373,10 @@ def _label_of(name: str) -> str:
 
 def _signed_musd(amount: float) -> str:
     return f"{'+' if amount >= 0 else '-'}${abs(amount):,.1f}M"
+
+
+def _above_or_below(change: float) -> str:
+    return f"{abs(change):.1%} {'above' if change >= 0 else 'below'}"
 
 
 def _percent_change(amount: float, base: float) -> str:
@@ -407,6 +438,30 @@ def _saving_sentence(tables: Tables) -> str:
         f"The optimised plan costs {_cheaper_than(held_out, held_out_rule)} the rule of thumb on held-out weather "
         f"years, and {_cheaper_than(fitted)} it on the fitted years."
     )
+
+
+def _weather_year_count(tables: Tables) -> int:
+    return int(tables["art_demand_scenarios"]["scenario"].nunique())
+
+
+def _scenario_bias_sentence(tables: Tables) -> str:
+    window = _weather_year_count(tables)
+    measured = scenario_bias(tables["eval_scenario_backtest"], window)
+    sentence = (
+        f"Rebuilt for the plan years starting {_month(measured.first_plan_start)} to "
+        f"{_month(measured.last_plan_start)}, each from the send-out and weather before it, the mean of the scenarios "
+        f"ran {_above_or_below(measured.bias)} the actual monthly send-out on average, and "
+        f"{_above_or_below(measured.winter_bias)} it in December to February. Given each year's actual weather, "
+        f"the same models ran {_above_or_below(measured.actual_weather_bias)} it"
+    )
+    if abs(measured.actual_weather_bias) < abs(measured.bias) / 2:
+        sentence += ", so most of the gap comes from the weather years replayed"
+    sentence += "."
+    if measured.fewest_weather_years < window:
+        sentence += (
+            f" The earliest of those plan years had only {measured.fewest_weather_years} weather years to replay."
+        )
+    return sentence
 
 
 def _peaking_months(plan: pd.DataFrame) -> list[str]:
@@ -674,6 +729,52 @@ def _what_if_table(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> 
         moved = "; ".join(what_moved(baseline, tables))
         rows.append([f"`{label}`", f"{cost:,.1f}", f"{cost - base_cost:+,.1f}", moved[0].upper() + moved[1:]])
     return _table(["Variable", "Expected cost ($M)", "Change", "What moved"], rows)
+
+
+def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
+    """Both sides of the weather window, for the runs that changed it. Empty when none did."""
+    window = _weather_year_count(baseline)
+    others = [tables for _, tables in what_ifs if _weather_year_count(tables) != window]
+    if not others:
+        return ""
+    backtest = baseline["eval_scenario_backtest"]
+    rows = []
+    for tables in (baseline, *others):
+        count = _weather_year_count(tables)
+        rows.append([
+            f"{count} (baseline)" if tables is baseline else str(count),
+            f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
+            f"{tables['art_plan_surge_outcomes']['served_fraction'].min():.2%}",
+            f"{scenario_bias(backtest, count).bias:+.1%}",
+        ])
+    header = [
+        "Weather years replayed", "Expected cost ($M), held-out years", "Lowest single case served",
+        "Scenario mean against actual months",
+    ]
+    note = (
+        "The weather window trades warm bias against the cold the plan prepares for. Each row is costed and judged "
+        "on its own weather years, so its cost and worst case say what that plan expects, not how it would fare "
+        "in the years it leaves out."
+    )
+    note += "".join(_left_out_sentence(baseline, tables) for tables in others)
+    return f"### The weather window\n\n{_table(header, rows)}\n\n{note}"
+
+
+def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:
+    """Whether the shorter window drops the weather year behind the baseline's worst case."""
+    surges = baseline["art_plan_surge_outcomes"]
+    lowest = surges["served_fraction"].min()
+    if lowest >= 1 - SAME_SERVICE:
+        return ""
+    worst_years = surges.loc[surges["served_fraction"] <= lowest + SAME_SERVICE, "weather_year"]
+    replayed = set(shorter["art_demand_scenarios"]["weather_year"])
+    dropped = sorted({int(year) for year in worst_years} - replayed)
+    if not dropped:
+        return ""
+    return (
+        f" The {_weather_year_count(shorter)}-year window leaves out weather year "
+        f"{_join([str(year) for year in dropped])}, where the baseline's lowest single case falls."
+    )
 
 
 # --- Forecasting -------------------------------------------------------------------------------
