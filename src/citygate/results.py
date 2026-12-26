@@ -489,13 +489,17 @@ def _worst_case_sentences(tables: Tables) -> str:
         return sentence + "Every weather year is served in full under every surge state."
 
     worst = surges[surges["served_fraction"] <= lowest + SAME_SERVICE]
-    in_years = _join([str(int(year)) for year in sorted(worst["weather_year"].unique())])
+    worst_years = sorted(worst["weather_year"].unique())
+    year_word = "weather years" if len(worst_years) > 1 else "weather year"
+    in_years = f"{year_word} {_join([str(int(year)) for year in worst_years])}"
     heights = sorted(float(surge) for surge in worst["surge_m"].unique())
     if len(heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
     else:
-        where = "with " + _join(["no surge" if height == 0 else f"a {surge_label(height)}" for height in heights])
-    return sentence + f"The lowest single case serves {lowest:.2%} of demand, in weather year {in_years} {where}."
+        # Tied states each give that service alone, so they read as alternatives.
+        labels = ["no surge" if height == 0 else f"a {surge_label(height)}" for height in heights]
+        where = "with " + ("either " + " or ".join(labels) if len(labels) > 1 else labels[0])
+    return sentence + f"The lowest single case serves {lowest:.2%} of demand, in {in_years} {where}."
 
 
 def _moved_by_flood_sentence(moved: MovedCommitments) -> str:

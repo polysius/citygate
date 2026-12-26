@@ -230,6 +230,16 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     assert "Flood risk changed none of the optimised plan's commitments" in text
 
 
+def test_surge_states_tied_for_the_worst_case_read_as_alternatives():
+    tied = pd.DataFrame(
+        [(2014, 0.0, 0.86, 1.0), (2014, 2.0, 0.03, 0.95), (2014, 3.0, 0.01, 0.95), (2015, 3.0, 0.01, 0.95)],
+        columns=["weather_year", "surge_m", "probability", "served_fraction"],
+    )
+    text = _flat(_render(_tables(art_plan_surge_outcomes=tied)))
+
+    assert "in weather years 2014 and 2015 with either a 2 m surge or a 3 m surge." in text
+
+
 def test_the_flood_section_names_the_commitments_flood_risk_moved():
     plan = _supply_plan()
     plan.loc[JANUARY, "peaking_active_without_flood"] = False
