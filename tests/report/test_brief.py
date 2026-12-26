@@ -67,8 +67,8 @@ def test_sections_come_in_the_stated_order(rendered):
     _, _, soup = rendered
     anchors = [h["id"] for h in soup.find_all("h2")]
     assert anchors == [
-        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "forecast", "candidates", "variance", "quality",
-        "evidence", "method",
+        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "forecast", "candidates", "variance",
+        "quality", "evidence", "method",
     ]
 
 
