@@ -24,3 +24,10 @@ def test_the_summary_prints_each_overhaul_with_its_window_usual_month_and_chosen
 def test_the_derates_table_says_where_movable_overhauls_are_listed(printed):
     words = " ".join(printed.split())
     assert "movable overhauls are listed under Turbine overhauls" in words
+
+
+def test_the_supply_plan_table_shows_what_flood_risk_adds_to_each_strategy(printed):
+    assert "flood risk ($M)" in printed
+    row = next(line for line in printed.splitlines() if line.strip().startswith("│ optimised"))
+    cells = [cell.strip() for cell in row.split("│") if cell.strip()]
+    assert cells[-1] == "0.50"  # the newer run's optimised plan: 0.25 $M x scale 2
