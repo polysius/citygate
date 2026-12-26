@@ -25,6 +25,8 @@ its first test origin.
 utility nominates the month's supply, and compares the sum with the real published monthly total.
 A daily score partly measures how the monthly total was spread over the days. A month's days sum to
 the published figure exactly, so this score does not.
+``month_ahead_bias`` keeps the sign of the same monthly errors, which MAPE hides: it is positive when a
+model over-forecasts months on average.
 """
 
 from __future__ import annotations
@@ -154,9 +156,10 @@ def _mean_fold_mase(rows: pd.DataFrame, column: str) -> float:
 
 
 def _summarise(predictions: pd.DataFrame, months: pd.DataFrame) -> pd.DataFrame:
-    """One row per model and horizon; the month-ahead score is per model, so it repeats across horizons."""
-    month_error = (months["point"] - months["actual"]).abs() / months["actual"]
-    month_ahead_mape = month_error.groupby(months["model"]).mean()
+    """One row per model and horizon; the month-ahead scores are per model, so they repeat across horizons."""
+    month_error = (months["point"] - months["actual"]) / months["actual"]
+    month_ahead_mape = month_error.abs().groupby(months["model"]).mean()
+    month_ahead_bias = month_error.groupby(months["model"]).mean()
     rows = []
     for (model, horizon), group in predictions.groupby(["model", "horizon_days"], sort=False):
         rows.append({
@@ -167,5 +170,6 @@ def _summarise(predictions: pd.DataFrame, months: pd.DataFrame) -> pd.DataFrame:
             "folds": group["fold"].nunique(),
             "mase_known_weather": _mean_fold_mase(group, "point_known_weather"),
             "month_ahead_mape": float(month_ahead_mape[model]),
+            "month_ahead_bias": float(month_ahead_bias[model]),
         })
     return pd.DataFrame(rows)

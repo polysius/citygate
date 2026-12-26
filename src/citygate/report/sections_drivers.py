@@ -7,7 +7,7 @@ import pandas as pd
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.train import MODEL_FACTORIES
 from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
-from citygate.report.fmt import analysis, month_label, musd, percent, plain, table, tag
+from citygate.report.fmt import analysis, month_label, musd, percent, plain, signed_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.vision.embedders import HandcraftedEmbedder
 
@@ -271,6 +271,7 @@ def _scenario_spread(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
 # Scores a backtest may carry beyond the contract's columns.
 KNOWN_WEATHER_MASE = "mase_known_weather"
 MONTH_AHEAD_MAPE = "month_ahead_mape"
+MONTH_AHEAD_BIAS = "month_ahead_bias"
 
 
 def _month_ahead(book: ClaimBook, scope: Scope, backtest: pd.DataFrame, champion: str, naive: str | None) -> str:
@@ -288,8 +289,22 @@ def _month_ahead(book: ClaimBook, scope: Scope, backtest: pd.DataFrame, champion
     against = f", against {cite(naive)} for the seasonal naive forecast" if naive not in (None, champion) else ""
     return (
         "<p>Forecasting each month ahead and comparing with the published EIA monthly total, the champion is "
-        f"off by {cite(champion)} on average{against}.</p>"
+        f"off by {cite(champion)} on average{against}{_month_ahead_bias(book, scope, backtest, champion)}.</p>"
     )
+
+
+def _month_ahead_bias(book: ClaimBook, scope: Scope, backtest: pd.DataFrame, champion: str) -> str:
+    """The clause giving the champion's signed error; empty for a run without the score."""
+    if MONTH_AHEAD_BIAS not in backtest:
+        return ""
+    value = float(backtest.loc[backtest["model"] == champion, MONTH_AHEAD_BIAS].mean())
+    if pd.isna(value):
+        return ""
+    cited = book.cite_artifact(
+        scope, signed_percent(value), text=f"{champion}: mean signed month-ahead error: {value:.4f}", value=value,
+        sql=scope.select(f"avg({MONTH_AHEAD_BIAS})", "art_forecast_backtest", f"model = {sql_literal(champion)}"),
+    )
+    return f"; keeping the sign, its error averages {cited}, where positive means over-forecast"
 
 
 def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:

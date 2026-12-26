@@ -156,3 +156,25 @@ def test_the_month_ahead_score_compares_summed_forecasts_with_the_published_mont
         errors.append(abs(forecast - total) / total)
     assert len(months) >= 34
     assert result.scores["month_ahead_mape"].to_numpy() == pytest.approx(np.full(3, np.mean(errors)))
+
+
+class TenPercentHigh:
+    """Forecasts every day at 110 percent of its true send-out."""
+
+    name = "ten_percent_high"
+
+    def __init__(self, sendout):
+        self.truth = sendout
+
+    def fit(self, sendout, hdd):
+        return self
+
+    def predict_batch(self, sendout, hdd, origins, step):
+        return 1.1 * self.truth.reindex(origins + pd.Timedelta(days=step)).to_numpy()
+
+
+def test_the_month_ahead_bias_is_positive_for_a_model_that_forecasts_high(sendout):
+    scores = run_backtest([lambda: TenPercentHigh(sendout)], sendout, pd.Series(0.0, index=sendout.index)).scores
+
+    assert scores["month_ahead_bias"].to_numpy() == pytest.approx(np.full(len(scores), 0.1))
+    assert scores["month_ahead_mape"].to_numpy() == pytest.approx(np.full(len(scores), 0.1))
