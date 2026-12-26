@@ -124,8 +124,7 @@ def claim_method(claims, starting: str) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    "starting",
-    ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan", "Saving of"],
+    "starting", ["Expected cost of the optimised plan", "Expected served fraction of the optimised plan"],
 )
 def test_in_sample_plan_figures_are_recomputed_from_the_weather_year_outcomes(rendered, starting):
     _, claims, _ = rendered
@@ -133,6 +132,50 @@ def test_in_sample_plan_figures_are_recomputed_from_the_weather_year_outcomes(re
     assert set(in_sample["method"]) == {"recomputes"}
     for claim in in_sample.itertuples():
         assert "art_plan_outcomes" in claim.sql
+
+
+def test_a_saving_against_a_stored_cost_is_not_counted_as_recomputed(rendered):
+    """Only the optimised plan stores its weather years, so the other side of each gap is a stored figure."""
+    _, claims, _ = rendered
+    assert claim_method(claims, "Saving ") == {"reads"}
+
+
+@pytest.mark.parametrize("title", ["earliest month", "latest month", "usual month"])
+def test_overhaul_windows_are_recomputed_from_the_maintenance_jobs(rendered, title):
+    _, claims, _ = rendered
+    windows = claims[claims["text"].str.contains(f"{title} of the overhaul")]
+    assert set(windows["method"]) == {"recomputes"}
+    assert all("art_maintenance_jobs" in sql for sql in windows["sql"])
+
+
+def test_the_chosen_month_of_an_overhaul_is_read_as_the_plan_stored_it(rendered):
+    _, claims, _ = rendered
+    assert set(claims.loc[claims["text"].str.contains("chosen month of"), "method"]) == {"reads"}
+
+
+def test_the_usual_month_query_follows_the_job_not_the_schedule(run, brief_context):
+    capacity = make_capacity()
+    capacity.maintenance.loc[0, "rule_start_day"] = 0  # the first plan month, while the schedule says March
+    built = make_artifacts(capacity=capacity)
+    save_all(run, built)
+    _, claims = render_brief(built, brief_context)
+    sql = claims.loc[claims["text"].str.startswith("CS-A-2: usual month"), "sql"].iloc[0]
+    assert run.warehouse.query(sql)["value"].iloc[0] == "2026-11"
+
+
+def test_the_reader_is_told_up_front_how_many_claims_are_recomputed(rendered):
+    _, claims, soup = rendered
+    how_to_read = soup.select_one("div.note").get_text(" ")
+    recomputed = int((claims["method"] == "recomputes").sum())
+    assert f"{recomputed} of the {len(claims)} claims" in " ".join(how_to_read.split())
+
+
+def test_the_drift_figure_is_described_as_weather_drift_not_send_out(rendered):
+    _, claims, soup = rendered
+    drift = claims.loc[claims["text"].str.startswith("Population stability index"), "text"].iloc[0]
+    assert "heating degree days" in drift and "send-out" not in drift
+    text = section_text(soup, "forecast")
+    assert "heating degree days" in text and "recent send-out" not in text
 
 
 def test_each_appendix_entry_says_whether_its_query_computes_or_reads(rendered):

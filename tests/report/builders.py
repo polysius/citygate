@@ -38,6 +38,14 @@ def make_schedule() -> pd.DataFrame:
     )
 
 
+def make_maintenance_jobs() -> pd.DataFrame:
+    """The windows behind ``make_schedule``. Plan days 125 and 215 fall in March and June."""
+    return pd.DataFrame(
+        [("CS-A-2", "pipeline", 0.2, 20, 0, 4, 125), ("CS-C-1", "pipeline", 0.1, 15, 0, 7, 215)],
+        columns=list(Capacity.MAINTENANCE_COLUMNS),
+    )
+
+
 def make_plan(
     optimised_cost: float = 118.5, rule_cost: float = 126.0, served: float = 0.991, *, held_out: bool = True,
     movable: bool = True, fixed_maintenance_extra: float = 3.0, held_out_maintenance_extra: float = 1.25,
@@ -129,6 +137,7 @@ def make_capacity(*, crack_on: str | None = None) -> Capacity:
         ]
     return Capacity(
         months=MONTHS, pipeline=np.full(12, 0.9), peaking=np.ones(12), storage=np.ones(12), detail=pd.DataFrame(rows),
+        maintenance=make_maintenance_jobs(),
     )
 
 
