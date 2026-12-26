@@ -10,7 +10,7 @@ import pandas as pd
 from citygate.decision.capacity_bound import shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB, RULE_OF_THUMB_OUT_OF_SAMPLE
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
-from citygate.report.fmt import analysis, month_key, month_label, musd, plain, served_percent, table, tag
+from citygate.report.fmt import analysis, joined, month_key, month_label, musd, plain, served_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
 
 HELD_OUT_NAMES = {OPTIMISED: OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB: RULE_OF_THUMB_OUT_OF_SAMPLE}
@@ -386,6 +386,11 @@ def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> 
     )
 
 
+def limits_in_words(limits: str) -> str:
+    """The resources at their limit, stored as "a, b, c", as a sentence lists them: "a, b and c"."""
+    return joined(limits.split(", "))
+
+
 def at_limit_clause(limits: str, shown: str) -> str:
     """What the capacity probe shows: a little more of each listed resource serves more gas.
 
@@ -402,7 +407,7 @@ def _limits_clause(bound, scope: Scope, book: ClaimBook) -> str:
     of_shortest_case = scope.rows("capacity_bound_limits AS value", SURGE_OUTCOMES_TABLE)
     sql = f"{of_shortest_case}\nORDER BY {shortfall_to_target_sql(SERVICE_TARGET)} DESC\nLIMIT 1"
     limits = book.cite_artifact(
-        scope, bound.limits, value=bound.limits, sql=sql,
+        scope, limits_in_words(bound.limits), value=bound.limits, sql=sql,
         text=f"Resources at their limit in that case: {bound.limits}",
     )
     return at_limit_clause(bound.limits, limits)

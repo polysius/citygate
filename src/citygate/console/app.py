@@ -21,7 +21,7 @@ from citygate.console import charts, data, theme
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
-from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, service
+from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words, service
 
 MAX_ANSWER_ROWS = 50
 
@@ -69,7 +69,7 @@ def _ceiling_note(ceiling: BoundSummary | None) -> str:
     note = f"No commitment could serve more than {served} in the worst weather year and storm surge"
     if ceiling.lowest_served_fraction >= SERVICE_TARGET:
         return f"{note}, so capacity does not rule out the target."
-    limits = at_limit_clause(ceiling.limits, ceiling.limits) if ceiling.limits else ""
+    limits = at_limit_clause(ceiling.limits, limits_in_words(ceiling.limits)) if ceiling.limits else ""
     return (
         f"{note}. Reaching {SERVICE_TARGET:.0%} needs {ceiling.shortfall_mmcf:,.0f} MMcf more gas in the months "
         f"that run short{limits}. A worst case marked as a capacity limit is not a planning choice."

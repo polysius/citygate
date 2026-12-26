@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import pandas as pd
 
 from citygate.report.evidence import esc
 
 VERDICT_CLASS = {"Y": "Y", "P": "P", "N": "N", "unknown": "U"}
+
+
+def joined(words: Sequence[str]) -> str:
+    """Words listed as a sentence lists them: "a", "a and b", "a, b and c"."""
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def musd(value: float) -> str:

@@ -553,14 +553,20 @@ def test_the_flood_section_names_the_site_most_worth_protecting_and_judges_it_ag
 
     assert "The site most worth protecting is LNG-A: up to $0.80M a year" in text
     assert "with it protected the worst case meets the 98% target" in text
-    assert "| LNG-A | peaking | 0.80 | 98.50% | yes |" in text
-    assert "| every site | | 1.00 | 99.00% | yes |" in text
+    assert "| LNG-A | peaking | 0.80 | 98.5% | yes |" in text
+    assert "| every site | | 1.00 | 99.0% | yes |" in text
 
 
 def test_a_protection_that_leaves_the_worst_case_short_of_the_target_says_so():
     text = _flat(_render(_tables(art_site_protection=_site_protection(lowest=0.97))))
 
     assert "with it protected the worst case misses the 98% target" in text
+
+
+def test_a_protected_worst_case_just_short_of_the_target_never_prints_as_the_target():
+    text = _flat(_render(_tables(art_site_protection=_site_protection(lowest=0.97996))))
+
+    assert "| LNG-A | peaking | 0.80 | 97.996% | no |" in text
 
 
 def test_a_run_with_no_flooded_site_has_none_to_protect():

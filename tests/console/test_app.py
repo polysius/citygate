@@ -70,7 +70,7 @@ async def test_plan_tab_shows_each_worst_case_beside_the_capacity_ceiling(small_
         note = _text(app, "#capacity-ceiling")
         assert "No commitment could serve more than 97.0%" in note
         assert "needs 2 MMcf more gas" in note
-        assert "pipeline, peaking are all at their limits, and more of any of them would serve more" in note
+        assert "pipeline and peaking are all at their limits, and more of any of them would serve more" in note
 
 
 @pilot_test

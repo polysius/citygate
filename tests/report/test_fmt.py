@@ -1,6 +1,7 @@
 import pytest
 
-from citygate.report.fmt import served_percent
+from citygate.report.fmt import joined, served_percent
+from citygate.report.sections_plan import limits_in_words
 
 
 @pytest.mark.parametrize(
@@ -15,3 +16,16 @@ from citygate.report.fmt import served_percent
 )
 def test_a_miss_of_the_target_never_prints_as_the_target(fraction, shown):
     assert served_percent(fraction, 0.98) == shown
+
+
+@pytest.mark.parametrize(
+    ("words", "listed"),
+    [([], ""), (["pipeline"], "pipeline"), (["pipeline", "peaking"], "pipeline and peaking"),
+     (["pipeline", "storage withdrawal", "peaking"], "pipeline, storage withdrawal and peaking")],
+)
+def test_words_are_listed_as_a_sentence_lists_them(words, listed):
+    assert joined(words) == listed
+
+
+def test_stored_limits_read_as_a_sentence():
+    assert limits_in_words("pipeline, storage withdrawal, peaking") == "pipeline, storage withdrawal and peaking"

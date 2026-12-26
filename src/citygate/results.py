@@ -42,10 +42,11 @@ from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.lift import estimate_lift
 from citygate.recsys.synth import true_enrolment_probability
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
+from citygate.report.fmt import joined, served_percent
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
-from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause
+from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
@@ -363,12 +364,6 @@ def _day(value: date | pd.Timestamp) -> str:
     return f"{stamp.day} {stamp:%B %Y}"
 
 
-def _join(words: Sequence[str]) -> str:
-    if len(words) < 2:
-        return "".join(words)
-    return ", ".join(words[:-1]) + " and " + words[-1]
-
-
 def _label_of(name: str) -> str:
     return MODEL_LABELS.get(name, name)
 
@@ -472,7 +467,7 @@ def _peaking_months(plan: pd.DataFrame) -> list[str]:
 
 def _peaking_sentence(plan: pd.DataFrame) -> str:
     months = _peaking_months(plan)
-    return f"It contracts peaking gas in {_join(months)}." if months else "It contracts no peaking gas."
+    return f"It contracts peaking gas in {joined(months)}." if months else "It contracts no peaking gas."
 
 
 def _maintenance_section(tables: Tables) -> str:
@@ -534,7 +529,7 @@ def _capacity_lost(states: pd.DataFrame) -> str:
     """The largest share of each resource a surge takes away in any month."""
     lost = {resource: float(states[f"{resource}_lost"].max()) for resource in RESOURCES}
     taken = [f"{share:.0%} of {resource}" for resource, share in lost.items() if share > SHARE_TOLERANCE]
-    return _join(taken) or "none"
+    return joined(taken) or "none"
 
 
 def _surge_table(surges: pd.DataFrame, states: pd.DataFrame) -> str:
@@ -577,7 +572,7 @@ def _worst_case_sentences(tables: Tables) -> str:
     worst = surges[surges["served_fraction"] <= lowest + SAME_SERVICE]
     worst_years = sorted(worst["weather_year"].unique())
     year_word = "weather years" if len(worst_years) > 1 else "weather year"
-    in_years = f"{year_word} {_join([str(int(year)) for year in worst_years])}"
+    in_years = f"{year_word} {joined([str(int(year)) for year in worst_years])}"
     heights = sorted(float(surge) for surge in worst["surge_m"].unique())
     if len(heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
@@ -601,7 +596,7 @@ def _capacity_bound_sentence(surges: pd.DataFrame, lowest: float) -> str:
         )
     at_ceiling = bound.is_reached_by(lowest)
     reached = "which the optimised plan reaches" if at_ceiling else "above the optimised plan's worst case"
-    limits = at_limit_clause(bound.limits, bound.limits) if bound.limits else ""
+    limits = at_limit_clause(bound.limits, limits_in_words(bound.limits)) if bound.limits else ""
     return (
         f" No commitment could serve more than {ceiling} in the worst case, {reached}, and reaching "
         f"{SERVICE_TARGET:.0%} needs {bound.shortfall_mmcf:,.0f} MMcf more gas in the months that run short{limits}."
@@ -616,9 +611,9 @@ def _moved_by_flood_sentence(moved: MovedCommitments) -> str:
         )
     parts = []
     if moved.nomination_months:
-        parts.append(f"pipeline nominations in {_join([_month(m) for m in moved.nomination_months])}")
+        parts.append(f"pipeline nominations in {joined([_month(m) for m in moved.nomination_months])}")
     if moved.peaking_months:
-        parts.append(f"peaking contracts in {_join([_month(m) for m in moved.peaking_months])}")
+        parts.append(f"peaking contracts in {joined([_month(m) for m in moved.peaking_months])}")
     parts += [f"the timing of the {asset_id} overhaul" for asset_id in moved.overhauls]
     return f"Flood risk changed these commitments of the optimised plan: {'; '.join(parts)}."
 
@@ -634,14 +629,14 @@ def _protection_section(site_protection: pd.DataFrame) -> str:
             row.asset_id,
             row.resource if pd.notna(row.resource) else "",
             f"{row.value_musd:,.2f}",
-            f"{row.lowest_served_fraction:.2%}",
+            served_percent(row.lowest_served_fraction, SERVICE_TARGET),
             "yes" if row.lowest_served_fraction >= SERVICE_TARGET else "no",
         ]
         for row in pd.concat([sites, every_site]).itertuples()
     ]
     header = [
         "Site protected", "Feeds", "Expected plan cost saved a year ($M)",
-        "Lowest share of demand served in any weather year", f"Meets the {SERVICE_TARGET:.0%} target",
+        "Lowest single case served", f"Meets the {SERVICE_TARGET:.0%} target",
     ]
     return "\n\n".join(["### Protecting sites from flood", _protection_lead(sites.iloc[0]), _table(header, rows)])
 
@@ -697,7 +692,7 @@ def _capacity_changes(baseline: Tables, variant: Tables) -> list[str]:
             change = f"from {before.loc[month, resource]:.0%} to {after.loc[month, resource]:.0%}"
             months_by_change.setdefault(change, []).append(_month(month))
         changes += [
-            f"{resource} availability goes {change} in {_join(months)}" for change, months in months_by_change.items()
+            f"{resource} availability goes {change} in {joined(months)}" for change, months in months_by_change.items()
         ]
     return changes
 
@@ -706,7 +701,7 @@ def _flooded_sites(variant: Tables) -> list[str]:
     derates = variant["art_capacity_derates"]
     flooded = derates[derates["reason"] == "flood"].sort_values("month")
     return [
-        f"flooding takes out {asset_id} in {_join([_month(month) for month in rows['month']])}"
+        f"flooding takes out {asset_id} in {joined([_month(month) for month in rows['month']])}"
         for asset_id, rows in flooded.groupby("asset_id")
     ]
 
@@ -729,7 +724,7 @@ def _peaking_changes(baseline: Tables, variant: Tables) -> list[str]:
     after = _peaking_months(variant["art_supply_plan"])
     if before == after:
         return []
-    return [f"peaking is contracted in {_join(after) or 'no month'} instead of {_join(before) or 'no month'}"]
+    return [f"peaking is contracted in {joined(after) or 'no month'} instead of {joined(before) or 'no month'}"]
 
 
 def _nomination_changes(baseline: Tables, variant: Tables) -> list[str]:
@@ -858,7 +853,7 @@ def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:
         return ""
     return (
         f" The {_weather_year_count(shorter)}-year window leaves out weather year "
-        f"{_join([str(year) for year in dropped])}, where the baseline's lowest single case falls."
+        f"{joined([str(year) for year in dropped])}, where the baseline's lowest single case falls."
     )
 
 
@@ -918,7 +913,7 @@ def _month_ahead_bias_sentence(backtest: pd.DataFrame) -> str:
     biases = backtest.groupby("model", sort=False)["month_ahead_bias"].first()
     high = [f"{_label_of(model)} (by {bias:.1%})" for model, bias in biases.items() if bias > 0]
     low = [f"{_label_of(model)} (by {-bias:.1%})" for model, bias in biases.items() if bias < 0]
-    directions = [f"{direction} for {_join(models)}" for direction, models in (("high", high), ("low", low)) if models]
+    directions = [f"{direction} for {joined(models)}" for direction, models in (("high", high), ("low", low)) if models]
     if not directions:
         return "No model's month-ahead forecasts run high or low on average."
     return f"On average the month-ahead forecasts run {', and '.join(directions)}."
@@ -989,7 +984,7 @@ def _findings_sentence(tables: Tables) -> str:
     scored = tables["art_inspection_findings"].merge(tables["eval_inspection_truth"], on="image_id")
     correct = int((scored["predicted_class"] == scored["true_class"]).sum())
     defects = scored.loc[scored["predicted_class"] != "clean", "predicted_class"].value_counts()
-    found = _join([
+    found = joined([
         f"{count} {name.replace('_', ' ')} photo{'s' if count > 1 else ''}" for name, count in defects.items()
     ])
     return (
@@ -1048,7 +1043,7 @@ def _uptake_error_sentence(tables: Tables) -> str:
 def _variance_sentence(variance: pd.DataFrame) -> str:
     months = variance["month"]
     total = variance["total_variance_musd"].sum()
-    effects = _join([
+    effects = joined([
         f"a {name} effect of {_signed_musd(variance[f'{name}_effect_musd'].sum())}"
         for name in ("weather", "volume", "mix", "price")
     ])
