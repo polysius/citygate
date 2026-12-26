@@ -26,8 +26,8 @@ Rebuilt for the plan years starting September 2015 to September 2025, each from 
 
 | Strategy | Expected cost ($M), fitted years | Expected cost ($M), held-out years | Demand served, fitted years | Demand served, held-out years |
 | --- | --- | --- | --- | --- |
-| Optimised plan | 1,582.9 | 1,586.2 | 99.95% | 99.92% |
-| Optimised plan, usual overhaul dates | 1,586.1 | 1,589.6 | 99.95% | 99.92% |
+| Optimised plan | 1,582.9 | 1,586.2 | 99.95% | 99.9% |
+| Optimised plan, usual overhaul dates | 1,586.1 | 1,589.6 | 99.95% | 99.9% |
 | Rule of thumb | 1,605.5 | 1,605.9 | 99.95% | 99.95% |
 
 Fitted years are the weather years the plan was chosen on. That favours the optimised plan, so the
@@ -58,18 +58,18 @@ Weighing storm surges adds $0.40M to the expected cost of the optimised plan on 
 
 | Storm surge | Probability | Capacity lost | Lowest share of demand served in any weather year |
 | --- | --- | --- | --- |
-| No surge | 86% | none | 98.82% |
-| 1 m surge | 10% | none | 98.82% |
+| No surge | 86% | none | 98.8% |
+| 1 m surge | 10% | none | 98.8% |
 | 2 m surge | 3% | 60% of peaking | 97.96% |
 | 3 m surge | 1% | 60% of peaking | 97.96% |
 
-The probabilities are assumptions of the twin, not measured. The premium is a lower bound on what flood risk costs, because unserved gas costs the filed penalty only and repair costs and safety are left out. Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees each weather year's demand in advance, which is optimistic. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.79%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal and peaking are all at their limits, and more of any of them would serve more.
+The probabilities are assumptions of the twin, not measured. Unserved gas costs the filed penalty only, and repair costs and safety are left out, so on those counts the premium understates what flood risk costs. Until the storm month the plan adjusts in the same way whether or not the storm will come. It still sees each weather year's demand in advance, which could bias the premium either way. Figures per weather year are averages over the surge states, and the lowest of those averages for the optimised plan is 98.8%. The lowest single case serves 97.96% of demand, in weather year 2003 with either a 2 m surge or a 3 m surge. No commitment could serve more than 97.96% in the worst case, which the optimised plan reaches, and reaching 98% needs 85 MMcf more gas in the months that run short; in that case pipeline, storage withdrawal and peaking are all at their limits, and more of any of them would serve more.
 
 Flood risk changed none of the optimised plan's commitments: its pipeline nominations, peaking contracts and overhaul timing are those of the plan fitted with no storm possible.
 
 ### Protecting sites from flood
 
-The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and with it protected the worst case meets the 98% target. Each row re-solves the optimised plan with that protection. The saving is the most a year of protection is worth to the plan under the surge probabilities above, which are assumptions of the twin. It is a lower bound on what protection is worth, as the premium is: unserved gas costs the filed penalty only, and repair costs and safety are left out. Protecting a site need not lift the worst case when another resource binds.
+The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and with it protected the worst case meets the 98% target. Each row re-solves the optimised plan with that protection. The saving is the most a year of protection is worth to the plan. It holds under the surge probabilities above, which are assumptions of the twin. Unserved gas costs the filed penalty only, and repair costs and safety are left out, so on those counts the saving understates what protection is worth. The plan also sees each weather year's demand in advance, which could bias it either way. Protecting a site need not lift the worst case when another resource binds.
 
 | Site protected | Feeds | Expected plan cost saved a year ($M) | Lowest single case served | Meets the 98% target |
 | --- | --- | --- | --- | --- |
@@ -98,12 +98,12 @@ baseline's weather years, so that a run fitted to a different window is compared
 
 Each plan's commitments are costed on the same 30 weather years, those of the baseline. The baseline was fitted to all of them, which favours it on cost.
 
-| Weather years replayed | Expected cost ($M), held-out years | Lowest single case served | Scenario mean against actual months |
+| Weather years replayed | Expected cost ($M), held-out years | Lowest single case served, fitted years | Scenario mean against actual months |
 | --- | --- | --- | --- |
 | 30 (baseline) | 1,586.2 | 97.96% | +5.2% |
-| 15 | 1,555.7 | 99.47% | +3.8% |
+| 15 | 1,555.7 | 99.5% | +3.8% |
 
-Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
+Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so the two columns are not on one basis. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
 
 ## Forecasting
 
@@ -171,6 +171,19 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 enrolments, scaled to Massachusetts customer counts. They remove 35 MMcf of residential demand.
 
 Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below it. The estimate subtracts the holdout's own enrolment rate, which rests on 21 enrolments; counting noise in those alone moves the estimate by about 14% (one standard error).
+
+### How big should the holdout be?
+
+Holding out 1 in 2 customers instead of 1 in 5 would move the uptake estimate's relative standard error from 17% to 16%, and forgo 22.0 MMcf of demand reduction a year instead of 8.8. The most at stake, $0.17M a year, compares with the plan's expected cost of $1,582.9M.
+
+| Holdout | Holdout customers | Relative standard error | Forgone reduction (MMcf a year) | Value ($M a year) |
+| --- | --- | --- | --- | --- |
+| 1 in 2 | 1,798 | 16% | 22.0 | 0.17 |
+| 1 in 5 (current) | 719 | 17% | 8.8 | 0.07 |
+| 1 in 10 | 360 | 22% | 4.4 | 0.03 |
+| 1 in 20 | 180 | 29% | 2.2 | 0.02 |
+
+Value prices the forgone gas at $7,920 per MMcf, a linear approximation from two runs, with and without programs. Customers and error are for the 3,595 residential customers measured here, while the forgone gas is for all of Massachusetts; the rates are this run's own noisy estimates, and the binomial error leaves out how far the estimate moves from seed to seed. The error falls with the square root of the customers measured, so a utility measuring on all its residential customers would see a far smaller error at every size and could hold out a far smaller share. The error at 1 in 5 is larger than the counting noise quoted above because it also counts the noise in the offered customers' own rate.
 
 ## Revenue variance
 
