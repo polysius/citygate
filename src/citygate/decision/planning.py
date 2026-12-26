@@ -22,7 +22,8 @@ Before the storm month a plan adjusts alike in every surge state, when costed on
 The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
 
-The optimised plan is also re-solved with each flooded site protected (see value_site_protection), and set
+The optimised plan is also re-solved with each flooded site protected (see value_site_protection), re-solved
+again so that every case meets the service target (see value_service_target), and set
 beside a plan made for the mean weather and beside plans that know each weather year in advance (see
 value_weather_information).
 """
@@ -36,6 +37,7 @@ import pandas as pd
 from citygate.core.contracts import (
     EVERY_SITE,
     MONTHS_PER_PLAN,
+    NO_SITE,
     RESOURCES,
     Capacity,
     DemandAdjustment,
@@ -43,11 +45,16 @@ from citygate.core.contracts import (
     SupplyPlan,
     SupplyTerms,
 )
-from citygate.decision.capacity_bound import capacity_bound
+from citygate.decision.capacity_bound import (
+    AT_BOUND_TOLERANCE,
+    capacity_bound,
+    lowest_ceiling_served_fraction,
+)
 from citygate.decision.maintenance import OverhaulJob, maintenance_schedule, overhaul_jobs
 from citygate.decision.optimisation import (
     Commitments,
     Outcome,
+    ServiceFloorError,
     SolvedPlan,
     SupplyAssumptions,
     SurgeSupply,
@@ -55,6 +62,14 @@ from citygate.decision.optimisation import (
     rule_of_thumb_commitments,
     solve_supply_plan,
 )
+
+# R2: the share of demand to serve in every weather year the plan is fitted to, under every storm surge.
+SERVICE_TARGET = 0.98
+
+# What value_service_target found for one capacity.
+TARGET_MET = "met"
+CEILING_SHORT = "ceiling_short"  # some case cannot be served that far, whatever is committed
+NO_PLAN_MEETS = "infeasible"  # each case could be on its own, but no one set of commitments serves them all
 
 PRICE_YEARS = 3
 OPTIMISED = "optimised"
@@ -472,6 +487,71 @@ def sites_by_value(site_protection: pd.DataFrame) -> pd.DataFrame:
     return sites.sort_values(["value_musd", "asset_id"], ascending=[False, True])
 
 
+def value_service_target(
+    demand: np.ndarray,
+    months: tuple[date, ...],
+    prices: np.ndarray,
+    terms: SupplyTerms,
+    capacity: Capacity,
+    expected_cost_musd: float,
+    time_limit_seconds: float | None = None,
+) -> pd.DataFrame:
+    """What meeting the service target in every case costs, and what protecting a site is then worth.
+
+    One row for the plan with nothing protected (``NO_SITE``) and one for each protection, each the cheapest
+    plan that serves ``SERVICE_TARGET`` of demand in every weather year under every surge state.
+    ``added_cost_musd`` is that cost less ``expected_cost_musd``, the optimised plan's, which has no target and
+    nothing protected. ``protection_value_musd`` is the ``NO_SITE`` cost less the row's: what the protection is
+    worth to a plan that must meet the target. It is blank on the ``NO_SITE`` row, and wherever either plan
+    does not exist (``status`` says why). The caveats of value_site_protection apply to every figure.
+    """
+    cases = [(NO_SITE, capacity)]
+    cases += [(protection.asset_id, protection.capacity) for protection in capacity.protections]
+    table = pd.DataFrame(
+        [
+            {"asset_id": asset_id, **_plan_meeting_target(
+                demand, months, prices, assumptions_from_terms(terms, protected), time_limit_seconds
+            )}
+            for asset_id, protected in cases
+        ],
+        columns=list(SupplyPlan.SERVICE_TARGET_COLUMNS),
+    )
+    numbers = ["ceiling_served_fraction", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf"]
+    table[numbers] = table[numbers].astype(float)
+    table["added_cost_musd"] = table["expected_cost_musd"] - expected_cost_musd
+    unprotected_cost = table.loc[table["asset_id"] == NO_SITE, "expected_cost_musd"].iloc[0]
+    table["protection_value_musd"] = (unprotected_cost - table["expected_cost_musd"]).where(
+        table["asset_id"] != NO_SITE
+    )
+    return table
+
+
+def _plan_meeting_target(
+    demand: np.ndarray,
+    months: tuple[date, ...],
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    time_limit_seconds: float | None,
+) -> dict:
+    """The row for one capacity. The ceiling is checked first, so a hopeless target is not solved for."""
+    ceiling = lowest_ceiling_served_fraction(demand, assumptions)
+    if ceiling < SERVICE_TARGET - AT_BOUND_TOLERANCE:
+        return {"status": CEILING_SHORT, "ceiling_served_fraction": ceiling}
+    try:
+        plan = solve_supply_plan(
+            demand, prices, assumptions, time_limit_seconds=time_limit_seconds, service_floor=SERVICE_TARGET
+        )
+    except ServiceFloorError:
+        return {"status": NO_PLAN_MEETS, "ceiling_served_fraction": ceiling}
+    return {
+        "status": TARGET_MET,
+        "ceiling_served_fraction": ceiling,
+        "expected_cost_musd": plan.expected_cost_musd,
+        "lowest_served_fraction": lowest_served_fraction(plan),
+        **_commitment_summary(months, plan.commitments),
+    }
+
+
 def value_weather_information(
     demand: np.ndarray,
     months: tuple[date, ...],
@@ -513,11 +593,16 @@ def value_weather_information(
 
 
 def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan) -> dict:
-    commitments = plan.commitments
     return {
         "plan": name,
         "expected_cost_musd": plan.expected_cost_musd,
         "lowest_served_fraction": lowest_served_fraction(plan),
+        **_commitment_summary(months, plan.commitments),
+    }
+
+
+def _commitment_summary(months: tuple[date, ...], commitments: Commitments) -> dict:
+    return {
         "nominated_mmcf": float(commitments.nominations.sum()),
         "peaking_months": ", ".join(
             f"{month:%Y-%m}" for month, active in zip(months, commitments.peaking_active, strict=True) if active
@@ -562,4 +647,12 @@ def plan_supply(
     weather_information = value_weather_information(
         demand, scenarios.months, prices, assumptions, fitted[OPTIMISED], time_limit_seconds
     )
-    return replace(plan, site_protection=site_protection, weather_information=weather_information)
+    service_target = value_service_target(
+        demand, scenarios.months, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds
+    )
+    return replace(
+        plan,
+        site_protection=site_protection,
+        weather_information=weather_information,
+        service_target=service_target,
+    )

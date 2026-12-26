@@ -15,7 +15,15 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.report import BriefContext, default_source_provenance, render_brief
 from citygate.report.nodes import ARTIFACT_PINS, register
-from tests.report.builders import MONTHS, make_artifacts, make_capacity, make_findings, make_forecast, make_plan
+from tests.report.builders import (
+    MONTHS,
+    make_artifacts,
+    make_capacity,
+    make_findings,
+    make_forecast,
+    make_plan,
+    make_service_target,
+)
 from tests.report.claim_checks import assert_claims_hold
 from tests.report.conftest import save_all
 
@@ -366,9 +374,57 @@ def bottom_line_r2(run, brief_context, plan) -> str:
     assert_claims_hold(run.warehouse, claims)
     assert not claims.duplicated(["source_ref", "sql", "verdict"]).any()
     items = parse(html).find(id="bottom-line").find_next("div", class_="card").select("li")
-    matching = [reading_text(item) for item in items if "R2" in item.get_text()]
+    matching = [reading_text(item) for item in items if "R2 (" in item.get_text()]
     assert len(matching) <= 1
     return matching[0] if matching else ""
+
+
+def cost_of_target_sentence(run, brief_context, plan) -> str:
+    """The bottom line's item on what meeting R2 costs, after checking that every claim returns its value."""
+    built = make_artifacts(plan=plan)
+    save_all(run, built)
+    html, claims = render_brief(built, brief_context)
+    assert_claims_hold(run.warehouse, claims)
+    items = parse(html).find(id="bottom-line").find_next("div", class_="card").select("li")
+    matching = [reading_text(item) for item in items if "contract" in item.get_text()]
+    assert len(matching) <= 1
+    return matching[0] if matching else ""
+
+
+def plan_missing_r2_below_the_ceiling():
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.99)
+    plan.site_protection.loc[plan.site_protection["asset_id"] == "LNG-A", "lowest_served_fraction"] = 0.9882
+    return plan
+
+
+def test_the_bottom_line_prices_r2_and_what_protection_is_worth_under_it(run, brief_context):
+    sentence = cost_of_target_sentence(run, brief_context, plan_missing_r2_below_the_ceiling())
+
+    assert "Meeting R2 by contracting alone would cost $1.20M a year more" in sentence
+    assert "protecting LNG-A meets it and saves $0.30M" in sentence
+    assert "worth up to $1.00M a year to the plan under R2" in sentence
+    assert "could bias it either way" in sentence
+
+
+def test_the_bottom_line_gives_r2_no_contract_price_when_only_protection_meets_it(run, brief_context):
+    plan = plan_missing_r2_below_the_ceiling()
+    plan = dataclasses.replace(
+        plan, service_target=make_service_target(plan.expected_cost_musd, unprotected_met=False)
+    )
+
+    sentence = cost_of_target_sentence(run, brief_context, plan)
+
+    assert "No spend on contracting meets R2" in sentence
+    assert "With LNG-A protected the plan meets it and is expected to cost $0.20M a year more" in sentence
+    assert "worth up to" not in sentence
+
+
+def test_the_bottom_line_states_no_price_for_a_target_the_plan_already_meets(run, brief_context):
+    plan = make_plan()
+    plan.surge_outcomes["served_fraction"] = 0.99
+
+    assert cost_of_target_sentence(run, brief_context, plan) == ""
 
 
 def plan_missing_r2_at_the_ceiling(*, protected_lowest: dict[str, float] | None = None):
@@ -427,6 +483,8 @@ def test_the_bottom_line_names_a_less_valuable_site_when_only_it_meets_r2(run, b
 @pytest.mark.parametrize("sites", ["none meets the target", "no table", "no flooded site"])
 def test_the_bottom_line_states_the_gas_needed_when_no_protection_meets_r2(run, brief_context, sites):
     plan = plan_missing_r2_at_the_ceiling()
+    # The two tables list the same protections, so a run without them has no target study of a site either.
+    plan = dataclasses.replace(plan, service_target=plan.service_target.head(0))
     if sites == "no table":
         plan = dataclasses.replace(plan, site_protection=plan.site_protection.head(0))
     if sites == "no flooded site":

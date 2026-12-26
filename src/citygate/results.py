@@ -20,19 +20,22 @@ import pandas as pd
 from citygate.agent.benchmark import load_questions
 from citygate.assets.capacity import OVERHAUL_DAYS, REPAIR_DAYS
 from citygate.assets.health import FALSE_ALARM_RATE
-from citygate.core.contracts import EVERY_SITE, RESOURCES
+from citygate.core.contracts import EVERY_SITE, NO_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
 from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
 from citygate.decision.plan_backtest import OPTIMISED_TRENDED, CurrentSystem, plan_backtest
 from citygate.decision.planning import (
+    CEILING_SHORT,
     MEAN_WEATHER,
+    NO_PLAN_MEETS,
     OPTIMISED,
     OPTIMISED_FIXED_MAINTENANCE,
     OUT_OF_SAMPLE_SUFFIX,
     PERFECT_WEATHER,
     RULE_OF_THUMB,
+    TARGET_MET,
     MovedCommitments,
     commitments_moved_by_flood,
     sites_by_value,
@@ -83,7 +86,7 @@ RUN_TABLES = (
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
     "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
     "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states", "art_site_protection",
-    "art_weather_information",
+    "art_weather_information", "art_service_target",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -840,6 +843,7 @@ def _flood_section(tables: Tables) -> str:
             tables["art_supply_plan"], tables["art_maintenance_schedule"]
         )),
         _protection_section(tables["art_site_protection"], storm_is_certain(surges)),
+        _service_target_section(tables["art_service_target"]),
     ])
 
 
@@ -983,6 +987,40 @@ def _protection_lead(top: pd.Series, storm_certain: bool) -> str:
         "also sees each weather year's demand in advance, which could bias it either way. Protecting a site need "
         "not lift the worst case when another resource binds."
     )
+
+
+def _service_target_section(service_target: pd.DataFrame) -> str:
+    """What it costs to meet R2 in every case, with nothing protected and with each protection."""
+    reasons = {CEILING_SHORT: "no, capacity rules it out", NO_PLAN_MEETS: "no, no one plan serves every case"}
+    rows = []
+    for row in service_target.itertuples():
+        site = "none" if row.asset_id == NO_SITE else row.asset_id
+        if row.status != TARGET_MET:
+            rows.append([site, reasons[row.status], "", "", "", "", "", "", ""])
+            continue
+        worth = "" if pd.isna(row.protection_value_musd) else f"{row.protection_value_musd:,.2f}"
+        rows.append([
+            site, "yes", f"{row.expected_cost_musd:,.2f}", f"{row.added_cost_musd:+,.2f}", worth,
+            _served(row.lowest_served_fraction), f"{row.nominated_mmcf:,.0f}", row.peaking_months,
+            row.overhaul_months,
+        ])
+    header = [
+        "Site protected", "R2 met", "Expected cost ($M)", "Change from the optimised plan ($M)",
+        "Protection worth under R2 ($M)", "Lowest single case served", "Nominated (MMcf)", "Peaking months",
+        "Overhaul months",
+    ]
+    unprotected = service_target.set_index("asset_id").loc[NO_SITE]
+    worth_note = (
+        "Protection's worth under R2 is what it takes off the cost of the unprotected row."
+        if unprotected["status"] == TARGET_MET
+        else "With nothing protected no plan meets R2, so protection's worth under it has no dollar figure."
+    )
+    return "\n\n".join([
+        "#### What meeting R2 costs",
+        f"Each row is the cheapest plan that serves at least {SERVICE_TARGET:.0%} of demand in every fitted weather "
+        f"year under every surge state (R2), with the caveats of the table above. {worth_note}",
+        _table(header, rows),
+    ])
 
 
 # --- What-if runs ------------------------------------------------------------------------------

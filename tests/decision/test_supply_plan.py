@@ -15,6 +15,7 @@ import pytest
 
 from citygate.core.contracts import (
     EVERY_SITE,
+    NO_SITE,
     Capacity,
     DemandAdjustment,
     ScenarioSet,
@@ -25,19 +26,23 @@ from citygate.core.contracts import (
     plan_months,
 )
 from citygate.decision.nodes import register
-from citygate.decision.optimisation import Commitments, solve_supply_plan
+from citygate.decision.optimisation import Commitments, ServiceFloorError, SupplyAssumptions, solve_supply_plan
 from citygate.decision.planning import (
+    CEILING_SHORT,
     MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_OUT_OF_SAMPLE,
     PERFECT_WEATHER,
     RULE_OF_THUMB,
     RULE_OF_THUMB_OUT_OF_SAMPLE,
+    SERVICE_TARGET,
+    TARGET_MET,
     adjusted_demand,
     assumptions_from_terms,
     citygate_prices_for_plan,
     plan_supply,
     sites_by_value,
+    value_service_target,
 )
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
@@ -365,6 +370,89 @@ def test_a_run_that_weighs_no_surge_states_no_protection(gas_monthly):
 
     assert plan.site_protection.empty
     assert "art_site_protection" not in plan.tables()
+
+
+# --- Meeting the service target in every case -------------------------------------------------------
+
+
+def floored_problem() -> tuple[np.ndarray, np.ndarray, SupplyAssumptions]:
+    """A rare cold January that is cheaper to leave short than to stand by peaking for."""
+    mild, cold = np.full(12, 100.0), np.full(12, 100.0)
+    cold[JANUARY] = 200.0
+    demand = np.array([mild] * 9 + [cold])
+    assumptions = SupplyAssumptions(
+        pipeline_capacity=120.0, storage_capacity=0.0, peaking_capacity=80.0,
+        peaking_standby_fee_musd=50.0, unserved_penalty=20.0,
+    )
+    return demand, np.full(12, 5.0), assumptions
+
+
+def lowest_served(plan) -> float:
+    return min(outcome.served_fraction for outcome in plan.outcomes)
+
+
+def test_a_service_floor_that_binds_costs_more_and_is_met_in_every_case():
+    demand, prices, assumptions = floored_problem()
+
+    free = solve_supply_plan(demand, prices, assumptions)
+    floored = solve_supply_plan(demand, prices, assumptions, service_floor=0.98)
+
+    assert lowest_served(free) < 0.98
+    assert lowest_served(floored) >= 0.98
+    assert floored.expected_cost_musd > free.expected_cost_musd
+
+
+def test_a_service_floor_no_plan_can_meet_is_refused():
+    demand, prices, assumptions = floored_problem()
+
+    with pytest.raises(ServiceFloorError, match="No plan serves"):
+        solve_supply_plan(demand, prices, replace(assumptions, peaking_capacity=0.0), service_floor=0.98)
+
+
+def test_the_target_study_records_the_ceiling_where_only_protection_meets_the_target(gas_monthly):
+    plan = plan_with(gas_monthly, cap=flooded_peaking_capacity())
+    study = plan.service_target.set_index("asset_id")
+
+    assert list(study.index) == [NO_SITE, "LNG-A", EVERY_SITE]
+    assert study.loc[NO_SITE, "status"] == CEILING_SHORT
+    assert study.loc[NO_SITE, "ceiling_served_fraction"] < SERVICE_TARGET
+    assert pd.isna(study.loc[NO_SITE, "expected_cost_musd"])
+    assert study["protection_value_musd"].isna().all()
+    assert study.loc["LNG-A", "status"] == TARGET_MET
+    assert study.loc["LNG-A", "lowest_served_fraction"] >= SERVICE_TARGET
+    assert "art_service_target" in plan.tables()
+
+
+def test_the_target_study_prices_the_target_and_what_protection_is_then_worth():
+    demand, prices, _ = floored_problem()
+    dry = Capacity(
+        months=MONTHS, pipeline=np.ones(12), peaking=np.ones(12), storage=np.ones(12),
+        detail=pd.DataFrame(columns=list(Capacity.DETAIL_COLUMNS)),
+    )
+    flooded = replace(dry, peaking=np.full(12, 0.9))
+    states = (SurgeCapacity(0.0, 0.9, dry), SurgeCapacity(3.0, 0.1, flooded))
+    protected = replace(
+        dry, surge_states=(states[0], SurgeCapacity(3.0, 0.1, dry)), risk_month=MONTHS[JANUARY], without_flood=dry
+    )
+    at_risk = replace(
+        dry, surge_states=states, risk_month=MONTHS[JANUARY],
+        without_flood=dry, protections=(SiteProtection("LNG-A", "peaking", protected),),
+    )
+    filed = terms(
+        pipeline_capacity_mmcf=120.0, storage_capacity_mmcf=0.0, peaking_capacity_mmcf=80.0,
+        peaking_standby_fee_musd=50.0, unserved_penalty_per_mcf=20.0,
+    )
+    unconstrained = solve_supply_plan(demand, prices, assumptions_from_terms(filed, at_risk))
+
+    study = value_service_target(
+        demand, MONTHS, prices, filed, at_risk, unconstrained.expected_cost_musd
+    ).set_index("asset_id")
+
+    assert (study["status"] == TARGET_MET).all()
+    assert study.loc[NO_SITE, "added_cost_musd"] > 0
+    assert study.loc["LNG-A", "protection_value_musd"] == pytest.approx(
+        study.loc[NO_SITE, "expected_cost_musd"] - study.loc["LNG-A", "expected_cost_musd"]
+    )
 
 
 # --- Planning for an average winter, and knowing the winter in advance ------------------------------

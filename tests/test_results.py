@@ -89,6 +89,17 @@ def _site_protection(value=0.8, lowest=0.985):
     )
 
 
+def _service_target(unprotected_met=True):
+    nothing = ("no site", "met", 101.2, 1.2, None, 0.98, 30_000.0, "2027-01", "")
+    if not unprotected_met:
+        nothing = ("no site", "ceiling_short", None, None, None, None, None, None, None)
+    return pd.DataFrame(
+        [nothing, ("LNG-A", "met", 100.2, 0.2, 1.0 if unprotected_met else None, 0.985, 29_000.0, "2027-01", "")],
+        columns=["asset_id", "status", "expected_cost_musd", "added_cost_musd", "protection_value_musd",
+                 "lowest_served_fraction", "nominated_mmcf", "peaking_months", "overhaul_months"],
+    )
+
+
 def _weather_information(mean_cost=104.0, foresight_cost=98.5):
     return pd.DataFrame(
         [
@@ -184,6 +195,7 @@ def _tables(**replaced):
         "art_plan_surge_outcomes": _surge_outcomes(),
         "art_capacity_surge_states": _surge_states(),
         "art_site_protection": _site_protection(),
+        "art_service_target": _service_target(),
         "art_weather_information": _weather_information(),
         "art_supply_plan": _supply_plan(),
         "art_maintenance_schedule": _schedule(),
@@ -767,6 +779,22 @@ def test_the_flood_section_names_the_site_most_worth_protecting_and_judges_it_ag
     assert "with it protected the worst case meets the 98% target" in text
     assert "| LNG-A | peaking | 0.80 | 98.5% | yes |" in text
     assert "| every site | | 1.00 | 99.0% | yes |" in text
+
+
+def test_the_flood_section_states_what_meeting_r2_costs_with_and_without_protection():
+    text = _flat(_render())
+
+    assert "#### What meeting R2 costs" in text
+    assert "what it takes off the cost of the unprotected row" in text
+    assert "| none | yes | 101.20 | +1.20 | | 98.0% | 30,000 | 2027-01 | |" in text
+    assert "| LNG-A | yes | 100.20 | +0.20 | 1.00 | 98.5% | 29,000 | 2027-01 | |" in text
+
+
+def test_an_unprotected_plan_that_cannot_meet_r2_is_shown_without_a_cost():
+    text = _flat(_render(_tables(art_service_target=_service_target(unprotected_met=False))))
+
+    assert "| none | no, capacity rules it out | | | | | | | |" in text
+    assert "protection's worth under it has no dollar figure" in text
 
 
 def test_a_protection_that_leaves_the_worst_case_short_of_the_target_says_so():
