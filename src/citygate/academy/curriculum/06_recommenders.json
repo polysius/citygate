@@ -13,7 +13,7 @@
           "title": "Retrieval then ranking",
           "teach": [
             "Recommending efficiency offers to customers happens in two stages. Retrieval cheaply narrows the whole catalogue to a few dozen plausible candidates per customer, using methods such as popularity, similar customers or matrix factorisation. Ranking then scores only those candidates with a richer model and orders them.",
-            "The split exists because the rich model is too costly to run on every pair. It also means the ranker can only reorder what retrieval hands it, so candidate recall, the share of true enrolments that appear among the candidates, caps the quality of the whole system."
+            "The split exists because the rich model is too costly to run on every pair. It also means the ranker can only reorder what retrieval hands it, so candidate recall, the share of a customer's later clicks and enrolments that appear among the candidates, caps the quality of the whole system."
           ],
           "exercises": [
             {
@@ -70,7 +70,7 @@
                 ],
                 [
                   "Candidate recall",
-                  "Share of true enrolments among the candidates"
+                  "Share of later clicks and enrolments among the candidates"
                 ],
                 [
                   "Popularity baseline",
@@ -124,7 +124,7 @@
           "title": "NDCG and time-split leakage",
           "teach": [
             "NDCG at k scores a ranked list. A relevant offer earns credit that shrinks with its position, by 1 over log2 of the rank plus one, and the total is divided by the best score the list could have had. A value of 1 means the relevant offers sit at the top.",
-            "Recommenders are tested the way forecasts are: train on earlier events and test on later ones. A random split lets the model learn a customer's future enrolments and then be scored on them."
+            "Recommenders are tested the way forecasts are: train on earlier events and test on later ones. A random split lets the model learn a customer's future clicks and enrolments and then be scored on them."
           ],
           "exercises": [
             {
@@ -235,7 +235,7 @@
               "lines": [
                 "Fit the retrievers on the training window",
                 "Tune the ranker on the validation window",
-                "Refit on training and validation together",
+                "Refit the retrievers on training and validation together",
                 "Score once on the test window"
               ]
             }
@@ -249,10 +249,13 @@
       "lessons": [
         {
           "id": "recommenders-ab",
-          "title": "A/B power",
+          "title": "A/B power and the holdout",
           "teach": [
             "Offline scores say how a recommender would have ranked past events. Only a live test shows whether showing the offer makes customers enrol. In an A/B test two groups of customers, the arms, get different treatments and their enrolment rates are compared.",
-            "Power is the chance that a test detects a real effect of the size you care about. The usual target is 0.8. A smaller effect needs far more customers: halving the effect roughly quadruples the sample. Decide the sample size before the test starts, because checking early and stopping on a good-looking result raises the false-positive rate."
+            "Power is the chance that a test detects a real effect of the size you care about. The usual target is 0.8. A smaller effect needs far more customers: halving the effect roughly quadruples the sample. Decide the sample size before the test starts, because checking early and stopping on a good-looking result raises the false-positive rate.",
+            "Some customers enrol in an efficiency program without ever being shown an offer. Their enrolments would happen anyway, and the savings are already in the demand history the forecast learned from. Only the enrolments that showing an offer causes lower the gas the supply plan needs to buy.",
+            "To measure that, the utility keeps a random one in five residential customers out of every offer, chosen by a hash of the customer id. Whatever the offered customers enrol in beyond the holdout's rate is what the offers caused. The twin divides those extra enrolments by the clicks offered customers made, so a customer's chance of an extra enrolment from an offer is the ranker's click probability times the extra enrolments per click.",
+            "The supply plan then shows each residential customer their top three offers once over the plan year. Their extra enrolments, scaled to the whole service area, save each offer's annual therms spread over the months by heating degree days. That reduction is subtracted from every weather scenario before the plan is solved."
           ],
           "exercises": [
             {
@@ -321,19 +324,6 @@
               "answer": 0
             },
             {
-              "id": "recommenders-ab-q5",
-              "prompt": "Finish the sentence.",
-              "explain": "That means a one in five chance of missing a real effect.",
-              "concepts": [
-                "ab-power"
-              ],
-              "type": "fill",
-              "code": "A common target for power is 0.8, or ___ percent.",
-              "accepted": [
-                "80"
-              ]
-            },
-            {
               "id": "recommenders-ab-q6",
               "prompt": "Enrolment is 10 percent against 12 percent, but each arm has only 50 customers and the difference is not significant. What can you conclude?",
               "explain": "Absence of evidence in a small test is not evidence of absence.",
@@ -351,46 +341,52 @@
               "answer": 3
             },
             {
-              "id": "recommenders-ab-q7",
-              "prompt": "Match each term to its meaning.",
-              "explain": "Together these fix the sample size.",
+              "id": "recommenders-holdout-q1",
+              "prompt": "The utility keeps one in five customers out of every offer. What is that group for?",
+              "explain": "The holdout shows what customers do on their own, so only the enrolments beyond it are credited to the offers.",
               "concepts": [
-                "ab-power",
-                "effect-size"
-              ],
-              "type": "match",
-              "pairs": [
-                [
-                  "Alpha",
-                  "The false-positive rate you will accept"
-                ],
-                [
-                  "Power",
-                  "The chance of detecting a real effect"
-                ],
-                [
-                  "Minimum detectable effect",
-                  "The smallest lift worth finding"
-                ],
-                [
-                  "Arm",
-                  "A group of customers getting one treatment"
-                ]
-              ]
-            },
-            {
-              "id": "recommenders-ab-q8",
-              "prompt": "Why is a good offline NDCG not enough to ship a recommender?",
-              "explain": "Offline ranking quality is a proxy for the outcome the utility cares about.",
-              "concepts": [
-                "ab-power"
+                "holdout",
+                "incremental-uptake"
               ],
               "type": "choice",
               "options": [
-                "Live tests are cheaper",
-                "Only a live test shows whether the recommendations cause enrolments",
-                "Offline data has no customers",
-                "NDCG is always wrong"
+                "To save the cost of sending offers",
+                "To measure the enrolments that would happen without an offer",
+                "To train the ranker on fresh customers",
+                "To test the offers on the least likely customers"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "recommenders-holdout-q2",
+              "prompt": "Offered customers enrol at 5 percent a year and the holdout at 2 percent. How many points of that 5 percent should lower the demand the supply plan buys for?",
+              "explain": "The 2 percent would enrol without an offer, and their savings are already in the demand history.",
+              "concepts": [
+                "holdout",
+                "incremental-uptake"
+              ],
+              "type": "choice",
+              "options": [
+                "5",
+                "3",
+                "2",
+                "7"
+              ],
+              "answer": 1
+            },
+            {
+              "id": "recommenders-holdout-q3",
+              "prompt": "Why does subtracting every enrolment from the forecast overstate the saving?",
+              "explain": "The forecast learned from demand that already includes the unprompted enrolments, so they would be taken off twice.",
+              "concepts": [
+                "incremental-uptake"
+              ],
+              "type": "choice",
+              "options": [
+                "Enrolments are counted in therms, not MMcf",
+                "Unprompted enrolments are already in the demand history, so they would be subtracted twice",
+                "Commercial customers enrol more often",
+                "The holdout enrols more than the offered customers"
               ],
               "answer": 1
             }

@@ -117,8 +117,9 @@ MARTS: list[Mart] = [
     ),
     Mart(
         "metric_offer_funnel", ("offer_id", "category", "views", "clicks", "enrolls", "enroll_rate"),
-        "Per efficiency offer, how many customers viewed, clicked and enrolled. enroll_rate is enrolls"
-        " divided by views, null for an offer nobody viewed.",
+        "Per efficiency offer, how many view, click and enrol events it had. enrolls counts every enrolment,"
+        " including customers who enrolled without being shown the offer. enroll_rate counts only the"
+        " enrolments of customers who viewed the offer, divided by views, null for an offer nobody viewed.",
     ),
     Mart(
         "metric_customer_segments", ("segment", "heating_system", "customers", "avg_annual_therms"),
@@ -153,13 +154,19 @@ MART_SPECS: tuple[MartSpec, ...] = (
     MartSpec(
         "metric_offer_funnel", ("dim_offer", "fct_interactions"),
         """
-        SELECT offer_id, category, views, clicks, enrolls, enrolls::DOUBLE / NULLIF(views, 0) AS enroll_rate
+        SELECT offer_id, category, views, clicks, enrolls, enrolls_after_view::DOUBLE / NULLIF(views, 0) AS enroll_rate
         FROM (
             SELECT o.offer_id, o.category,
                    count(*) FILTER (WHERE i.event = 'view') AS views,
                    count(*) FILTER (WHERE i.event = 'click') AS clicks,
-                   count(*) FILTER (WHERE i.event = 'enroll') AS enrolls
-            FROM dim_offer o LEFT JOIN fct_interactions i USING (offer_id)
+                   count(*) FILTER (WHERE i.event = 'enroll') AS enrolls,
+                   count(*) FILTER (WHERE i.event = 'enroll' AND i.viewed) AS enrolls_after_view
+            FROM dim_offer o
+            LEFT JOIN (
+                -- Customers kept out of offers still enrol on their own; a funnel rate counts only the shown.
+                SELECT *, bool_or(event = 'view') OVER (PARTITION BY customer_id, offer_id) AS viewed
+                FROM fct_interactions
+            ) i USING (offer_id)
             GROUP BY o.offer_id, o.category
         )
         ORDER BY offer_id
