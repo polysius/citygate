@@ -80,15 +80,37 @@ def overhaul_jobs(capacity: Capacity, contracted_pipeline_mmcf: float) -> tuple[
     )
 
 
-def _overhaul_job(job, capacity: Capacity, plan_days: _PlanDays, contracted_pipeline_mmcf: float) -> OverhaulJob:
-    still_up = 1 - _down_share_by_month(capacity, job.asset_id)
+def overhaul_over_days(
+    capacity: Capacity, contracted_pipeline_mmcf: float, asset_id: str, share: float, first_day: int, duration: int
+) -> Overhaul:
+    """Work on ``asset_id`` for ``duration`` days from ``first_day``, priced as the plan prices its own choices."""
+    plan_days = _PlanDays(capacity.months)
+    work_days = plan_days.from_day(first_day, duration)
+    lost_mmcf = _lost_to_work(capacity, contracted_pipeline_mmcf, asset_id, share, plan_days, work_days)
+    return Overhaul(asset_id, plan_days.month_of(first_day), lost_mmcf)
 
+
+def _lost_to_work(
+    capacity: Capacity,
+    contracted_pipeline_mmcf: float,
+    asset_id: str,
+    share: float,
+    plan_days: _PlanDays,
+    work_days: np.ndarray,
+) -> np.ndarray:
+    """The pipeline volume each month loses to ``work_days``, on a unit that may already be down in it."""
+    still_up = 1 - _down_share_by_month(capacity, asset_id)
+    return contracted_pipeline_mmcf * share * np.minimum(work_days / plan_days.lengths, still_up)
+
+
+def _overhaul_job(job, capacity: Capacity, plan_days: _PlanDays, contracted_pipeline_mmcf: float) -> OverhaulJob:
     usual_month = plan_days.month_of(job.rule_start_day)
     usual_days = plan_days.from_day(job.rule_start_day, job.duration_days)
 
     def overhaul(start_month: int, work_days: np.ndarray) -> Overhaul:
-        down_share = np.minimum(work_days / plan_days.lengths, still_up)
-        lost_mmcf = contracted_pipeline_mmcf * job.share * down_share
+        lost_mmcf = _lost_to_work(
+            capacity, contracted_pipeline_mmcf, job.asset_id, job.share, plan_days, work_days
+        )
         return Overhaul(job.asset_id, start_month, lost_mmcf, np.array_equal(work_days, usual_days))
 
     usual = overhaul(usual_month, usual_days)
