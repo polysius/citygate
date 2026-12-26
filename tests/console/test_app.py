@@ -9,7 +9,7 @@ from textual.widgets import DataTable, Input, OptionList, RichLog, Static, Tabbe
 from citygate.console.app import CitygateConsole
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
-from tests.console.small_run import NEW, OLD, set_weather_year_count
+from tests.console.small_run import NEW, OLD, set_weather_trend, set_weather_year_count
 
 SIZE = (150, 60)
 
@@ -98,6 +98,15 @@ async def test_plan_tab_adds_the_30_year_figures_only_for_a_run_on_another_windo
     async with app.run_test(size=SIZE):
         assert [row[7:] for row in _cells(app, "#strategies")] == [["21.0", "96.0%"], ["25.0", "94.0%"]]
         assert "latest 15 weather years" in _text(app, "#reference-note")
+
+
+@pilot_test
+async def test_plan_tab_adds_the_30_year_figures_for_a_run_on_trended_weather_years(small_settings):
+    set_weather_trend(small_settings, NEW)
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert [row[7:] for row in _cells(app, "#strategies")] == [["21.0", "96.0%"], ["25.0", "94.0%"]]
+        assert "moved along the warming trend" in _text(app, "#reference-note")
 
 
 @pilot_test

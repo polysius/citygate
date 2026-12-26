@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from citygate.core.contracts import Forecast, ScenarioSet
+from citygate.core.memo import cache_by_content
 from citygate.core.plan import as_of, plan_year
 from citygate.decision.planning import HOLDOUT_FOLDS
 from citygate.forecast.scenarios import (
@@ -16,6 +17,7 @@ from citygate.forecast.train import build_forecast
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
 
 SERIES_ID = "sendout_total_mmcf"
+_build_forecast = cache_by_content(build_forecast)
 
 
 def _read_inputs(ctx):
@@ -29,7 +31,7 @@ def _read_inputs(ctx):
 def _train(ctx) -> None:
     ctx.input("lakehouse")
     by_sector, weather = _read_inputs(ctx)
-    result = build_forecast(total_sendout(by_sector), weather["hdd65"])
+    result = _build_forecast(total_sendout(by_sector), weather["hdd65"])
     ctx.set("forecast", Forecast(
         series_id=SERIES_ID, champion=result.champion, points=result.points,
         backtest=result.backtest, drift_psi=result.drift_psi,
@@ -54,19 +56,22 @@ def _scenarios(ctx) -> None:
     months = plan_year(ctx.run.warehouse)
     model_name = select_weather_model(by_sector, weather["hdd65"], months[0], weather_candidates(forecast.backtest))
     temperature_shift_f = float(ctx.input("temperature_shift_f"))
+    trend_weather_years = bool(ctx.input("trend_weather_years"))
 
-    def replay(count: int, reference: ScenarioSet | None = None) -> ScenarioSet:
+    def replay(count: int, trended: bool, reference: ScenarioSet | None = None) -> ScenarioSet:
         demand = build_demand_scenarios(
             by_sector, weather, months, model_name, weather_year_count=count,
-            temperature_shift_f=temperature_shift_f,
+            temperature_shift_f=temperature_shift_f, trend_weather_years=trended,
         )
         return ScenarioSet(
             months=months, weather_years=demand.weather_years, residential_mmcf=demand.residential_mmcf,
-            commercial_mmcf=demand.commercial_mmcf, reference=reference,
+            commercial_mmcf=demand.commercial_mmcf, trend_f_per_year=demand.trend_f_per_year, reference=reference,
         )
 
-    reference = None if weather_year_count == DEFAULT_WEATHER_YEARS else replay(DEFAULT_WEATHER_YEARS)
-    ctx.set("scenarios", replay(weather_year_count, reference))
+    # Plans that replay other weather than the default are compared with it on the default's: untrended.
+    replays_default = weather_year_count == DEFAULT_WEATHER_YEARS and not trend_weather_years
+    reference = None if replays_default else replay(DEFAULT_WEATHER_YEARS, trended=False)
+    ctx.set("scenarios", replay(weather_year_count, trend_weather_years, reference))
 
 
 def register(registry: NodeRegistry) -> None:
@@ -86,6 +91,7 @@ def register(registry: NodeRegistry) -> None:
             exec_in(), pin("forecast", "Forecast"), pin("lakehouse", "LakehouseBuild"),
             pin("temperature_shift_f", "float", 0.0, "degrees F added to every weather year; negative is colder"),
             pin("weather_year_count", "int", DEFAULT_WEATHER_YEARS, "recent complete weather years to replay"),
+            pin("trend_weather_years", "bool", False, "move the weather years along their warming trend"),
         ),
         outputs=(exec_out(), pin("scenarios", "ScenarioSet")),
         run=_scenarios,

@@ -108,7 +108,7 @@ def build_capacity(
     _require_known_assets(assets, health.frame, findings.frame, flood.frame, *(s.frame for s in flood.surge_states))
     calendar = _Calendar(months)
     repair_outages = _inspection_outages(findings.frame)
-    overhaul_starts = _usual_overhaul_starts(health, calendar)
+    overhaul_starts = usual_overhaul_starts(health, months)
     overdue_overhauls = _fixed_overhaul_outages(overhaul_starts)
     alerted = set(health.frame.loc[health.frame["is_alert"].astype(bool), "asset_id"])
 
@@ -254,16 +254,25 @@ def _finding_outage(predicted_class: str, confidence: float) -> Outage:
     return Outage(REASON_INSPECTION_PREFIX + predicted_class, 0, REPAIR_DAYS[predicted_class])
 
 
-def _usual_overhaul_starts(health: AssetHealth, calendar: _Calendar) -> dict[str, int]:
-    """The day the planner's rule starts each overhaul, for the units predicted to fail inside the plan year."""
-    starts: dict[str, int] = {}
+def end_of_life_days(health: AssetHealth, months: tuple[date, ...]) -> dict[str, int]:
+    """The day of the plan year on which each unit's life ends, for the units that end inside the year."""
+    calendar = _Calendar(months)
+    days: dict[str, int] = {}
     for unit in health.frame.itertuples():
-        # A turbine predicted to be at its end of life already counts as failing on the first day.
+        # A turbine at its end of life already counts as failing on the first day.
         days_left = max(round(unit.predicted_rul_cycles * DAYS_PER_CYCLE), 1)
         end_of_life = calendar.day_of(health.as_of) + days_left
         if 0 <= end_of_life < calendar.n_days:
-            starts[unit.asset_id] = max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # overdue work starts at once
-    return starts
+            days[unit.asset_id] = end_of_life
+    return days
+
+
+def usual_overhaul_starts(health: AssetHealth, months: tuple[date, ...]) -> dict[str, int]:
+    """The day the planner's rule starts each overhaul, for the units predicted to fail inside the plan year."""
+    return {
+        asset_id: max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # overdue work starts at once
+        for asset_id, end_of_life in end_of_life_days(health, months).items()
+    }
 
 
 def _fixed_overhaul_outages(starts: dict[str, int]) -> dict[str, list[Outage]]:

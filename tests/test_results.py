@@ -38,6 +38,7 @@ def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
         "nomination_mmcf": [nomination] * 12,
         "peaking_active": [month in peaking_months for month in range(12)],
         "mean_demand_mmcf": [900.0] * 12,
+        "pipeline_cap_mmcf": [3000.0] * 12,
         "nomination_without_flood_mmcf": [nomination] * 12,
         "peaking_active_without_flood": [month in peaking_months for month in range(12)],
     })
@@ -88,6 +89,18 @@ def _site_protection(value=0.8, lowest=0.985):
     )
 
 
+def _weather_information(mean_cost=104.0, foresight_cost=98.5):
+    return pd.DataFrame(
+        [
+            ("optimised", 100.0, 0.99, 30_000.0, "2027-01, 2027-02", ""),
+            ("mean_weather", mean_cost, 0.9, 29_000.0, "2027-01", ""),
+            ("perfect_weather_foresight", foresight_cost, None, None, None, None),
+        ],
+        columns=["plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
+                 "overhaul_months"],
+    )
+
+
 def _capacity(january_peaking=1.0):
     peaking = [1.0] * 12
     peaking[JANUARY] = january_peaking
@@ -98,10 +111,11 @@ def _derates(rows=()):
     return pd.DataFrame(list(rows), columns=["asset_id", "resource", "month", "lost_fraction", "reason"])
 
 
-def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None):
+def _backtest(count=2, scenario=105.0, actual_weather=100.4, replayed=None, trended=False):
     """Past plan months that all turned out at 100 MMcf."""
     return pd.DataFrame({
         "weather_year_count": count,
+        "trended": trended,
         "plan_start": date(2025, 9, 1),
         "month": MONTHS,
         "replayed_years": count if replayed is None else replayed,
@@ -120,6 +134,20 @@ def _scenarios(shift=0.0, weather_years=(2014, 2015)):
     })
 
 
+def _model_value(default_added=0.0):
+    return pd.DataFrame(
+        [
+            ("inspection", "handcrafted", 100.0 + default_added, default_added, 0.98),
+            ("inspection", "colour_histogram", 100.25, 0.25, 0.97999),
+            ("turbine", "gradient_boosting", 100.0, -0.000001, 0.98),
+            ("turbine", "linear_regression", 110.42, 10.42, 0.91),
+            ("inspection", "truth", 100.0, 0.0, 0.98),
+            ("turbine", "truth", 100.0, 0.0, 0.98),
+        ],
+        columns=["kind", "model", "expected_cost_musd", "added_cost_musd", "lowest_served_fraction"],
+    )
+
+
 def _tables(**replaced):
     tables = {
         "art_plan_strategies": _strategies(),
@@ -127,6 +155,7 @@ def _tables(**replaced):
         "art_plan_surge_outcomes": _surge_outcomes(),
         "art_capacity_surge_states": _surge_states(),
         "art_site_protection": _site_protection(),
+        "art_weather_information": _weather_information(),
         "art_supply_plan": _supply_plan(),
         "art_maintenance_schedule": _schedule(),
         "art_capacity": _capacity(),
@@ -149,7 +178,7 @@ def _tables(**replaced):
         "art_forecast_points": pd.DataFrame({"model": ["hdd_regression"] * 3}),
         "art_asset_health": pd.DataFrame({"asset_id": ["CS-C-4", "CS-N-1"], "is_alert": [True, False]}),
         "art_asset_health_metrics": pd.DataFrame(
-            {"model": ["gradient_boosting"], "rmse": [9.23], "nasa_score": [294.2]}
+            {"model": ["linear_regression", "gradient_boosting"], "rmse": [11.53, 9.23], "nasa_score": [410.0, 294.2]}
         ),
         "art_inspection_metrics": pd.DataFrame({
             "embedder": ["handcrafted", "colour_histogram"], "recall_at_1": [0.975, 0.613], "mean_ap": [0.59, 0.33],
@@ -163,6 +192,7 @@ def _tables(**replaced):
             "customer_id": ["C00001", "C00002"], "offer_id": "O0001", "rank": 1, "enroll_probability": [0.012, 0.012],
         }),
         "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
+        "eval_model_value": _model_value(),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -194,6 +224,17 @@ def _render(baseline=None, what_ifs=()):
 
 def _flat(text):
     return " ".join(text.split())
+
+
+def test_the_average_winter_plan_and_perfect_foresight_are_reported_on_the_fitted_years():
+    text = _flat(_render())
+
+    assert "| Plan for an average winter | 104.0 | 90.0% |" in text
+    assert "| Perfect weather foresight | 98.5 | cost only |" in text
+    assert "The optimised plan is expected to cost $4.0M (3.8%) less than it" in text
+    assert "would save $1.5M a year" in text
+    assert "contracts peaking in 1 months against 2" not in text
+    assert "contracts peaking in 1 month against 2" in text
 
 
 def test_the_supply_plan_table_has_in_sample_and_held_out_costs_for_every_strategy():
@@ -368,6 +409,34 @@ def test_the_inspection_section_counts_the_findings_the_truth_contradicts():
     assert "| Colour histogram (baseline) | 0.613 | 0.330 |" in text
 
 
+def test_the_turbine_section_costs_each_model_on_true_capacity():
+    text = _flat(_render())
+
+    assert "| Gradient boosting | 9.23 | 100.00 | +0.00 | 98.0% |" in text
+    assert "| Linear regression | 11.53 | 110.42 | +10.42 | 91.0% |" in text
+    assert "| The truth | | 100.00 | +0.00 | 98.0% |" in text
+    assert "is +$0.00M for Gradient boosting and +$10.42M for Linear regression." in text
+    assert "a unit that reaches its true end of life first is out from then" in text
+
+
+def test_the_inspection_section_says_plainly_that_a_faultless_default_adds_no_cost():
+    all_correct = pd.DataFrame({"image_id": ["p1", "p2", "p3"], "true_class": ["clean", "crack", "clean"]})
+    text = _flat(_render(_tables(eval_inspection_truth=all_correct)))
+
+    assert "matches the truth on all 3 asset photos, so its added cost is zero, against +$0.25M for" in text
+    assert "in September 2026, when the run's plan nominates 1,000 of the 3,000 MMcf" in text
+    assert "| Handcrafted (default) | 0.975 | 100.00 | +0.00 | 98.0% |" in text
+    # A served fraction just short of the target does not print as the target.
+    assert "| Colour histogram (baseline) | 0.613 | 100.25 | +0.25 | 97.999% |" in text
+
+
+def test_a_default_embedder_with_errors_is_reported_with_its_added_cost():
+    text = _flat(_render(_tables(eval_model_value=_model_value(default_added=1.5))))
+
+    assert "so its added cost is zero" not in text
+    assert "+$1.50M for Handcrafted (default)" in text
+
+
 @pytest.mark.parametrize(
     ("probability", "comparison"), [(0.012, "is 20% below it"), (0.018, "is 20% above it"), (0.015, "matches it")]
 )
@@ -530,6 +599,44 @@ def test_a_shorter_window_is_compared_with_the_baseline_on_the_same_years_first(
     assert "| `weather_year_count=1` | 100.3 | +0.3 |" in text
 
 
+def _trended_run(trend_f_per_year=0.05):
+    return _tables(
+        art_plan_strategies=_strategies(optimised=(97.0, 99.5), reference=(100.8, 0.89)),
+        art_demand_scenarios=_scenarios(shift=-2.0).assign(trend_f_per_year=trend_f_per_year),
+    )
+
+
+def _render_trended(trend_f_per_year=0.05):
+    backtest = pd.concat([_backtest(count=2), _backtest(count=2, scenario=101.0, trended=True)])
+    what_ifs = [("trend_weather_years=True", _trended_run(trend_f_per_year))]
+    return _render(_tables(eval_scenario_backtest=backtest), what_ifs)
+
+
+def test_a_trended_run_joins_the_weather_window_tables():
+    text = _render_trended()
+
+    assert "| 2, trended | 100.8 | 89.0% |" in text
+    assert "| 2, trended | 99.5 | 91.0% | +1.0% |" in text
+    assert "which favours the baseline over a trended plan." in _flat(text)
+    assert "takes the scenario mean against actual months from +5.0% to +1.0% with 2 years." in _flat(text)
+
+
+@pytest.mark.parametrize(("trend", "wording"), [(0.05, "rises 0.50 F a decade"), (-0.02, "falls 0.20 F a decade")])
+def test_the_scenario_bias_sentences_add_the_trended_rebuilds_and_the_trend_per_decade(trend, wording):
+    text = _flat(_render_trended(trend))
+
+    assert "trend fitted to the weather years before that plan year, the mean ran 1.0% above" in text
+    assert wording in text
+    assert "rest on 1 rebuilt plan years, which limits how far they can be trusted." in text
+
+
+def test_nothing_is_said_about_a_trend_when_no_run_used_one():
+    text = _flat(_render(what_ifs=[("uptake_scale=0", _tables())]))
+
+    assert "trended" not in text.split("## What-if runs")[0]
+    assert "trended plan" not in text
+
+
 def test_no_weather_window_section_when_no_run_changed_the_window():
     assert "### The weather window" not in _render(what_ifs=[("uptake_scale=0", _tables())])
 
@@ -558,13 +665,14 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
 
     monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
+    monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)
 
     assert seen == [
         (7, {}), (7, {"storm_surge_m": "3"}), (7, {"uptake_scale": "0"}), (7, {"temperature_shift_f": "-3"}),
-        (7, {"weather_year_count": "15"}),
+        (7, {"weather_year_count": "15"}), (7, {"trend_weather_years": "True"}),
     ]
     assert (tmp_path / "data" / "real" / "gas.csv").exists()
     text = out.read_text(encoding="utf-8")

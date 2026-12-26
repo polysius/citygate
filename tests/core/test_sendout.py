@@ -4,9 +4,12 @@ from citygate.world.sendout import disaggregate
 
 
 def test_every_derived_month_sums_back_to_the_published_total(real_gold_frames):
-    sendout = real_gold_frames["fct_sendout_daily"]
+    # assign, not item assignment: the frames are shared by the whole session, and an added column would show up
+    # in every warehouse later tests build from them.
+    sendout = real_gold_frames["fct_sendout_daily"].assign(
+        month=lambda f: pd.to_datetime(f["date"]).dt.to_period("M").dt.to_timestamp()
+    )
     gas = real_gold_frames["fct_gas_monthly"].assign(month=lambda f: pd.to_datetime(f["month"])).set_index("month")
-    sendout["month"] = pd.to_datetime(sendout["date"]).dt.to_period("M").dt.to_timestamp()
     sums = sendout.groupby(["month", "sector"])["mmcf"].sum().unstack()
     for sector in ("residential", "commercial"):
         published = gas.loc[sums.index, f"{sector}_mmcf"]

@@ -6,6 +6,7 @@ the wrong run sees the wrong number. Every ``art_*`` table the front ends read c
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 
@@ -301,10 +302,17 @@ def _site_protection(keys: dict[str, str]) -> pd.DataFrame:
 
 def set_weather_year_count(settings: Settings, run_id: str, count: int) -> None:
     """Record the run as fitted to another window, as ``--set weather_year_count`` stores it."""
+    _set_variables(settings, run_id, {"weather_year_count": str(count)})
+
+
+def set_weather_trend(settings: Settings, run_id: str) -> None:
+    """Record the run as fitted to trended weather years, as ``--set trend_weather_years=True`` stores it."""
+    _set_variables(settings, run_id, {"trend_weather_years": "True"})
+
+
+def _set_variables(settings: Settings, run_id: str, variables: dict[str, str]) -> None:
     with Warehouse(settings.warehouse_path) as warehouse:
-        warehouse.execute(
-            "UPDATE runs SET variables_json = ? WHERE run_id = ?", [f'{{"weather_year_count": "{count}"}}', run_id]
-        )
+        warehouse.execute("UPDATE runs SET variables_json = ? WHERE run_id = ?", [json.dumps(variables), run_id])
 
 
 def _write_library(settings: Settings) -> pd.DataFrame:

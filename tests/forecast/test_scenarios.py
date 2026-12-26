@@ -15,6 +15,7 @@ from citygate.forecast.scenarios import (
     historical_date,
     plan_days,
     select_weather_model,
+    temperature_trend,
     weather_candidates,
 )
 from citygate.forecast.train import build_forecast
@@ -154,3 +155,77 @@ def test_model_selection_never_reads_send_out_from_the_plan_year(by_sector, weat
     assert select_weather_model(by_sector, weather["hdd65"], PLAN_2024, both) == select_weather_model(
         sabotaged, weather["hdd65"], PLAN_2024, both
     )
+
+
+WARMING_F_PER_YEAR = 0.1
+PLAN_2025 = date(2025, 9, 1)
+
+
+@pytest.fixture(scope="module")
+def warming_record():
+    """A made-up record: the same seasons every weather year, each a tenth of a degree warmer than the last."""
+    days = pd.date_range("2000-09-01", "2025-08-31", freq="D")
+    weather_year = days.year - (days.month < PLAN_2025.month)
+    # The season goes by month and day, so a leap year has the same temperatures as any other.
+    day_in_year = pd.to_datetime({"year": 2001, "month": days.month, "day": np.where(
+        (days.month == 2) & (days.day == 29), 28, days.day
+    )}).dt.dayofyear.to_numpy()
+    seasonal = 50 - 20 * np.cos(2 * np.pi * (day_in_year - 15) / 365)
+    tavg = seasonal + WARMING_F_PER_YEAR * (weather_year - 2000)
+    weather = pd.DataFrame({"tavg_f": tavg, "hdd65": np.clip(65 - tavg, 0, None)}, index=days)
+    by_sector = pd.DataFrame({"residential": 100 + 10 * weather["hdd65"], "commercial": 50 + 5 * weather["hdd65"]})
+    return by_sector, weather
+
+
+def _warming_scenarios(warming_record, **knobs):
+    by_sector, weather = warming_record
+    return build_demand_scenarios(by_sector, weather, plan_months(PLAN_2025), "hdd_regression", **knobs)
+
+
+def test_the_temperature_trend_of_a_warming_record_is_its_warming_rate(warming_record):
+    _, weather = warming_record
+
+    trend = temperature_trend(weather["tavg_f"], PLAN_2025)
+
+    assert trend == pytest.approx(WARMING_F_PER_YEAR, abs=0.005)  # leap days move a yearly mean a little
+
+
+def test_the_temperature_trend_reads_nothing_from_the_plan_year_or_later(warming_record):
+    _, weather = warming_record
+    heatwave = weather["tavg_f"].copy()
+    heatwave[heatwave.index >= "2015-09-01"] += 30
+
+    assert temperature_trend(heatwave, date(2015, 9, 1)) == temperature_trend(weather["tavg_f"], date(2015, 9, 1))
+
+
+def test_weather_years_are_replayed_as_recorded_unless_asked_to_trend(warming_record):
+    by_default = _warming_scenarios(warming_record)
+    switched_off = _warming_scenarios(warming_record, trend_weather_years=False)
+
+    assert by_default.trend_f_per_year is None
+    np.testing.assert_array_equal(by_default.residential_mmcf, switched_off.residential_mmcf)
+
+
+def test_trending_moves_every_weather_year_to_the_plan_years_climate(warming_record):
+    recorded = _warming_scenarios(warming_record)
+    trended = _warming_scenarios(warming_record, trend_weather_years=True)
+    annual = trended.residential_mmcf.sum(axis=1)
+
+    assert trended.trend_f_per_year == pytest.approx(WARMING_F_PER_YEAR, abs=0.005)
+    assert annual.max() / annual.min() - 1 < 0.001  # every year of this record differs only by its warming
+    assert (annual < recorded.residential_mmcf.sum(axis=1)).all()
+
+
+def test_the_latest_weather_year_moves_by_one_year_of_trend(warming_record):
+    """The move is the trend times the years to the plan year, and the latest complete year is one before it."""
+    trended = _warming_scenarios(warming_record, trend_weather_years=True)
+    shifted = _warming_scenarios(warming_record, temperature_shift_f=trended.trend_f_per_year)
+
+    np.testing.assert_allclose(trended.residential_mmcf[-1], shifted.residential_mmcf[-1])
+
+
+def test_trending_composes_with_the_temperature_shift(warming_record):
+    trended = _warming_scenarios(warming_record, trend_weather_years=True)
+    both = _warming_scenarios(warming_record, trend_weather_years=True, temperature_shift_f=-3.0)
+
+    assert (both.residential_mmcf.sum(axis=1) > trended.residential_mmcf.sum(axis=1)).all()

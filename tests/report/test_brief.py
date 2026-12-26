@@ -135,6 +135,15 @@ def test_every_strategy_figure_is_recomputed_from_its_weather_year_outcomes(rend
     assert all("art_plan_strategy_outcomes" in sql for sql in figures["sql"])
 
 
+def test_the_cost_of_planning_for_an_average_winter_is_cited_from_the_stored_table(rendered):
+    page, claims, _ = rendered
+    claim = claims[claims["text"].str.startswith("Extra expected cost of planning for an average winter")]
+
+    assert float(claim["expected_value"].iloc[0]) == pytest.approx(4.25)
+    assert "art_weather_information" in claim["sql"].iloc[0]
+    assert "a year more than the optimised plan" in " ".join(page.split())
+
+
 def test_every_saving_is_recomputed_from_both_strategies_weather_years(rendered):
     _, claims, _ = rendered
     savings = claims[claims["text"].str.startswith("Saving ")]

@@ -79,11 +79,13 @@ def train_health(history: pd.DataFrame, seed: int) -> TrainedHealth:
     return TrainedHealth(normaliser, sensors, rul_models, detector, threshold, metrics)
 
 
-def predict_health(trained: TrainedHealth, current: pd.DataFrame) -> pd.DataFrame:
+def predict_health(
+    trained: TrainedHealth, current: pd.DataFrame, rul_model: str = GRADIENT_BOOSTING
+) -> pd.DataFrame:
     """Predicted remaining life, anomaly score and alert flag for each unit of ``current``."""
     normalised = trained.normaliser.transform(current)
     windows, units = make_last_windows(normalised, trained.sensors, WINDOW_LENGTH)
-    predicted = _predict_rul(trained.rul_models[GRADIENT_BOOSTING], windows)
+    predicted = _predict_rul(trained.rul_models[rul_model], windows)
     scores = trained.detector.score(windows)
     return pd.DataFrame({
         "asset_id": units,

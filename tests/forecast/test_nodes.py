@@ -131,3 +131,18 @@ def test_a_weather_window_with_fewer_years_than_held_out_folds_is_refused(
 ):
     with pytest.raises(ValueError, match="weather_year_count must be at least 10"):
         _run_scenarios(trained, nodes, lakehouse, real_gold_frames, tmp_path, weather_year_count=HOLDOUT_FOLDS - 1)
+
+
+def test_trended_weather_years_are_compared_with_the_default_window_as_recorded(
+    scenario_runs, trained, nodes, lakehouse, real_gold_frames, tmp_path
+):
+    trended = _run_scenarios(trained, nodes, lakehouse, real_gold_frames, tmp_path, trend_weather_years=True)
+    recorded = scenario_runs["base"]
+
+    assert recorded.trend_f_per_year is None
+    assert recorded.tables()["art_demand_scenarios"]["trend_f_per_year"].isna().all()
+    assert trended.trend_f_per_year > 0
+    assert trended.weather_years == recorded.weather_years
+    assert trended.total_mmcf.mean() < recorded.total_mmcf.mean()
+    assert trended.reference.trend_f_per_year is None
+    np.testing.assert_allclose(trended.reference.total_mmcf, recorded.total_mmcf)

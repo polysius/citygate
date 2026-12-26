@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
+
+import pandas as pd
+
 from citygate.core.contracts import MONTHS_PER_PLAN, FloodImpact, SurgeFlood
 from citygate.core.plan import plan_year
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
@@ -17,22 +21,27 @@ def _run_flood(ctx) -> None:
         raise ValueError(f"storm_month_index must be 0 to {MONTHS_PER_PLAN - 1}, got {month_index}")
     assets = warehouse.query("SELECT asset_id, x_km, y_km, elevation_m FROM dim_asset")
     month = plan_year(warehouse)[month_index]
+    ctx.set("flood", flood_impact(assets, month, surge_m, float(ctx.input("flood_risk_scale"))))
+
+
+def flood_impact(assets: pd.DataFrame, month: date, surge_m: float, flood_risk_scale: float) -> FloodImpact:
+    """The flooding of a storm in ``month``: certain with a ``surge_m`` above 0, else the weighted surges."""
     frame = flood_depths(assets, surge_m)
     if surge_m > 0.0:
         states = (SurgeFlood(surge_m, 1.0, frame),)
     else:
-        probabilities = surge_state_probabilities(float(ctx.input("flood_risk_scale")))
+        probabilities = surge_state_probabilities(flood_risk_scale)
         states = tuple(
             SurgeFlood(surge, probability, flood_depths(assets, surge))
             for surge, probability in probabilities.items()
         )
-    ctx.set("flood", FloodImpact(
+    return FloodImpact(
         surge_m=surge_m,
         storm_month=month if surge_m > 0.0 else None,
         frame=frame,
         risk_month=month,
         surge_states=states,
-    ))
+    )
 
 
 def register(registry: NodeRegistry) -> None:

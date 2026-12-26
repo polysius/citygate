@@ -12,7 +12,7 @@ from citygate.core.contracts import Forecast, LakehouseBuild
 from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
-from citygate.forecast.nodes import register
+from citygate.forecast.nodes import _build_forecast, register
 from citygate.forecast.series import sendout_by_sector, total_sendout, weather_daily
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
@@ -62,6 +62,7 @@ def trained(real_gold_frames, nodes, lakehouse, tmp_path_factory) -> TrainedFore
         settings = Settings(data_dir=tmp_path_factory.mktemp("forecast"))
         run = RunContext(settings, warehouse, run_id="train", graph_name="test")
         run.start()
+        _build_forecast.cache_clear()  # so the time budget measures a real fit, not an earlier test's result
         started = time.perf_counter()
         outputs = run_node(nodes.find("forecast.train"), run, inputs={"lakehouse": lakehouse})
         return TrainedForecast(outputs["forecast"], time.perf_counter() - started)

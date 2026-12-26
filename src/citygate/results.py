@@ -18,25 +18,34 @@ from pathlib import Path
 import pandas as pd
 
 from citygate.agent.benchmark import load_questions
+from citygate.assets.capacity import OVERHAUL_DAYS, REPAIR_DAYS
 from citygate.assets.health import FALSE_ALARM_RATE
 from citygate.core.contracts import EVERY_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
 from citygate.decision.planning import (
+    MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_FIXED_MAINTENANCE,
     OUT_OF_SAMPLE_SUFFIX,
+    PERFECT_WEATHER,
     RULE_OF_THUMB,
     MovedCommitments,
     commitments_moved_by_flood,
     sites_by_value,
 )
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
-from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backtest, scenario_bias
+from citygate.forecast.scenario_backtest import (
+    ScenarioBias,
+    past_plan_starts,
+    scenario_backtest,
+    scenario_bias,
+)
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
 from citygate.graph import GraphRunError
+from citygate.model_value import INSPECTION, TRUTH, TURBINE, value_models
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
@@ -56,6 +65,7 @@ RUN_TABLES = (
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
     "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
     "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states", "art_site_protection",
+    "art_weather_information",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -70,12 +80,18 @@ WHAT_IFS: tuple[dict[str, str], ...] = (
     # Half the default window: it takes about a quarter off the scenarios' warm bias. Ten years takes off
     # more, but then the plan holds only one weather year per held-out fold.
     {"weather_year_count": "15"},
+    {"trend_weather_years": "True"},
 )
 
 STRATEGY_LABELS = {
     OPTIMISED: "Optimised plan",
     OPTIMISED_FIXED_MAINTENANCE: "Optimised plan, usual overhaul dates",
     RULE_OF_THUMB: "Rule of thumb",
+}
+WEATHER_PLAN_LABELS = {
+    OPTIMISED: "Optimised plan",
+    MEAN_WEATHER: "Plan for an average winter",
+    PERFECT_WEATHER: "Perfect weather foresight",
 }
 MODEL_LABELS = {
     "seasonal_naive": "Seasonal naive",
@@ -92,6 +108,7 @@ MODEL_LABELS = {
     "item_item_cf": "Item-item CF",
     "als": "ALS",
     "two_stage_ranker": "Two-stage ranker",
+    TRUTH: "The truth",
 }
 REPORTED_HORIZON_DAYS = 7
 # Differences smaller than these are solver noise, not a change in the plan.
@@ -105,7 +122,7 @@ TEMPLATE = """# Results
 
 <!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
 
-`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and four
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and five
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
 real data or on the seeded synthetic world. The numbers the source projects published are in
 [docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
@@ -133,6 +150,10 @@ Fitted years are the weather years the plan was chosen on. That favours the opti
 held-out columns are the fair test: each weather year is costed under commitments made without it.
 {saving_sentence} {peaking_sentence}
 
+### Planning for an average winter, and knowing the winter in advance
+
+{weather_information}
+
 ## Maintenance schedule
 
 Synthetic turbines and contract terms, with real prices and demand.
@@ -151,7 +172,8 @@ Real demand and weather, with a synthetic coast, assets and storm surge probabil
 ## What-if runs
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
-baseline's weather years, so that a run fitted to a different window is compared on the same years.
+baseline's weather years, so that a run fitted to a different window or to trended years is compared on the same
+years.
 
 {what_if_table}
 
@@ -184,6 +206,8 @@ Synthetic: held-out run-to-failure units in the NASA C-MAPSS sensor layout.
 
 {health_sentence}
 
+{turbine_value}
+
 ## Inspection search
 
 Synthetic photos. Leave-one-out search on the labelled defect library:
@@ -191,6 +215,8 @@ Synthetic photos. Leave-one-out search on the labelled defect library:
 {inspection_table}
 
 {findings_sentence}
+
+{inspection_value}
 
 ## Recommendations
 
@@ -253,6 +279,7 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             **baseline,
             "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
+            "eval_model_value": value_models(warehouse, baseline_id, settings),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
     out.write_text(text, encoding="utf-8", newline="\n")
@@ -279,6 +306,7 @@ def _scenario_backtest(warehouse: Warehouse, baseline: Tables, variants: Sequenc
         past_plan_starts(pd.Timestamp(baseline["art_supply_plan"]["month"].min()).date()),
         sorted({_weather_year_count(tables) for tables in (baseline, *variants)}),
         weather_candidates(baseline["art_forecast_backtest"]),
+        sorted({_is_trended(tables) for tables in (baseline, *variants)}),
     )
 
 
@@ -318,10 +346,11 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         demand_low=f"{demand.min():,.0f}",
         demand_high=f"{demand.max():,.0f}",
         demand_mean=f"{demand.mean():,.0f}",
-        scenario_bias_sentence=_scenario_bias_sentence(baseline),
+        scenario_bias_sentence=_scenario_bias_sentence(baseline, what_ifs),
         strategy_table=_strategy_table(baseline),
         saving_sentence=_saving_sentence(baseline),
         peaking_sentence=_peaking_sentence(plan),
+        weather_information=_weather_information_section(baseline),
         maintenance=_maintenance_section(baseline),
         flood=_flood_section(baseline),
         what_if_table=_what_if_table(baseline, what_ifs),
@@ -333,8 +362,10 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         forecast_summary=_forecast_summary(baseline),
         health_table=_health_table(baseline["art_asset_health_metrics"]),
         health_sentence=_health_sentence(baseline),
+        turbine_value=_turbine_value_section(baseline),
         inspection_table=_inspection_table(baseline["art_inspection_metrics"]),
         findings_sentence=_findings_sentence(baseline),
+        inspection_value=_inspection_value_section(baseline),
         customers=f"{len(baseline['dim_customer']):,}",
         offers=f"{len(baseline['dim_offer']):,}",
         events=f"{len(baseline['fct_interactions']):,}",
@@ -448,13 +479,75 @@ def _saving_sentence(tables: Tables) -> str:
     )
 
 
+def _weather_information_section(tables: Tables) -> str:
+    plans = tables["art_weather_information"].set_index("plan")
+    optimised, mean_weather = plans.loc[OPTIMISED], plans.loc[MEAN_WEATHER]
+    rows = [
+        [label, f"{plans.loc[name, 'expected_cost_musd']:,.1f}", _lowest_case(plans.loc[name])]
+        for name, label in WEATHER_PLAN_LABELS.items()
+    ]
+    table = _table(["Plan", "Expected cost ($M), fitted years", "Lowest single case served, fitted years"], rows)
+    stochastic_value = mean_weather["expected_cost_musd"] - optimised["expected_cost_musd"]
+    information_value = optimised["expected_cost_musd"] - plans.loc[PERFECT_WEATHER, "expected_cost_musd"]
+    saving = "less than $0.1M" if _is_tie(information_value) else f"${information_value:,.1f}M"
+    return (
+        f"{table}\n\n"
+        f"The plan for an average winter is fitted to the mean of the weather years' demand in each month, then "
+        f"costed on every year. The optimised plan is expected to cost "
+        f"{_cheaper_than(stochastic_value, mean_weather['expected_cost_musd'])} it (the value of the stochastic "
+        f"solution). The average-winter plan nominates {mean_weather['nominated_mmcf']:,.0f} MMcf of pipeline "
+        f"gas over the year against {optimised['nominated_mmcf']:,.0f}, and contracts peaking in "
+        f"{_months_of_peaking(_month_count(mean_weather['peaking_months']))} against "
+        f"{_month_count(optimised['peaking_months'])}. The optimised plan was chosen on these years, which favours "
+        f"it in this comparison.\n\n"
+        f"Knowing each weather year before committing, with the storm surge still unknown, would save {saving} a "
+        f"year of expected cost on the same years (the expected value of perfect information). No weather forecast "
+        f"could save this plan more, because none can say more about a year than its exact demand. The figure "
+        f"rests on these {_weather_year_count(tables)} years being the possible ones, on the assumed surge "
+        f"probabilities, and on a plan that already sees the whole year's demand when it adjusts storage and peaking."
+    )
+
+
+def _lowest_case(plan: pd.Series) -> str:
+    lowest = plan["lowest_served_fraction"]
+    return "cost only" if pd.isna(lowest) else _served(lowest)
+
+
+def _month_count(listed: str) -> int:
+    return len(listed.split(", ")) if listed else 0
+
+
+def _months_of_peaking(count: int) -> str:
+    if count == 1:
+        return "1 month"
+    return f"{count or 'no'} months"
+
+
 def _weather_year_count(tables: Tables) -> int:
     return int(tables["art_demand_scenarios"]["scenario"].nunique())
 
 
-def _scenario_bias_sentence(tables: Tables) -> str:
+def _trend_f_per_year(tables: Tables) -> float | None:
+    """The warming trend the run moved its weather years along, or None when it replayed them as recorded."""
+    scenarios = tables["art_demand_scenarios"]
+    # Runs made before the trend existed lack the column, or hold nulls where the warehouse added it later.
+    if "trend_f_per_year" not in scenarios or scenarios["trend_f_per_year"].isna().all():
+        return None
+    return float(scenarios["trend_f_per_year"].iloc[0])
+
+
+def _is_trended(tables: Tables) -> bool:
+    return _trend_f_per_year(tables) is not None
+
+
+def _run_bias(backtest: pd.DataFrame, tables: Tables) -> ScenarioBias:
+    """The backtest of the window and trend setting that the run planned with."""
+    return scenario_bias(backtest, _weather_year_count(tables), _is_trended(tables))
+
+
+def _scenario_bias_sentence(tables: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
     window = _weather_year_count(tables)
-    measured = scenario_bias(tables["eval_scenario_backtest"], window)
+    measured = _run_bias(tables["eval_scenario_backtest"], tables)
     sentence = (
         f"Rebuilt for the plan years starting {_month(measured.first_plan_start)} to "
         f"{_month(measured.last_plan_start)}, each from the send-out and weather before it, the mean of the scenarios "
@@ -469,7 +562,25 @@ def _scenario_bias_sentence(tables: Tables) -> str:
         sentence += (
             f" The earliest of those plan years had only {measured.fewest_weather_years} weather years to replay."
         )
+    trended_run = next((run for _, run in what_ifs if _is_trended(run)), None)
+    if trended_run is not None and not _is_trended(tables):
+        sentence += _trended_bias_sentences(tables, trended_run)
     return sentence
+
+
+def _trended_bias_sentences(baseline: Tables, trended_run: Tables) -> str:
+    """The same rebuilds with their weather years moved along the trend, and the trend the plan year gets."""
+    measured = scenario_bias(baseline["eval_scenario_backtest"], _weather_year_count(baseline), trended=True)
+    per_decade = 10 * _trend_f_per_year(trended_run)
+    direction = "rises" if per_decade >= 0 else "falls"
+    return (
+        " With the weather years of each rebuild moved along a temperature trend fitted to the weather years before "
+        f"that plan year, the mean ran {_above_or_below(measured.bias)} the actual monthly send-out on average, and "
+        f"{_above_or_below(measured.winter_bias)} it in December to February. For this plan year, the straight line "
+        "through the mean temperature of every complete weather year before it "
+        f"{direction} {abs(per_decade):.2f} F a decade. The trended figures rest on {measured.plan_years} rebuilt "
+        "plan years, which limits how far they can be trusted."
+    )
 
 
 def _peaking_months(plan: pd.DataFrame) -> list[str]:
@@ -795,9 +906,12 @@ def _what_if_table(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> 
 
 
 def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
-    """Both sides of the weather window, for the runs that changed it. Empty when none did."""
-    window = _weather_year_count(baseline)
-    others = [tables for _, tables in what_ifs if _weather_year_count(tables) != window]
+    """Both sides of the weather window, for the runs that changed it or trended it. Empty when none did."""
+    weather_replayed = (_weather_year_count(baseline), _is_trended(baseline))
+    others = [
+        tables for _, tables in what_ifs
+        if (_weather_year_count(tables), _is_trended(tables)) != weather_replayed
+    ]
     if not others:
         return ""
     runs = (baseline, *others)
@@ -809,8 +923,10 @@ def _weather_window_section(baseline: Tables, what_ifs: Sequence[tuple[str, Tabl
 
 
 def _window_label(tables: Tables, baseline: Tables) -> str:
-    count = _weather_year_count(tables)
-    return f"{count} (baseline)" if tables is baseline else str(count)
+    label = str(_weather_year_count(tables))
+    if _is_trended(tables):
+        label += ", trended"
+    return f"{label} (baseline)" if tables is baseline else label
 
 
 def _same_years_comparison(runs: Sequence[Tables]) -> str:
@@ -830,6 +946,8 @@ def _same_years_comparison(runs: Sequence[Tables]) -> str:
         f"Each plan's commitments are costed on the same {years} weather years, those of the baseline. The baseline "
         "was fitted to all of them, which favours it on cost."
     )
+    if any(_is_trended(tables) for tables in runs[1:]) and not _is_trended(baseline):
+        note += " Those years are as recorded, not trended, which favours the baseline over a trended plan."
     return f"{_table(header, rows)}\n\n{note}"
 
 
@@ -846,7 +964,7 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
             _window_label(tables, baseline),
             f"{_cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX):,.1f}",
             _served(tables["art_plan_surge_outcomes"]["served_fraction"].min()),
-            f"{scenario_bias(backtest, _weather_year_count(tables)).bias:+.1%}",
+            f"{_run_bias(backtest, tables).bias:+.1%}",
         ]
         for tables in runs
     ]
@@ -856,8 +974,26 @@ def _own_years_comparison(runs: Sequence[Tables]) -> str:
         "the two columns are not on one basis. They say what each plan expects. The window trades warm bias "
         "against the cold the plan prepares for."
     )
+    note += _trend_effect_sentence(runs)
     note += "".join(_left_out_sentence(baseline, tables) for tables in runs[1:])
     return f"{_table(header, rows)}\n\n{note}"
+
+
+def _trend_effect_sentence(runs: Sequence[Tables]) -> str:
+    """What the trend does to the backtest bias of every window the runs used. Empty when no run is trended."""
+    if not any(_is_trended(tables) for tables in runs):
+        return ""
+    backtest = runs[0]["eval_scenario_backtest"]
+    windows = sorted({_weather_year_count(tables) for tables in runs}, reverse=True)
+    changes = [
+        f"from {scenario_bias(backtest, window).bias:+.1%} to "
+        f"{scenario_bias(backtest, window, trended=True).bias:+.1%} with {window} years"
+        for window in windows
+    ]
+    return (
+        " In the backtest, moving the weather years along the trend takes the scenario mean against actual months "
+        f"{joined(changes)}."
+    )
 
 
 def _left_out_sentence(baseline: Tables, shorter: Tables) -> str:
@@ -1000,9 +1136,14 @@ def _inspection_table(metrics: pd.DataFrame) -> str:
     return _table(["Embedder", "Recall@1", "Mean average precision"], rows)
 
 
-def _findings_sentence(tables: Tables) -> str:
+def _scored_findings(tables: Tables) -> tuple[pd.DataFrame, int]:
+    """The default embedder's findings beside the truth, and how many of them match it."""
     scored = tables["art_inspection_findings"].merge(tables["eval_inspection_truth"], on="image_id")
-    correct = int((scored["predicted_class"] == scored["true_class"]).sum())
+    return scored, int((scored["predicted_class"] == scored["true_class"]).sum())
+
+
+def _findings_sentence(tables: Tables) -> str:
+    scored, correct = _scored_findings(tables)
     defects = scored.loc[scored["predicted_class"] != "clean", "predicted_class"].value_counts()
     found = joined([
         f"{count} {name.replace('_', ' ')} photo{'s' if count > 1 else ''}" for name, count in defects.items()
@@ -1011,6 +1152,88 @@ def _findings_sentence(tables: Tables) -> str:
         f"The default embedder's classification matches the seeded truth on {correct} of {len(scored)} asset "
         f"photos. It finds {found or 'no defects'}."
     )
+
+
+# --- What each model's errors cost the plan -----------------------------------------------------
+
+
+def _views_of(tables: Tables, kind: str) -> pd.DataFrame:
+    """The rows of one kind of model, indexed by model."""
+    values = tables["eval_model_value"]
+    return values[values["kind"] == kind].set_index("model")
+
+
+def _added_musd(amount: float) -> str:
+    return f"{round(amount, 2) + 0.0:+,.2f}"  # adding 0.0 turns -0.0 into 0.0
+
+
+def _added_money(amount: float) -> str:
+    signed = _added_musd(amount)
+    return f"{signed[0]}${signed[1:]}M"
+
+
+def _value_table(views: pd.DataFrame, metric_name: str, metrics: Mapping[str, str]) -> str:
+    """``metrics`` holds each model's existing score as printed, in the order of the rows. The truth comes last."""
+    rows = [
+        [
+            _label_of(model), metrics.get(model, ""),
+            f"{views.loc[model, 'expected_cost_musd']:,.2f}",
+            _added_musd(views.loc[model, "added_cost_musd"]),
+            _served(views.loc[model, "lowest_served_fraction"]),
+        ]
+        for model in (*metrics, TRUTH)
+    ]
+    header = [
+        "Model", metric_name, "Expected cost on true capacity ($M), fitted years", "Added cost against the truth ($M)",
+        "Lowest single case served on true capacity",
+    ]
+    return _table(header, rows)
+
+
+def _added_costs(views: pd.DataFrame, models: Sequence[str]) -> str:
+    return joined([f"{_added_money(views.loc[model, 'added_cost_musd'])} for {_label_of(model)}" for model in models])
+
+
+def _turbine_value_section(tables: Tables) -> str:
+    views = _views_of(tables, TURBINE)
+    metrics = tables["art_asset_health_metrics"].sort_values("rmse")
+    rmse = {row.model: f"{row.rmse:.2f}" for row in metrics.itertuples()}
+    return "\n\n".join([
+        "What each model's errors cost the supply plan. Each row plans on that model's remaining lives and costs the "
+        "commitments on the true ones, with the inspection findings at the truth in both.",
+        _value_table(views, "RMSE (cycles)", rmse),
+        f"On the fitted years, the added cost against the truth is {_added_costs(views, list(rmse))}.",
+        "On true capacity the committed nominations and peaking contracts stay, and gas nominated above what the "
+        "pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day "
+        "or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out "
+        f"from then until the overhaul ends. A unit with no overhaul committed is out for {OVERHAUL_DAYS} days "
+        "from its true end of life, so a missed failure carries no extra cost for coming unplanned.",
+    ])
+
+
+def _inspection_value_section(tables: Tables) -> str:
+    views = _views_of(tables, INSPECTION)
+    metrics = tables["art_inspection_metrics"]
+    recall = {row.embedder: f"{row.recall_at_1:.3f}" for row in metrics.itertuples()}
+    scored, correct = _scored_findings(tables)
+    default, *others = recall
+    if correct == len(scored) and _added_musd(views.loc[default, "added_cost_musd"]) == _added_musd(0.0):
+        result = (
+            f"The default embedder matches the truth on all {len(scored)} asset photos, so its added cost is zero, "
+            f"against {_added_costs(views, others)}."
+        )
+    else:
+        result = f"On the fitted years, the added cost against the truth is {_added_costs(views, list(recall))}."
+    first = tables["art_supply_plan"].iloc[0]
+    return "\n\n".join([
+        "What each embedder's errors cost the supply plan. Each row plans on that embedder's findings and costs the "
+        "commitments on the true defects, with the turbines' remaining lives at the truth in both.",
+        _value_table(views, "Recall@1", recall),
+        f"{result} Every repair starts with the plan year and lasts at most {max(REPAIR_DAYS.values())} days, so "
+        f"these costs show only what a wrong finding does in {_month(first['month'])}, when the run's plan "
+        f"nominates {first['nomination_mmcf']:,.0f} of the {first['pipeline_cap_mmcf']:,.0f} MMcf the pipeline can "
+        "carry.",
+    ])
 
 
 # --- Recommendations and revenue ---------------------------------------------------------------

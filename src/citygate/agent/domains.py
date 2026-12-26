@@ -91,7 +91,8 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         ),
         "art_demand_scenarios": (
             "Monthly residential and commercial demand in MMcf for the plan year "
-            "under each historical weather year (scenario)."
+            "under each historical weather year (scenario). trend_f_per_year is the warming trend in degrees F a "
+            "year that the weather years were moved along, NULL when they were replayed as recorded."
         ),
         "art_demand_adjustment": (
             "Residential demand removed by recommended efficiency programs, per "
@@ -130,6 +131,15 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "assumed surge probabilities or a storm set as certain; it leaves out repair costs and safety, so on "
             "those counts it understates what protection is worth) and lowest_served_fraction the single worst "
             "case with it protected; the service target is met at 0.98 or more."
+        ),
+        "art_weather_information": (
+            "What planning against every weather year is worth, on the years the plan was fitted to: plan is "
+            "'optimised', 'mean_weather' (planned for the years' mean demand in each month, then costed on every "
+            "year) or 'perfect_weather_foresight' (each year planned knowing it). expected_cost_musd of "
+            "mean_weather less optimised is the value of the stochastic solution; optimised less "
+            "perfect_weather_foresight is the expected value of perfect information. lowest_served_fraction is "
+            "the single worst case, nominated_mmcf the year's pipeline nominations, peaking_months and "
+            "overhaul_months what is committed; all four are NULL for perfect_weather_foresight."
         ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "
@@ -184,9 +194,9 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "lowest_served_fraction is the single worst case: the lowest served fraction in any weather year "
             "under any storm surge with a chance above zero. reference_expected_cost_musd and "
             "reference_lowest_served_fraction are the same two figures for the same commitments on the latest "
-            "30 weather years, whatever window the run was fitted to; use them to compare runs with different "
-            "windows. The flood and reference columns and lowest_served_fraction are NULL on the _out_of_sample "
-            "rows, and the reference columns are NULL on runs made before they existed."
+            "30 weather years as recorded, whatever window or trend the run was fitted to; use them to compare "
+            "runs with different windows or trends. The flood and reference columns and lowest_served_fraction are "
+            "NULL on the _out_of_sample rows, and the reference columns are NULL on runs made before they existed."
         ),
         "art_revenue_variance": (
             "Why last gas year's revenue missed its forecast, per month: "

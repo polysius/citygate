@@ -21,6 +21,8 @@ from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED, sites_by_value
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
+from citygate.graph.model import Primitive
+from citygate.graph.values import parse_text
 from citygate.report.sections_plan import SERVICE_TARGET
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
@@ -215,11 +217,20 @@ def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return pd.concat([sites_by_value(found), found[found["asset_id"] == EVERY_SITE]], ignore_index=True)
 
 
-def requested_weather_year_count(warehouse: Warehouse, run_id: str) -> int:
-    """The weather window the run asked for. The plan scores on the default window only when this differs from it."""
+def _requested_variables(warehouse: Warehouse, run_id: str) -> dict:
     run = find_run(warehouse, run_id)
-    variables = {} if run is None else json.loads(run["variables_json"])
-    return int(variables.get("weather_year_count", DEFAULT_WEATHER_YEARS))
+    return {} if run is None else json.loads(run["variables_json"])
+
+
+def requested_weather_year_count(warehouse: Warehouse, run_id: str) -> int:
+    """The weather window the run asked for. The plan scores on the default weather only when the run differs."""
+    return int(_requested_variables(warehouse, run_id).get("weather_year_count", DEFAULT_WEATHER_YEARS))
+
+
+def requested_weather_trend(warehouse: Warehouse, run_id: str) -> bool:
+    """Whether the run asked for its weather years to be moved along the warming trend."""
+    requested = _requested_variables(warehouse, run_id).get("trend_weather_years", False)
+    return parse_text(str(requested), Primitive.BOOL)
 
 
 def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
@@ -391,6 +402,7 @@ class RunView:
     site_protection: pd.DataFrame
     weather_year_count: int  # the years the scenarios replayed
     requested_weather_year_count: int
+    trended_weather_years: bool
     lineage: Lineage
 
 
@@ -412,5 +424,6 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         site_protection=site_protection(warehouse, run_id),
         weather_year_count=weather_year_count(warehouse, run_id),
         requested_weather_year_count=requested_weather_year_count(warehouse, run_id),
+        trended_weather_years=requested_weather_trend(warehouse, run_id),
         lineage=load_lineage(warehouse, run_id),
     )
