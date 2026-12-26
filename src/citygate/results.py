@@ -21,6 +21,7 @@ from citygate.assets.health import FALSE_ALARM_RATE
 from citygate.core.contracts import RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.capacity_bound import summarise_capacity_bound
 from citygate.decision.planning import (
     OPTIMISED,
     OPTIMISED_FIXED_MAINTENANCE,
@@ -39,6 +40,7 @@ from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
+from citygate.report.sections_plan import SERVICE_TARGET
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
@@ -520,7 +522,27 @@ def _worst_case_sentences(tables: Tables) -> str:
         # Tied states each give that service alone, so they read as alternatives.
         labels = ["no surge" if height == 0 else f"a {surge_label(height)}" for height in heights]
         where = "with " + ("either " + " or ".join(labels) if len(labels) > 1 else labels[0])
-    return sentence + f"The lowest single case serves {lowest:.2%} of demand, in {in_years} {where}."
+    sentence += f"The lowest single case serves {lowest:.2%} of demand, in {in_years} {where}."
+    return sentence + _capacity_bound_sentence(surges, lowest)
+
+
+def _capacity_bound_sentence(surges: pd.DataFrame, lowest: float) -> str:
+    """Whether any plan could have served the worst case better, and what the target would take."""
+    bound = summarise_capacity_bound(surges, SERVICE_TARGET)
+    if bound is None:
+        return ""
+    ceiling = f"{bound.lowest_served_fraction:.2%}"
+    if bound.lowest_served_fraction >= SERVICE_TARGET:
+        return (
+            f" The most that could be served in the worst case is {ceiling}, so capacity does not rule out the target."
+        )
+    at_ceiling = bound.is_reached_by(lowest)
+    reached = "which the optimised plan reaches" if at_ceiling else "above the optimised plan's worst case"
+    limits = f" (any of these would supply it: {bound.limits})" if bound.limits else ""
+    return (
+        f" No commitment could serve more than {ceiling} in the worst case, {reached}, and reaching "
+        f"{SERVICE_TARGET:.0%} needs {bound.shortfall_mmcf:,.0f} MMcf more gas in the months that run short{limits}."
+    )
 
 
 def _moved_by_flood_sentence(moved: MovedCommitments) -> str:

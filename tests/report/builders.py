@@ -62,6 +62,8 @@ def make_strategy_outcomes(strategies: pd.DataFrame) -> pd.DataFrame:
 
 # What a 3 m surge takes off the served fraction of the coldest weather year.
 SURGE_SERVICE_LOSS = 0.01
+BOUND_HEADROOM = 0.005
+CASE_DEMAND_MMCF = 20_000.0
 
 
 def make_surge_outcomes(outcomes: pd.DataFrame) -> pd.DataFrame:
@@ -69,7 +71,14 @@ def make_surge_outcomes(outcomes: pd.DataFrame) -> pd.DataFrame:
     calm = outcomes.assign(surge_m=0.0, probability=0.9)
     flooded = outcomes.assign(surge_m=3.0, probability=0.1, total_cost_musd=outcomes["total_cost_musd"] + 1.0)
     flooded.loc[2, "served_fraction"] -= SURGE_SERVICE_LOSS
-    return pd.concat([calm, flooded], ignore_index=True)
+    cases = pd.concat([calm, flooded], ignore_index=True)
+    # By default more capacity than the plan contracts for could serve a little more of every short case.
+    bound = (cases["served_fraction"] + BOUND_HEADROOM).clip(upper=1.0)
+    return cases.assign(
+        capacity_bound_served_fraction=bound,
+        capacity_bound_unserved_mmcf=(1.0 - bound) * CASE_DEMAND_MMCF,
+        capacity_bound_limits=np.where(bound < 1.0, "pipeline, peaking", ""),
+    )
 
 
 def make_maintenance_jobs() -> pd.DataFrame:

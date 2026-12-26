@@ -240,6 +240,34 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     assert "Flood risk changed none of the optimised plan's commitments" in text
 
 
+def _surge_outcomes_with_ceiling(worst_case_ceiling):
+    """The usual surge outcomes, served as well as capacity allows but for the given worst case."""
+    cases = _surge_outcomes()
+    ceiling = cases["served_fraction"].where(cases["served_fraction"] > 0.91, worst_case_ceiling)
+    return cases.assign(
+        capacity_bound_served_fraction=ceiling,
+        capacity_bound_unserved_mmcf=(1 - ceiling) * 1000.0,
+        capacity_bound_limits="peaking",
+    )
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "sentence"),
+    [
+        (0.91, "No commitment could serve more than 91.00% in the worst case, which the optimised plan reaches, "
+               "and reaching 98% needs 70 MMcf more gas in the months that run short (any of these would supply "
+               "it: peaking)."),
+        (0.95, "No commitment could serve more than 95.00% in the worst case, above the optimised plan's worst "
+               "case, and reaching 98% needs 30 MMcf more"),
+        (0.985, "The most that could be served in the worst case is 98.00%, so capacity does not rule out"),
+    ],
+)
+def test_the_flood_section_says_whether_capacity_rules_out_the_target(ceiling, sentence):
+    text = _flat(_render(_tables(art_plan_surge_outcomes=_surge_outcomes_with_ceiling(ceiling))))
+
+    assert sentence in text
+
+
 def test_surge_states_tied_for_the_worst_case_read_as_alternatives():
     tied = pd.DataFrame(
         [(2014, 0.0, 0.86, 1.0), (2014, 2.0, 0.03, 0.95), (2014, 3.0, 0.01, 0.95), (2015, 3.0, 0.01, 0.95)],

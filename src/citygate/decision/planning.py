@@ -34,6 +34,7 @@ from citygate.core.contracts import (
     SupplyPlan,
     SupplyTerms,
 )
+from citygate.decision.capacity_bound import capacity_bound
 from citygate.decision.maintenance import OverhaulJob, maintenance_schedule, overhaul_jobs
 from citygate.decision.optimisation import (
     Commitments,
@@ -256,7 +257,7 @@ def build_supply_plan(
         expected_cost_musd=optimised.expected_cost_musd,
         served_fraction=float(outcomes["served_fraction"].mean()),
         maintenance=maintenance,
-        surge_outcomes=surge_outcome_table(scenarios.weather_years, optimised),
+        surge_outcomes=surge_outcome_table(scenarios.weather_years, demand, assumptions, optimised),
     )
 
 
@@ -330,22 +331,28 @@ def lowest_served_fraction(plan: SolvedPlan) -> float:
     return min(o.served_fraction for _, outcomes in plan.surge_outcomes for o in outcomes)
 
 
-def surge_outcome_table(weather_years: tuple[int, ...], plan: SolvedPlan) -> pd.DataFrame:
-    """The optimised plan's cost and service for every surge state and weather year."""
-    return pd.DataFrame([
-        {
-            "scenario": s,
-            "weather_year": year,
-            "surge_m": state.surge_m,
-            "probability": state.probability,
-            "total_cost_musd": o.total_cost_musd,
-            "unserved_mmcf": o.unserved_mmcf,
-            "served_fraction": o.served_fraction,
-            "peaking_mmcf": o.peaking_mmcf,
-        }
-        for state, outcomes in plan.surge_outcomes
-        for s, (year, o) in enumerate(zip(weather_years, outcomes, strict=True))
-    ])
+def surge_outcome_table(
+    weather_years: tuple[int, ...], demand: np.ndarray, assumptions: SupplyAssumptions, plan: SolvedPlan
+) -> pd.DataFrame:
+    """The optimised plan's cost and service for every surge state and weather year, beside the ceiling."""
+    rows = []
+    for state, outcomes in plan.surge_outcomes:
+        for s, (year, o) in enumerate(zip(weather_years, outcomes, strict=True)):
+            bound = capacity_bound(demand[s], state, assumptions)
+            rows.append({
+                "scenario": s,
+                "weather_year": year,
+                "surge_m": state.surge_m,
+                "probability": state.probability,
+                "total_cost_musd": o.total_cost_musd,
+                "unserved_mmcf": o.unserved_mmcf,
+                "served_fraction": o.served_fraction,
+                "peaking_mmcf": o.peaking_mmcf,
+                "capacity_bound_served_fraction": bound.served_fraction,
+                "capacity_bound_unserved_mmcf": bound.unserved_mmcf,
+                "capacity_bound_limits": ", ".join(bound.limits),
+            })
+    return pd.DataFrame(rows)
 
 
 def fit_without_flood(

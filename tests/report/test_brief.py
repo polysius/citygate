@@ -298,6 +298,49 @@ def test_r2_is_unknown_for_a_strategy_whose_worst_case_the_run_did_not_store(bri
     assert r2_rule.select_one("span.tag").get_text() == "unknown"
 
 
+def stormy_coldest_case(plan, served: float, *, bound: float) -> None:
+    """Make the 3 m surge in the coldest year the worst case, with this ceiling on its service."""
+    case = plan.surge_outcomes.query("surge_m == 3.0 and weather_year == 2021").index
+    plan.surge_outcomes.loc[case, "served_fraction"] = served
+    plan.surge_outcomes.loc[case, "capacity_bound_served_fraction"] = bound
+    plan.surge_outcomes.loc[case, "capacity_bound_unserved_mmcf"] = (1 - bound) * 20_000.0
+
+
+def r2_of_the_optimised_plan(plan, brief_context) -> str:
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
+    return " ".join(rows[1].find_all("td")[1].get_text().split())
+
+
+def test_r2_says_a_worst_case_at_the_ceiling_is_a_capacity_limit(brief_context):
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.95)
+
+    detail = r2_of_the_optimised_plan(plan, brief_context)
+
+    assert "capacity limit, not a planning choice" in detail
+    # 1000 MMcf unserved of 20,000, against the 400 the target allows.
+    assert "600 MMcf" in detail
+    assert "pipeline, peaking" in detail
+
+
+def test_r2_does_not_blame_capacity_when_the_plan_is_below_the_ceiling(brief_context):
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.96)
+
+    assert "capacity limit" not in r2_of_the_optimised_plan(plan, brief_context)
+
+
+def test_r2_renders_for_a_run_without_stored_ceilings(brief_context):
+    plan = make_plan()
+    stormy_coldest_case(plan, 0.95, bound=0.95)
+    plan = dataclasses.replace(plan, surge_outcomes=plan.surge_outcomes.drop(columns=[
+        "capacity_bound_served_fraction", "capacity_bound_unserved_mmcf", "capacity_bound_limits",
+    ]))
+
+    assert "capacity limit" not in r2_of_the_optimised_plan(plan, brief_context)
+
+
 def champion_from_the_brief_query(run, brief_context, forecast) -> str:
     """What the champion claim's own SQL answers against the backtest rows of ``forecast``."""
     run.save(forecast, node_id=0, node_type="test", consumed=[])
