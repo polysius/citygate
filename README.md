@@ -17,7 +17,8 @@ One run of the twin does the following:
 5. It recommends efficiency offers to customers. Expected enrolments remove residential demand.
 6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief. Each claim in the
    brief stores its SQL and its value, and a slow test runs every query again. Some claims recompute their
-   value from lower-level rows. Others read back a stored row.
+   value from lower-level rows. Others read back a stored row. The brief's "Turbine maintenance" section
+   shows the month chosen for each overhaul and what choosing it is worth.
 
 The run is a node graph, [graphs/decision_cycle.json](graphs/decision_cycle.json). Each step passes typed
 artifacts along its wires, and the warehouse records which artifacts each result was computed from.
@@ -69,12 +70,13 @@ uv run citygate graph palette
   chart. [contrib/ghostty](contrib/ghostty) has a Ghostty config with matching colours and a key that opens
   the console.
 - `citygate serve` starts an HTTP API on `127.0.0.1` with routes for the plan, capacity, forecast,
-  recommendations, lineage, questions and the brief. `POST /inspect/search` takes an inspection photo and
+  recommendations, lineage, questions and the brief. `GET /plan` includes a `maintenance` list with the
+  chosen month of each overhaul that can move. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 
 - `citygate ask` answers questions with read-only SQL over the warehouse, or with page-cited passages from
   the filings. By default it runs offline. Offline, it answers a data question only when it means the same
-  as one of its 28 benchmark questions. It declines the rest and says why. Filing questions go to a keyword
+  as one of its benchmark questions. It declines the rest and says why. Filing questions go to a keyword
   search that returns passages with their pages. Install the `llm` extra and sign in to the Anthropic API to have Claude write the SQL:
   `uv sync --extra llm`, then `ant auth login` or set `ANTHROPIC_API_KEY`, then add `--live`.
 - `citygate learn` plays one session of the Academy. It teaches how each part of the twin works, and it
