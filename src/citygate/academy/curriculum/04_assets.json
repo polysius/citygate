@@ -273,7 +273,7 @@
           "teach": [
             "An alert threshold trades two mistakes. Set it low and the detector flags healthy units, costing needless inspections. Set it high and it misses a unit that is failing. The twin sets it at the anomaly score that 5 percent of healthy held-out windows exceed.",
             "A unit that is down removes part of its resource's capacity. The capacity share says how much of the resource it carries. The lost fraction is the days down in a month as a share of the month. Floods, inspection findings, alerts and overhauls all take days. An overhaul takes 21 days, and the supply plan picks its month inside the window. One with no slack left starts on the first day of the plan.",
-            "Flood damage follows a depth-damage curve. Below 0.3 m of water a site keeps running. It is out 20 days at 0.3 m, 45 at 1 m, 90 at 2 m and 120 at 3 m or more, with straight lines in between. The water comes from a 12.4-hour storm tide run over the terrain, where Manning friction slows the flow more on land than at sea.",
+            "Flood damage follows a depth-damage curve. Below 0.3 m of water a site keeps running. It is out 20 days at 0.3 m, 45 at 1 m, 90 at 2 m and 120 at 3 m or more, with straight lines in between. The water comes from a 12.4-hour storm tide run over the terrain, where Manning friction slows the flow more on land than at sea. The supply plan does not assume a storm happens. It weighs several surge heights by their chance.",
             "In SQL, sum() adds a column up and GROUP BY gives one row per group. dim_asset has one row per asset: asset_id, kind, station, resource, capacity_share, x_km, y_km, elevation_m and source."
           ],
           "exercises": [

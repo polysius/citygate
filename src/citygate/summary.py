@@ -10,7 +10,7 @@ from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 
 STRATEGIES_SQL = """
-SELECT strategy, expected_cost_musd, served_fraction
+SELECT strategy, expected_cost_musd, served_fraction, flood_risk_premium_musd
 FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"""
 
 PLAN_SQL = """
@@ -42,9 +42,11 @@ def print_run_summary(settings: Settings, run_id: str, console: Console) -> None
 
         strategies = _rows(warehouse, "art_plan_strategies", STRATEGIES_SQL, run_id)
         if not strategies.empty:
-            table = Table("strategy", "expected cost ($M)", "served", title="Supply plan")
+            table = Table("strategy", "expected cost ($M)", "served", "flood risk ($M)", title="Supply plan")
             for row in strategies.itertuples():
-                table.add_row(row.strategy, f"{row.expected_cost_musd:,.1f}", f"{row.served_fraction:.2%}")
+                # Held-out strategies are not refitted without floods, so they have no premium.
+                premium = "" if pd.isna(row.flood_risk_premium_musd) else f"{row.flood_risk_premium_musd:,.2f}"
+                table.add_row(row.strategy, f"{row.expected_cost_musd:,.1f}", f"{row.served_fraction:.2%}", premium)
             console.print(table)
 
         plan = _rows(warehouse, "art_supply_plan", PLAN_SQL, run_id)

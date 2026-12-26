@@ -15,12 +15,16 @@ Two more scores are reported beside it.
 target days. It says how well a model turns weather into demand, never how well it forecasts, so it
 plays no part in choosing the champion. Demand scenarios supply their own weather and do use it.
 
+No score reads send-out or weather from after its origin. Daily send-out is a monthly total spread
+over its days by HDD, so a day's value depends on the weather of its whole month. From an origin
+inside a month the models read send-out only through the previous month end, though weather up to the
+origin is known. A fold's interval widths come only from calibration days whose month was over at
+its first test origin.
+
 ``month_ahead_mape`` forecasts each calendar month whole from the eve of its first day, when a
 utility nominates the month's supply, and compares the sum with the real published monthly total.
-Daily send-out is a monthly total spread over its days by HDD, so a daily score partly measures
-that construction, and an origin inside a month sees send-out already scaled by the rest of the
-month. A month's days sum to the published figure exactly and its eve is a month boundary, so this
-score depends on neither.
+A daily score partly measures how the monthly total was spread over the days. A month's days sum to
+the published figure exactly, so this score does not.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ import pandas as pd
 from citygate.forecast.conformal import conformal_halfwidths
 from citygate.forecast.metrics import interval_coverage, mase, mase_scale
 from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster, predict_path
-from citygate.forecast.series import known_weather
+from citygate.forecast.series import known_weather, sendout_known_through
 from citygate.forecast.splits import Fold, generate_folds
 
 HORIZONS = (1, 7, 30)
@@ -76,6 +80,8 @@ def _score_fold(
     """The fitted model's test-day forecasts, one frame per horizon."""
     scale = mase_scale(sendout.iloc[: fold.fit_end + 1].to_numpy(), SEASONAL_PERIOD_DAYS)
     calibration = sendout.index[fold.calibration_start : fold.train_end + 1]
+    first_origin = sendout.index[[fold.test_start]] - pd.Timedelta(days=max(horizons))
+    calibration = calibration[calibration <= sendout_known_through(first_origin)[0]]
     widths = calibration_halfwidths(model, sendout, outlook, calibration, horizons, (LEVEL,))[LEVEL]
     targets = sendout.index[fold.test_start : fold.test_end]
     frames = []

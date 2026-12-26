@@ -112,9 +112,38 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
             {
                 **keys,
                 "artifact_id": ids["plan"],
-                "strategy": ["stochastic", "deterministic"],
+                "strategy": ["optimised", "rule_of_thumb"],
                 "expected_cost_musd": [10.0 * scale, 12.0 * scale],
                 "served_fraction": [1.0, 0.98],
+                "expected_cost_without_flood_risk_musd": [10.0 * scale - 0.25 * scale, 11.0 * scale],
+                "flood_risk_premium_musd": [0.25 * scale, 1.0 * scale],
+            }
+        ),
+        # Two states, two months each: the worst month of the 3 m surge is February.
+        "art_capacity_surge_states": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "surge_m": [0.0, 0.0, 3.0, 3.0],
+                "probability": [0.9, 0.9, 0.1, 0.1],
+                "month": [MONTHS[0], MONTHS[1], MONTHS[0], MONTHS[1]],
+                "pipeline_lost": 0.0,
+                "peaking_lost": [0.0, 0.0, 0.3, 0.6],
+                "storage_lost": 0.0,
+            }
+        ),
+        "art_plan_surge_outcomes": pd.DataFrame(
+            {
+                **keys,
+                "artifact_id": ids["plan"],
+                "scenario": [0, 1, 0, 1],
+                "weather_year": [2015, 2016, 2015, 2016],
+                "surge_m": [0.0, 0.0, 3.0, 3.0],
+                "probability": [0.9, 0.9, 0.1, 0.1],
+                "total_cost_musd": [8.0 * scale, 10.0 * scale, 14.0 * scale, 16.0 * scale],
+                "unserved_mmcf": [0.0, 0.0, 4.0, 6.0],
+                "served_fraction": [1.0, 1.0, 0.97, 0.99],
+                "peaking_mmcf": [1.0, 2.0, 0.5, 0.5],
             }
         ),
         "art_capacity": pd.DataFrame(

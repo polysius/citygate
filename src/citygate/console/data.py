@@ -16,12 +16,26 @@ import pandas as pd
 
 from citygate.ask import latest_run_id
 from citygate.core.warehouse import Warehouse
+from citygate.decision.planning import OPTIMISED
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
 
-STRATEGIES_SQL = """
-SELECT strategy, expected_cost_musd, served_fraction
-FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"""
+# Runs written before flood risk have no premium columns, so the columns are picked after reading.
+STRATEGIES_SQL = "SELECT * FROM art_plan_strategies WHERE run_id = ? ORDER BY expected_cost_musd"
+STRATEGY_COLUMNS = [
+    "strategy", "expected_cost_musd", "served_fraction",
+    "expected_cost_without_flood_risk_musd", "flood_risk_premium_musd",
+]
+
+# The loss is the worst plan month's, because a storm takes capacity only in the months its repairs last.
+SURGE_LOSSES_SQL = """
+SELECT surge_m, any_value(probability) AS probability, max(pipeline_lost) AS pipeline_lost,
+    max(peaking_lost) AS peaking_lost, max(storage_lost) AS storage_lost
+FROM art_capacity_surge_states WHERE run_id = ? GROUP BY surge_m ORDER BY surge_m"""
+
+SURGE_COSTS_SQL = """
+SELECT surge_m, avg(total_cost_musd) AS expected_cost_musd, avg(served_fraction) AS served_fraction
+FROM art_plan_surge_outcomes WHERE run_id = ? GROUP BY surge_m"""
 
 PLAN_SQL = """
 SELECT month, nomination_mmcf, peaking_active, mean_demand_mmcf, pipeline_cap_mmcf, peaking_cap_mmcf, storage_cap_mmcf
@@ -119,7 +133,30 @@ def resolve_run_id(warehouse: Warehouse, requested: str | None) -> str | None:
 
 
 def strategies(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
-    return _read(warehouse, "art_plan_strategies", STRATEGIES_SQL, run_id)
+    found = _read(warehouse, "art_plan_strategies", STRATEGIES_SQL, run_id)
+    return found if found.empty else found.reindex(columns=STRATEGY_COLUMNS)
+
+
+def flood_risk_premium_musd(strategies: pd.DataFrame) -> float | None:
+    """What flood risk adds to the optimised plan's expected cost; None when the run did not price it."""
+    if strategies.empty:
+        return None
+    premium = strategies.loc[strategies["strategy"] == OPTIMISED, "flood_risk_premium_musd"].dropna()
+    return None if premium.empty else float(premium.iloc[0])
+
+
+def surge_states(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """One row per storm-surge state the plan weighs: its chance, what it takes away and what it costs.
+
+    The cost and served fraction are the optimised plan's means over the weather years in that state.
+    """
+    losses = _read(warehouse, "art_capacity_surge_states", SURGE_LOSSES_SQL, run_id)
+    if losses.empty:
+        return losses
+    costs = _read(warehouse, "art_plan_surge_outcomes", SURGE_COSTS_SQL, run_id)
+    if costs.empty:
+        return losses.assign(expected_cost_musd=math.nan, served_fraction=math.nan)
+    return losses.merge(costs, on="surge_m", how="left")
 
 
 def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -259,6 +296,7 @@ class RunView:
     health: pd.DataFrame
     findings: pd.DataFrame
     flood: pd.DataFrame
+    surge_states: pd.DataFrame
     lineage: Lineage
 
 
@@ -275,5 +313,6 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         health=asset_health(warehouse, run_id),
         findings=inspection_findings(warehouse, run_id),
         flood=flood_depths(warehouse, run_id),
+        surge_states=surge_states(warehouse, run_id),
         lineage=load_lineage(warehouse, run_id),
     )
