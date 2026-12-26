@@ -27,8 +27,10 @@ from citygate.core.contracts import (
 from citygate.decision.nodes import register
 from citygate.decision.optimisation import Commitments, solve_supply_plan
 from citygate.decision.planning import (
+    MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_OUT_OF_SAMPLE,
+    PERFECT_WEATHER,
     RULE_OF_THUMB,
     RULE_OF_THUMB_OUT_OF_SAMPLE,
     adjusted_demand,
@@ -363,3 +365,54 @@ def test_a_run_that_weighs_no_surge_states_no_protection(gas_monthly):
 
     assert plan.site_protection.empty
     assert "art_site_protection" not in plan.tables()
+
+
+# --- Planning for an average winter, and knowing the winter in advance ------------------------------
+
+
+def with_rare_cold_januaries() -> ScenarioSet:
+    """Mostly mild years and a few far colder ones, so the mean January hides the one that matters."""
+    total = np.tile(NORMAL_TOTAL_MMCF * 0.8, (8, 1))
+    total[:2, JANUARY] = 1.5 * NORMAL_TOTAL_MMCF[JANUARY]
+    return ScenarioSet(
+        months=MONTHS,
+        weather_years=tuple(range(1990, 1998)),
+        residential_mmcf=0.6 * total,
+        commercial_mmcf=0.4 * total,
+    )
+
+
+def weather_plans(plan: SupplyPlan) -> pd.DataFrame:
+    return plan.weather_information.set_index("plan")
+
+
+def test_a_plan_for_the_mean_weather_serves_the_cold_years_worse_and_costs_more(gas_monthly):
+    plans = weather_plans(plan_with(gas_monthly, scenarios=with_rare_cold_januaries()))
+
+    optimised, mean_weather = plans.loc[OPTIMISED], plans.loc[MEAN_WEATHER]
+    assert mean_weather["expected_cost_musd"] > optimised["expected_cost_musd"] + 1.0
+    assert mean_weather["lowest_served_fraction"] < optimised["lowest_served_fraction"] - 0.01
+
+
+def test_knowing_the_weather_year_in_advance_never_costs_more(baseline):
+    cost = weather_plans(baseline)["expected_cost_musd"]
+
+    assert cost[PERFECT_WEATHER] <= cost[OPTIMISED] + 1e-2
+    assert cost[OPTIMISED] <= cost[MEAN_WEATHER] + 1e-2
+    assert cost[OPTIMISED] == pytest.approx(baseline.expected_cost_musd)
+
+
+def test_one_weather_year_leaves_no_uncertainty_to_value(gas_monthly):
+    cost = weather_plans(plan_with(gas_monthly, scenarios=scenario_set(n=1)))["expected_cost_musd"]
+
+    assert cost[MEAN_WEATHER] == pytest.approx(cost[OPTIMISED], abs=1e-2)
+    assert cost[PERFECT_WEATHER] == pytest.approx(cost[OPTIMISED], abs=1e-2)
+
+
+def test_the_weather_information_table_is_stored_with_one_row_per_plan(baseline):
+    stored = baseline.tables()["art_weather_information"]
+
+    assert list(stored.columns) == list(SupplyPlan.WEATHER_INFORMATION_COLUMNS)
+    assert list(stored["plan"]) == [OPTIMISED, MEAN_WEATHER, PERFECT_WEATHER]
+    foresight = stored.set_index("plan").loc[PERFECT_WEATHER]
+    assert foresight.drop("expected_cost_musd").isna().all()

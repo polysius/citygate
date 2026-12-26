@@ -22,7 +22,9 @@ Before the storm month a plan adjusts alike in every surge state, when costed on
 The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
 
-The optimised plan is also re-solved with each flooded site protected (see value_site_protection).
+The optimised plan is also re-solved with each flooded site protected (see value_site_protection), and set
+beside a plan made for the mean weather and beside plans that know each weather year in advance (see
+value_weather_information).
 """
 
 from dataclasses import dataclass, replace
@@ -49,6 +51,7 @@ from citygate.decision.optimisation import (
     SolvedPlan,
     SupplyAssumptions,
     SurgeSupply,
+    perfect_hindsight_outcome,
     rule_of_thumb_commitments,
     solve_supply_plan,
 )
@@ -61,6 +64,8 @@ OUT_OF_SAMPLE_SUFFIX = "_out_of_sample"
 OPTIMISED_OUT_OF_SAMPLE = OPTIMISED + OUT_OF_SAMPLE_SUFFIX
 RULE_OF_THUMB_OUT_OF_SAMPLE = RULE_OF_THUMB + OUT_OF_SAMPLE_SUFFIX
 OPTIMISED_FIXED_MAINTENANCE_OUT_OF_SAMPLE = OPTIMISED_FIXED_MAINTENANCE + OUT_OF_SAMPLE_SUFFIX
+MEAN_WEATHER = "mean_weather"
+PERFECT_WEATHER = "perfect_weather_foresight"
 
 # Each fold costs one more mixed integer solve, so this trades run time for training years.
 HOLDOUT_FOLDS = 10
@@ -467,6 +472,62 @@ def sites_by_value(site_protection: pd.DataFrame) -> pd.DataFrame:
     return sites.sort_values(["value_musd", "asset_id"], ascending=[False, True])
 
 
+def value_weather_information(
+    demand: np.ndarray,
+    months: tuple[date, ...],
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    optimised: SolvedPlan,
+    time_limit_seconds: float | None = None,
+) -> pd.DataFrame:
+    """What planning against every weather year is worth, and what knowing the year in advance would be worth.
+
+    One row per plan, all costed on the weather years of ``demand``, each as likely as the others, with the surge
+    states and their probabilities unchanged:
+
+    * ``OPTIMISED``: the plan fitted to all the years.
+    * ``MEAN_WEATHER``: the plan fitted to one demand path, the years' mean in each month, then costed on every
+      year with its commitments fixed. Its cost less the optimised plan's is the value of the stochastic solution.
+    * ``PERFECT_WEATHER``: the mean over the years of the cheapest plan for that year alone, the surge still
+      unknown. The optimised plan's cost less this is the expected value of perfect information on the weather.
+      It is an upper bound on what a better weather forecast could save the plan, because no forecast can say
+      more about a year than its exact demand. The recourse already sees the whole weather year, so it measures
+      only what knowing the year before committing is worth.
+
+    The optimised plan was chosen on these years, which favours it against the mean-weather plan.
+    ``lowest_served_fraction`` and the commitments are blank for ``PERFECT_WEATHER``, which commits differently
+    in every year.
+    """
+    mean_fit = solve_supply_plan(
+        demand.mean(axis=0, keepdims=True), prices, assumptions, time_limit_seconds=time_limit_seconds
+    )
+    mean_on_every_year = solve_supply_plan(demand, prices, assumptions, fixed=mean_fit.commitments)
+    # One year is a tiny program, so these solves need no time limit.
+    foresight_costs = [perfect_hindsight_outcome(year, prices, assumptions).total_cost_musd for year in demand]
+    rows = [
+        _weather_information_row(OPTIMISED, months, optimised),
+        _weather_information_row(MEAN_WEATHER, months, mean_on_every_year),
+        {"plan": PERFECT_WEATHER, "expected_cost_musd": float(np.mean(foresight_costs))},
+    ]
+    return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
+
+
+def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan) -> dict:
+    commitments = plan.commitments
+    return {
+        "plan": name,
+        "expected_cost_musd": plan.expected_cost_musd,
+        "lowest_served_fraction": lowest_served_fraction(plan),
+        "nominated_mmcf": float(commitments.nominations.sum()),
+        "peaking_months": ", ".join(
+            f"{month:%Y-%m}" for month, active in zip(months, commitments.peaking_active, strict=True) if active
+        ),
+        "overhaul_months": ", ".join(
+            f"{overhaul.asset_id} {months[overhaul.start_month]:%Y-%m}" for overhaul in commitments.overhauls
+        ),
+    }
+
+
 def plan_supply(
     scenarios: ScenarioSet,
     adjustment: DemandAdjustment,
@@ -498,4 +559,7 @@ def plan_supply(
     site_protection = value_site_protection(
         demand, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds
     )
-    return replace(plan, site_protection=site_protection)
+    weather_information = value_weather_information(
+        demand, scenarios.months, prices, assumptions, fitted[OPTIMISED], time_limit_seconds
+    )
+    return replace(plan, site_protection=site_protection, weather_information=weather_information)

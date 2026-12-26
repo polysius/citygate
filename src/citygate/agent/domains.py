@@ -131,6 +131,15 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "those counts it understates what protection is worth) and lowest_served_fraction the single worst "
             "case with it protected; the service target is met at 0.98 or more."
         ),
+        "art_weather_information": (
+            "What planning against every weather year is worth, on the years the plan was fitted to: plan is "
+            "'optimised', 'mean_weather' (planned for the years' mean demand in each month, then costed on every "
+            "year) or 'perfect_weather_foresight' (each year planned knowing it). expected_cost_musd of "
+            "mean_weather less optimised is the value of the stochastic solution; optimised less "
+            "perfect_weather_foresight is the expected value of perfect information. lowest_served_fraction is "
+            "the single worst case, nominated_mmcf the year's pipeline nominations, peaking_months and "
+            "overhaul_months what is committed; all four are NULL for perfect_weather_foresight."
+        ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "
             "lost_fraction and the reason (health, flood, defect). Overhauls that can "

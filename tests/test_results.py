@@ -88,6 +88,18 @@ def _site_protection(value=0.8, lowest=0.985):
     )
 
 
+def _weather_information(mean_cost=104.0, foresight_cost=98.5):
+    return pd.DataFrame(
+        [
+            ("optimised", 100.0, 0.99, 30_000.0, "2027-01, 2027-02", ""),
+            ("mean_weather", mean_cost, 0.9, 29_000.0, "2027-01", ""),
+            ("perfect_weather_foresight", foresight_cost, None, None, None, None),
+        ],
+        columns=["plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
+                 "overhaul_months"],
+    )
+
+
 def _capacity(january_peaking=1.0):
     peaking = [1.0] * 12
     peaking[JANUARY] = january_peaking
@@ -127,6 +139,7 @@ def _tables(**replaced):
         "art_plan_surge_outcomes": _surge_outcomes(),
         "art_capacity_surge_states": _surge_states(),
         "art_site_protection": _site_protection(),
+        "art_weather_information": _weather_information(),
         "art_supply_plan": _supply_plan(),
         "art_maintenance_schedule": _schedule(),
         "art_capacity": _capacity(),
@@ -194,6 +207,17 @@ def _render(baseline=None, what_ifs=()):
 
 def _flat(text):
     return " ".join(text.split())
+
+
+def test_the_average_winter_plan_and_perfect_foresight_are_reported_on_the_fitted_years():
+    text = _flat(_render())
+
+    assert "| Plan for an average winter | 104.0 | 90.0% |" in text
+    assert "| Perfect weather foresight | 98.5 | cost only |" in text
+    assert "The optimised plan is expected to cost $4.0M (3.8%) less than it" in text
+    assert "would save $1.5M a year" in text
+    assert "contracts peaking in 1 months against 2" not in text
+    assert "contracts peaking in 1 month against 2" in text
 
 
 def test_the_supply_plan_table_has_in_sample_and_held_out_costs_for_every_strategy():

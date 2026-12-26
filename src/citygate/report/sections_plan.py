@@ -10,6 +10,7 @@ import pandas as pd
 from citygate.core.contracts import EVERY_SITE
 from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import (
+    MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_OUT_OF_SAMPLE,
     RULE_OF_THUMB,
@@ -348,6 +349,32 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     )
 
 
+WEATHER_INFORMATION_TABLE = "art_weather_information"
+
+
+def _average_winter_item(plan, scope: Scope, book: ClaimBook) -> str:
+    """What planning for an average winter would cost over planning against every weather year."""
+    if plan.weather_information.empty:
+        return ""
+    cost = plan.weather_information.set_index("plan")["expected_cost_musd"]
+    extra = float(cost[MEAN_WEATHER] - cost[OPTIMISED])
+
+    def cost_of(name: str) -> str:
+        return scope.rows("max(expected_cost_musd)", WEATHER_INFORMATION_TABLE, f"plan = {sql_literal(name)}")
+
+    cited = book.cite_artifact(
+        scope, musd(abs(extra)), value=extra,
+        text=f"Extra expected cost of planning for an average winter, in $M: {extra:.2f}",
+        sql=f"SELECT ({cost_of(MEAN_WEATHER)}) - ({cost_of(OPTIMISED)}) AS value",
+    )
+    direction = "more" if extra >= 0 else "less"
+    return (
+        f"<li>A plan made for an average winter (the weather years' mean demand in each month) is expected to cost "
+        f"{cited} a year {direction} than the optimised plan. Both are costed on the weather years the optimised "
+        "plan was fitted to, which favours it.</li>"
+    )
+
+
 def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
@@ -398,6 +425,7 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 <li>Expected served fraction of demand under the optimised plan: {cited.served}.</li>
 {_service_target_item(plan, scope, book)}
 {context_item}
+{_average_winter_item(plan, scope, book)}
 <li>{peaking_html}</li>
 </ul>
 {analysis(verdict_sentence)}
