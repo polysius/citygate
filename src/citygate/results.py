@@ -1,0 +1,642 @@
+"""Write RESULTS.md from runs of the decision cycle, so that no number in it is copied by hand.
+
+``write_results`` runs the baseline and the what-if runs in a fresh data folder, reads each run's
+tables back from the warehouse, and renders them. The rendering is pure functions over DataFrames:
+the fixed prose is in ``TEMPLATE``, and every sentence whose truth depends on the data is built
+from the data.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from collections.abc import Mapping, Sequence
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+from citygate.agent.benchmark import load_questions
+from citygate.assets.health import FALSE_ALARM_RATE
+from citygate.core.contracts import RESOURCES
+from citygate.core.settings import DEFAULT_SEED, Settings
+from citygate.core.warehouse import Warehouse
+from citygate.decision.planning import (
+    OPTIMISED,
+    OPTIMISED_FIXED_MAINTENANCE,
+    OUT_OF_SAMPLE_SUFFIX,
+    RULE_OF_THUMB,
+)
+from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
+from citygate.graph import GraphRunError
+from citygate.pipeline import DECISION_CYCLE, run_pipeline
+from citygate.recsys.domain import HOLDOUT_ONE_IN
+from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
+
+# The tables a run stamps with its run id, and the tables of the world, which every run shares.
+RUN_TABLES = (
+    "art_plan_strategies", "art_supply_plan", "art_maintenance_schedule", "art_capacity", "art_capacity_derates",
+    "art_demand_scenarios", "art_demand_adjustment", "art_forecast_backtest", "art_forecast_points",
+    "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
+    "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
+)
+WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
+
+WHAT_IFS: tuple[dict[str, str], ...] = (
+    {"storm_surge_m": "3"},
+    {"uptake_scale": "0"},
+    {"temperature_shift_f": "-3"},
+)
+
+STRATEGY_LABELS = {
+    OPTIMISED: "Optimised plan",
+    OPTIMISED_FIXED_MAINTENANCE: "Optimised plan, usual overhaul dates",
+    RULE_OF_THUMB: "Rule of thumb",
+}
+MODEL_LABELS = {
+    "seasonal_naive": "Seasonal naive",
+    "hdd_regression": "HDD regression",
+    "gbm_weather": "LightGBM, weather only",
+    "gbm": "LightGBM, weather and lags",
+    "linear_regression": "Linear regression",
+    "gradient_boosting": "Gradient boosting",
+    "handcrafted": "Handcrafted (default)",
+    "raw_pixel": "Raw pixels (baseline)",
+    "colour_histogram": "Colour histogram (baseline)",
+    "popularity": "Popularity",
+    "recent_popularity": "Recent popularity",
+    "item_item_cf": "Item-item CF",
+    "als": "ALS",
+    "two_stage_ranker": "Two-stage ranker",
+}
+REPORTED_HORIZON_DAYS = 7
+# Differences smaller than these are solver noise, not a change in the plan.
+SHARE_TOLERANCE = 1e-6
+VOLUME_TOLERANCE_MMCF = 0.5
+
+Tables = Mapping[str, pd.DataFrame]
+
+TEMPLATE = """# Results
+
+<!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
+
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and three
+what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
+real data or on the seeded synthetic world. The numbers the source projects published are in
+[docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
+
+To reproduce them, run these commands from the repo root:
+
+```
+uv sync
+uv run citygate results
+```
+
+## The supply plan
+
+Real demand, weather and prices, with synthetic capacity derates, program savings and contract terms.
+
+The plan year runs from {first_month} to {last_month}. The optimiser buys against {scenario_count} weather-year
+demand scenarios. Total plan-year demand across them ranges from {demand_low} to {demand_high} MMcf, with a
+mean of {demand_mean} MMcf.
+
+{strategy_table}
+
+Fitted years are the weather years the plan was chosen on. That favours the optimised plan, so the
+held-out columns are the fair test: each weather year is costed under commitments made without it.
+{saving_sentence} {peaking_sentence}
+
+## Maintenance schedule
+
+Synthetic turbines and contract terms, with real prices and demand.
+
+The plan chooses the month of each turbine overhaul that still has slack, inside a window that ends at the
+usual date.
+
+{maintenance}
+
+## What-if runs
+
+Each run changes one graph variable and reruns the whole decision cycle. Expected cost is on the fitted years.
+
+{what_if_table}
+
+## Forecasting
+
+Real data: daily send-out is real monthly EIA deliveries spread over days by real Boston heating degree days.
+
+The backtest has {folds} rolling-origin folds. Each forecast sees only the weather known on the day it is made.
+MASE is scaled by the seasonal naive forecast, so a value below 1 beats repeating last week. The score given
+the actual weather of the target days is a diagnostic and plays no part in choosing the champion. The month
+ahead error forecasts each calendar month whole and compares it with the published EIA total.
+
+Models are tried from simplest to most complex. A more complex one takes over only when it lowers the mean
+MASE by at least {min_improvement} and its 80% intervals cover at least {min_coverage} of backtest days.
+
+{forecast_table}
+
+{champion_sentence} {drift_sentence}
+
+## Turbine health
+
+Synthetic: held-out run-to-failure units in the NASA C-MAPSS sensor layout.
+
+{health_table}
+
+{health_sentence}
+
+## Inspection search
+
+Synthetic photos. Leave-one-out search on the labelled defect library:
+
+{inspection_table}
+
+{findings_sentence}
+
+## Recommendations
+
+Synthetic: {customers} customers, {offers} offers and {events} events. Metrics come from the test window.
+
+{recsys_table}
+
+{ranker_sentence}
+
+Uptake counts only the enrolments that showing an offer causes, measured against a holdout of 1 customer in
+{holdout_one_in} who is never shown one. Over the plan year the offers are expected to cause {enrolments} extra
+enrolments, scaled to Massachusetts customer counts. They remove {reduction} MMcf of residential demand.
+
+## Revenue variance
+
+Real data.
+
+{variance_sentence}
+
+## Text-to-SQL agent
+
+The agent has {benchmark_questions} benchmark questions with stored SQL. Offline, it answers a question only
+when it means the same as one of them, and declines the rest. That is retrieval of known questions, not a
+language model. This run measured no live-model accuracy.
+
+## Brief
+
+The baseline brief makes {claim_count} claims, each with its SQL and value stored. {recomputed_claims}
+recompute their value from lower-level rows and {read_claims} read back a stored row.
+"""
+
+
+class ResultsError(Exception):
+    """A run failed, so there is nothing truthful to write."""
+
+
+def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
+    """Run the baseline and the what-ifs on the real data in ``real_dir`` and write ``out``.
+
+    ``data_dir`` is where the runs write; None means a temporary folder that is removed afterwards.
+    """
+    if data_dir is None:
+        with tempfile.TemporaryDirectory(prefix="citygate-results-") as temporary:
+            write_results(out, Path(temporary), real_dir)
+        return
+
+    settings = Settings(data_dir=data_dir.resolve(), seed=DEFAULT_SEED)
+    if settings.real_dir.resolve() != real_dir.resolve():
+        shutil.copytree(real_dir, settings.real_dir, dirs_exist_ok=True)
+
+    baseline_id = _run(settings, {})
+    what_if_ids = [(_label(variables), _run(settings, variables)) for variables in WHAT_IFS]
+
+    with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
+        baseline = read_run(warehouse, baseline_id)
+        what_ifs = [(label, read_run(warehouse, run_id)) for label, run_id in what_if_ids]
+    text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
+    out.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _run(settings: Settings, variables: dict[str, str]) -> str:
+    name = _label(variables) or "baseline"
+    try:
+        outcome = run_pipeline(settings, DECISION_CYCLE, variables)
+    except GraphRunError as error:
+        raise ResultsError(f"the {name} run failed: {error}") from error
+    if outcome.result.status != "ok":
+        raise ResultsError(f"the {name} run failed: {outcome.result.error}")
+    return outcome.run.run_id
+
+
+def _label(variables: dict[str, str]) -> str:
+    return ", ".join(f"{name}={value}" for name, value in variables.items())
+
+
+def read_run(warehouse: Warehouse, run_id: str) -> Tables:
+    """The tables RESULTS.md reads, holding only this run's rows where a table keeps several runs."""
+    tables = {name: warehouse.query(f"SELECT * FROM {name} WHERE run_id = ?", [run_id]) for name in RUN_TABLES}
+    tables.update({name: warehouse.query(f"SELECT * FROM {name}") for name in WORLD_TABLES})
+    return tables
+
+
+def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], benchmark_questions: int) -> str:
+    """The text of RESULTS.md. ``what_ifs`` pairs each run's setting, such as ``uptake_scale=0``, with its tables."""
+    plan = baseline["art_supply_plan"]
+    demand = _scenario_totals(baseline)
+    adjustment = baseline["art_demand_adjustment"]
+    claims = baseline["art_brief_claims"]
+    return TEMPLATE.format(
+        seed=DEFAULT_SEED,
+        first_month=_month(plan["month"].iloc[0]),
+        last_month=_month(plan["month"].iloc[-1]),
+        scenario_count=len(demand),
+        demand_low=f"{demand.min():,.0f}",
+        demand_high=f"{demand.max():,.0f}",
+        demand_mean=f"{demand.mean():,.0f}",
+        strategy_table=_strategy_table(baseline),
+        saving_sentence=_saving_sentence(baseline),
+        peaking_sentence=_peaking_sentence(plan),
+        maintenance=_maintenance_section(baseline),
+        what_if_table=_what_if_table(baseline, what_ifs),
+        min_improvement=f"{MIN_RELATIVE_IMPROVEMENT:.0%}",
+        min_coverage=f"{MIN_INTERVAL_COVERAGE:.0%}",
+        folds=int(baseline["art_forecast_backtest"]["folds"].max()),
+        forecast_table=_forecast_table(baseline),
+        champion_sentence=_champion_sentence(baseline),
+        drift_sentence=_drift_sentence(baseline["art_forecast_backtest"]),
+        health_table=_health_table(baseline["art_asset_health_metrics"]),
+        health_sentence=_health_sentence(baseline),
+        inspection_table=_inspection_table(baseline["art_inspection_metrics"]),
+        findings_sentence=_findings_sentence(baseline),
+        customers=f"{len(baseline['dim_customer']):,}",
+        offers=f"{len(baseline['dim_offer']):,}",
+        events=f"{len(baseline['fct_interactions']):,}",
+        recsys_table=_recsys_table(baseline["art_recsys_metrics"]),
+        ranker_sentence=_ranker_sentence(baseline["art_recsys_metrics"]),
+        holdout_one_in=HOLDOUT_ONE_IN,
+        enrolments=f"{adjustment['expected_enrollments'].sum():,.0f}",
+        reduction=f"{adjustment['reduction_mmcf'].sum():,.0f}",
+        variance_sentence=_variance_sentence(baseline["art_revenue_variance"]),
+        benchmark_questions=benchmark_questions,
+        claim_count=len(claims),
+        recomputed_claims=int((claims["method"] == "recomputes").sum()),
+        read_claims=int((claims["method"] == "reads").sum()),
+    )
+
+
+# --- Formatting --------------------------------------------------------------------------------
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+    lines = [header, ["---"] * len(header), *rows]
+    return "\n".join("|" + "".join(f" {cell} |" if cell else " |" for cell in line) for line in lines)
+
+
+def _month(value: date | pd.Timestamp) -> str:
+    return pd.Timestamp(value).strftime("%B %Y")
+
+
+def _join(words: Sequence[str]) -> str:
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _label_of(name: str) -> str:
+    return MODEL_LABELS.get(name, name)
+
+
+def _signed_musd(amount: float) -> str:
+    return f"{'+' if amount >= 0 else '-'}${abs(amount):,.1f}M"
+
+
+def _percent_change(amount: float, base: float) -> str:
+    return f"{abs(amount) / base:.1%}"
+
+
+# --- Supply plan and maintenance ---------------------------------------------------------------
+
+
+def _strategies(tables: Tables) -> pd.DataFrame:
+    return tables["art_plan_strategies"].set_index("strategy")
+
+
+def _cost(tables: Tables, strategy: str) -> float:
+    return float(_strategies(tables).loc[strategy, "expected_cost_musd"])
+
+
+def _strategy_table(tables: Tables) -> str:
+    strategies = _strategies(tables)
+    rows = []
+    for name, label in STRATEGY_LABELS.items():
+        if name not in strategies.index:
+            continue
+        fitted, held_out = strategies.loc[name], strategies.loc[name + OUT_OF_SAMPLE_SUFFIX]
+        rows.append([
+            label,
+            f"{fitted['expected_cost_musd']:,.1f}", f"{held_out['expected_cost_musd']:,.1f}",
+            f"{fitted['served_fraction']:.2%}", f"{held_out['served_fraction']:.2%}",
+        ])
+    header = [
+        "Strategy", "Expected cost ($M), fitted years", "Expected cost ($M), held-out years",
+        "Demand served, fitted years", "Demand served, held-out years",
+    ]
+    return _table(header, rows)
+
+
+def _saving_sentence(tables: Tables) -> str:
+    held_out_rule = _cost(tables, RULE_OF_THUMB + OUT_OF_SAMPLE_SUFFIX)
+    held_out = held_out_rule - _cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX)
+    fitted_rule = _cost(tables, RULE_OF_THUMB)
+    fitted = fitted_rule - _cost(tables, OPTIMISED)
+    return (
+        f"The optimised plan costs ${abs(held_out):,.1f}M ({_percent_change(held_out, held_out_rule)}) "
+        f"{'less' if held_out >= 0 else 'more'} than the rule of thumb on held-out weather years, and "
+        f"${abs(fitted):,.1f}M {'less' if fitted >= 0 else 'more'} on the fitted years."
+    )
+
+
+def _peaking_months(plan: pd.DataFrame) -> list[str]:
+    return [_month(month) for month in plan.loc[plan["peaking_active"].astype(bool), "month"]]
+
+
+def _peaking_sentence(plan: pd.DataFrame) -> str:
+    months = _peaking_months(plan)
+    return f"It contracts peaking gas in {_join(months)}." if months else "It contracts no peaking gas."
+
+
+def _maintenance_section(tables: Tables) -> str:
+    schedule = tables["art_maintenance_schedule"]
+    if schedule.empty:
+        return "No overhaul had a choice of month in this run."
+    rows = [
+        [
+            job.asset_id, f"{_month(job.earliest_month)} to {_month(job.latest_month)}",
+            _month(job.rule_month), _month(job.chosen_month),
+        ]
+        for job in schedule.sort_values("asset_id").itertuples()
+    ]
+    table = _table(["Turbine", "Window", "Usual month", "Chosen month"], rows)
+
+    moved = int((pd.to_datetime(schedule["chosen_month"]) != pd.to_datetime(schedule["rule_month"])).sum())
+    fitted = _cost(tables, OPTIMISED_FIXED_MAINTENANCE) - _cost(tables, OPTIMISED)
+    held_out = (
+        _cost(tables, OPTIMISED_FIXED_MAINTENANCE + OUT_OF_SAMPLE_SUFFIX)
+        - _cost(tables, OPTIMISED + OUT_OF_SAMPLE_SUFFIX)
+    )
+    return (
+        f"{table}\n\nThe plan moves {moved} of {len(schedule)} overhauls off the usual month. "
+        f"{_maintenance_worth(fitted, held_out)}"
+    )
+
+
+def _maintenance_worth(fitted: float, held_out: float) -> str:
+    """What choosing the months saves against the same plan with every overhaul on its usual date."""
+    if fitted >= 0 and held_out >= 0:
+        return (
+            f"Against the same plan with usual dates, choosing the months saves ${fitted:,.1f}M in sample "
+            f"and ${held_out:,.1f}M on held-out weather years."
+        )
+    return (
+        f"Against the same plan with usual dates, choosing the months changes expected cost by "
+        f"{_signed_musd(-fitted)} in sample and {_signed_musd(-held_out)} on held-out weather years."
+    )
+
+
+# --- What-if runs ------------------------------------------------------------------------------
+
+
+def _scenario_totals(tables: Tables) -> pd.Series:
+    """Plan-year demand of each weather year, before the efficiency programs."""
+    scenarios = tables["art_demand_scenarios"]
+    total = scenarios["residential_mmcf"] + scenarios["commercial_mmcf"]
+    return total.groupby(scenarios["scenario"]).sum()
+
+
+def what_moved(baseline: Tables, variant: Tables) -> list[str]:
+    """In plain words, every way ``variant``'s inputs and decisions differ from the baseline's."""
+    moved = [
+        *_capacity_changes(baseline, variant),
+        *_flooded_sites(variant),
+        *_demand_changes(baseline, variant),
+        *_peaking_changes(baseline, variant),
+        *_nomination_changes(baseline, variant),
+        *_overhaul_changes(baseline, variant),
+    ]
+    return moved or ["nothing in the plan moved"]
+
+
+def _capacity_changes(baseline: Tables, variant: Tables) -> list[str]:
+    before = baseline["art_capacity"].set_index("month")
+    after = variant["art_capacity"].set_index("month")
+    changes = []
+    for resource in RESOURCES:
+        months_by_change: dict[str, list[str]] = {}
+        for month in before.index[(before[resource] - after[resource]).abs() > SHARE_TOLERANCE]:
+            change = f"from {before.loc[month, resource]:.0%} to {after.loc[month, resource]:.0%}"
+            months_by_change.setdefault(change, []).append(_month(month))
+        changes += [
+            f"{resource} availability goes {change} in {_join(months)}" for change, months in months_by_change.items()
+        ]
+    return changes
+
+
+def _flooded_sites(variant: Tables) -> list[str]:
+    derates = variant["art_capacity_derates"]
+    flooded = derates[derates["reason"] == "flood"].sort_values("month")
+    return [
+        f"flooding takes out {asset_id} in {_join([_month(month) for month in rows['month']])}"
+        for asset_id, rows in flooded.groupby("asset_id")
+    ]
+
+
+def _demand_changes(baseline: Tables, variant: Tables) -> list[str]:
+    changes = []
+    demand = _scenario_totals(variant).mean() - _scenario_totals(baseline).mean()
+    if abs(demand) > VOLUME_TOLERANCE_MMCF:
+        verb = "rises" if demand > 0 else "falls"
+        changes.append(f"mean plan-year demand before programs {verb} by {abs(demand):,.0f} MMcf")
+    before = baseline["art_demand_adjustment"]["reduction_mmcf"].sum()
+    after = variant["art_demand_adjustment"]["reduction_mmcf"].sum()
+    if abs(after - before) > VOLUME_TOLERANCE_MMCF:
+        changes.append(f"the programs remove {after:,.0f} MMcf instead of {before:,.0f} MMcf")
+    return changes
+
+
+def _peaking_changes(baseline: Tables, variant: Tables) -> list[str]:
+    before = _peaking_months(baseline["art_supply_plan"])
+    after = _peaking_months(variant["art_supply_plan"])
+    if before == after:
+        return []
+    return [f"peaking is contracted in {_join(after) or 'no month'} instead of {_join(before) or 'no month'}"]
+
+
+def _nomination_changes(baseline: Tables, variant: Tables) -> list[str]:
+    before = baseline["art_supply_plan"]["nomination_mmcf"].to_numpy()
+    after = variant["art_supply_plan"]["nomination_mmcf"].to_numpy()
+    if abs(after - before).max() <= VOLUME_TOLERANCE_MMCF:
+        return []
+    total = after.sum() - before.sum()
+    if abs(total) <= VOLUME_TOLERANCE_MMCF:
+        return ["pipeline nominations shift between months"]
+    return [f"pipeline nominations {'rise' if total > 0 else 'fall'} by {abs(total):,.0f} MMcf"]
+
+
+def _overhaul_changes(baseline: Tables, variant: Tables) -> list[str]:
+    before = baseline["art_maintenance_schedule"].set_index("asset_id")["chosen_month"]
+    after = variant["art_maintenance_schedule"].set_index("asset_id")["chosen_month"]
+    changes = []
+    for asset_id in sorted(set(before.index) | set(after.index)):
+        if asset_id not in after.index:
+            changes.append(f"the {asset_id} overhaul is no longer scheduled by the plan")
+        elif asset_id not in before.index:
+            changes.append(f"the plan now schedules the {asset_id} overhaul in {_month(after[asset_id])}")
+        elif _month(before[asset_id]) != _month(after[asset_id]):
+            changes.append(
+                f"the {asset_id} overhaul moves from {_month(before[asset_id])} to {_month(after[asset_id])}"
+            )
+    return changes
+
+
+def _what_if_table(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]]) -> str:
+    base_cost = _cost(baseline, OPTIMISED)
+    rows = [["None (baseline)", f"{base_cost:,.1f}", "", ""]]
+    for label, tables in what_ifs:
+        cost = _cost(tables, OPTIMISED)
+        moved = "; ".join(what_moved(baseline, tables))
+        rows.append([f"`{label}`", f"{cost:,.1f}", f"{cost - base_cost:+,.1f}", moved[0].upper() + moved[1:]])
+    return _table(["Variable", "Expected cost ($M)", "Change", "What moved"], rows)
+
+
+# --- Forecasting -------------------------------------------------------------------------------
+
+
+def _champion(tables: Tables) -> str:
+    return str(tables["art_forecast_points"]["model"].iloc[0])
+
+
+def _reported_horizon(backtest: pd.DataFrame) -> int:
+    horizons = sorted(backtest["horizon_days"].unique())
+    return REPORTED_HORIZON_DAYS if REPORTED_HORIZON_DAYS in horizons else int(horizons[0])
+
+
+def _forecast_table(tables: Tables) -> str:
+    backtest = tables["art_forecast_backtest"]
+    horizons = sorted(int(h) for h in backtest["horizon_days"].unique())
+    shown = _reported_horizon(backtest)
+    champion = _champion(tables)
+    rows = []
+    for model in backtest["model"].unique():
+        scores = backtest[backtest["model"] == model].set_index("horizon_days")
+        label = _label_of(model) + (" (champion)" if model == champion else "")
+        rows.append([
+            label,
+            *[f"{scores.loc[horizon, 'mase']:.3f}" for horizon in horizons],
+            f"{scores.loc[shown, 'coverage_80']:.3f}",
+            f"{scores.loc[shown, 'mase_known_weather']:.3f}",
+            f"{scores.loc[shown, 'month_ahead_mape']:.1%}",
+        ])
+    header = [
+        "Model",
+        *[f"MASE, {horizon} day{'s' if horizon > 1 else ''}" for horizon in horizons],
+        f"80% interval coverage, {shown} days",
+        f"MASE given actual weather, {shown} days (diagnostic)",
+        "Month-ahead error against EIA totals (MAPE)",
+    ]
+    return _table(header, rows)
+
+
+def _champion_sentence(tables: Tables) -> str:
+    backtest = tables["art_forecast_backtest"]
+    champion = _champion(tables)
+    sentence = f"The champion is {_label_of(champion)}."
+    if champion == "seasonal_naive":
+        return sentence
+    mase = backtest.pivot(index="horizon_days", columns="model", values="mase")
+    beaten = int((mase[champion] < mase["seasonal_naive"]).sum())
+    if beaten == len(mase):
+        return f"{sentence} Its MASE is below the seasonal naive forecast at every horizon."
+    return f"{sentence} Its MASE is below the seasonal naive forecast at {beaten} of {len(mase)} horizons."
+
+
+def _drift_sentence(backtest: pd.DataFrame) -> str:
+    psi = float(backtest["drift_psi"].iloc[0])
+    band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
+    return (
+        f"The population stability index of recent heating degree days against the same season in earlier "
+        f"years is {psi:.2f}, which is {band} by the usual bands."
+    )
+
+
+# --- Assets and inspection ---------------------------------------------------------------------
+
+
+def _health_table(metrics: pd.DataFrame) -> str:
+    rows = [
+        [_label_of(row.model), f"{row.rmse:.2f}", f"{row.nasa_score:.1f}"]
+        for row in metrics.sort_values("rmse").itertuples()
+    ]
+    return _table(["Model", "RMSE (cycles)", "NASA score"], rows)
+
+
+def _health_sentence(tables: Tables) -> str:
+    health = tables["art_asset_health"]
+    derates = tables["art_capacity_derates"]
+    movable = set(tables["art_maintenance_schedule"]["asset_id"])
+    overdue = set(derates.loc[derates["reason"] == "overhaul", "asset_id"]) - movable
+    due = len(movable) + len(overdue)
+    sentence = (
+        f"{int(health['is_alert'].astype(bool).sum())} of {len(health)} compressor units raise an anomaly alert "
+        f"at a {FALSE_ALARM_RATE:.0%} false-alarm rate. {due} are due for overhaul inside the plan year."
+    )
+    if overdue:
+        sentence += f" {len(overdue)} of those are already due, so the plan has no choice of month for them."
+    return sentence
+
+
+def _inspection_table(metrics: pd.DataFrame) -> str:
+    rows = [
+        [_label_of(row.embedder), f"{row.recall_at_1:.3f}", f"{row.mean_ap:.3f}"] for row in metrics.itertuples()
+    ]
+    return _table(["Embedder", "Recall@1", "Mean average precision"], rows)
+
+
+def _findings_sentence(tables: Tables) -> str:
+    scored = tables["art_inspection_findings"].merge(tables["eval_inspection_truth"], on="image_id")
+    correct = int((scored["predicted_class"] == scored["true_class"]).sum())
+    defects = scored.loc[scored["predicted_class"] != "clean", "predicted_class"].value_counts()
+    found = _join([
+        f"{count} {name.replace('_', ' ')} photo{'s' if count > 1 else ''}" for name, count in defects.items()
+    ])
+    return (
+        f"The default embedder's classification matches the seeded truth on {correct} of {len(scored)} asset "
+        f"photos. It finds {found or 'no defects'}."
+    )
+
+
+# --- Recommendations and revenue ---------------------------------------------------------------
+
+
+def _recsys_table(metrics: pd.DataFrame) -> str:
+    rows = [
+        [_label_of(row.model), f"{row.recall_at_10:.4f}", f"{row.ndcg_at_10:.4f}", f"{row.coverage:.3f}"]
+        for row in metrics.itertuples()
+    ]
+    return _table(["Model", "Recall@10", "NDCG@10", "Catalogue coverage"], rows)
+
+
+def _ranker_sentence(metrics: pd.DataFrame) -> str:
+    ndcg = metrics.set_index("model")["ndcg_at_10"]
+    best = ndcg.idxmax()
+    if best == "popularity":
+        return "No model beats popularity on NDCG@10."
+    lift = ndcg[best] / ndcg["popularity"] - 1
+    return f"By NDCG@10 the best model is {_label_of(best)}, {lift:.0%} above popularity."
+
+
+def _variance_sentence(variance: pd.DataFrame) -> str:
+    months = variance["month"]
+    total = variance["total_variance_musd"].sum()
+    effects = _join([
+        f"a {name} effect of {_signed_musd(variance[f'{name}_effect_musd'].sum())}"
+        for name in ("weather", "volume", "mix", "price")
+    ])
+    return (
+        f"Revenue from {_month(months.min())} to {_month(months.max())} came in ${abs(total):,.1f}M "
+        f"{'above' if total >= 0 else 'below'} a normal-weather forecast. The variance splits into {effects}."
+    )

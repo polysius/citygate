@@ -5,6 +5,7 @@
     citygate ask "which plan month has the highest nomination?"   ask the twin (add --live for Claude)
     citygate learn                        play one Academy session about how the twin works
     citygate console                      browse the latest run in a terminal UI
+    citygate results                      run the decision cycle and its what-ifs, and write RESULTS.md
     citygate chart plan                   draw a chart inline (PNG in Ghostty, kitty or WezTerm)
     citygate serve --port 8000            serve the latest run over HTTP
     citygate graph build                  rewrite graphs/decision_cycle.json from the node registry
@@ -149,6 +150,20 @@ def _cmd_chart(args: argparse.Namespace, settings: Settings) -> int:
     return show_chart(settings, args.chart, console, png_path=Path(args.png) if args.png else None)
 
 
+def _cmd_results(args: argparse.Namespace, settings: Settings) -> int:
+    from citygate.results import ResultsError, write_results
+
+    data_dir = Path(args.data_dir) if args.data_dir else None
+    console.print("running the decision cycle four times; this takes a few minutes")
+    try:
+        write_results(Path(args.out), data_dir, settings.real_dir)
+    except ResultsError as error:
+        console.print(f"[red]{error}[/red]")
+        return 1
+    console.print(f"wrote {args.out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="citygate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -185,6 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
     chart.add_argument("chart", choices=("plan", "forecast"))
     chart.add_argument("--png", metavar="FILE", help="write the PNG to FILE instead of drawing it")
     chart.set_defaults(handler=_cmd_chart)
+
+    results = commands.add_parser("results", help="write RESULTS.md from a fresh run and its what-if runs")
+    results.add_argument("--out", default="RESULTS.md", metavar="FILE")
+    results.add_argument("--data-dir", metavar="DIR", help="where the runs write (default: a temporary folder)")
+    results.set_defaults(handler=_cmd_results)
 
     graph = commands.add_parser("graph", help="build or inspect graphs")
     graph_commands = graph.add_subparsers(dest="graph_command", required=True)
