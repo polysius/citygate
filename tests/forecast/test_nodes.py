@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -12,7 +11,7 @@ from citygate.core.plan import as_of, plan_year
 from citygate.core.run import RunContext
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
-from citygate.forecast.drift import hdd_drift_psi, psi
+from citygate.forecast.drift import complete_heating_seasons, hdd_drift_psi
 from citygate.forecast.train import build_forecast
 from citygate.graph.testing import run_node
 
@@ -65,18 +64,14 @@ def test_the_forecast_uses_no_weather_from_after_the_as_of_day(trained, sendout,
     pd.testing.assert_frame_equal(trained.forecast.points, without_the_future.points)
 
 
-def test_drift_psi_flags_a_summer_with_no_heating_days(trained, weather):
-    """The last 90 days before the as-of date had no heating degree days; earlier years had one in six."""
-    last_90 = weather["hdd65"][:"2026-08-31"].iloc[-90:]
-    assert last_90.sum() == 0
-    assert trained.forecast.drift_psi == pytest.approx(hdd_drift_psi(weather["hdd65"][:"2026-08-31"]))
-    assert trained.forecast.drift_psi > 0.25  # the usual "significant shift" threshold
-
-
-def test_a_shifted_distribution_would_register_as_drift():
-    rng = np.random.default_rng(3)
-    assert psi(rng.normal(10, 5, 3000), rng.normal(10, 5, 90)) < 0.25
-    assert psi(rng.normal(10, 5, 3000), rng.normal(25, 5, 90)) > 1.0
+def test_drift_compares_the_last_complete_winter_and_finds_it_ordinary(trained, weather):
+    """The 90 days before the as-of date had no HDD, which says nothing about heating demand."""
+    seen = weather["hdd65"][:"2026-08-31"]
+    last_winter = complete_heating_seasons(seen)[-1]
+    assert (last_winter.index[0], last_winter.index[-1]) == (pd.Timestamp("2025-10-01"), pd.Timestamp("2026-04-30"))
+    assert seen.iloc[-90:].sum() == 0
+    assert trained.forecast.drift_psi == pytest.approx(hdd_drift_psi(seen))
+    assert trained.forecast.drift_psi < 0.1
 
 
 def test_the_backtest_artifact_holds_every_model_and_horizon(trained):

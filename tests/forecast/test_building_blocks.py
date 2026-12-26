@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from citygate.forecast.conformal import conformal_halfwidths
-from citygate.forecast.drift import hdd_drift_psi, psi
+from citygate.forecast.drift import complete_heating_seasons, hdd_drift_psi, psi
 from citygate.forecast.metrics import interval_coverage, mase, mase_scale
 from citygate.forecast.promote import choose_champion, promotion_decision
 from citygate.forecast.splits import generate_folds
@@ -52,15 +52,40 @@ def test_psi_is_near_zero_for_one_distribution_and_large_for_a_shifted_one():
     assert psi(reference, rng.normal(35, 10, 5000)) > 1.0
 
 
-def test_hdd_drift_compares_the_same_season_so_summer_alone_is_not_drift():
-    days = pd.date_range("2000-01-01", "2020-12-31")
-    seasonal = 25 + 25 * np.cos(2 * np.pi * (days.day_of_year - 15) / 365.25)  # cold in January, mild in July
-    noise = np.random.default_rng(2).normal(0, 3, len(days))
-    stable = pd.Series(np.clip(seasonal + noise, 0, None), index=days)
-    shifted = stable.copy()
-    shifted.iloc[-90:] += 12  # the last 90 days turn colder than any earlier year at that time of year
-    assert hdd_drift_psi(stable) < 0.25
-    assert hdd_drift_psi(shifted) > 1.0
+def daily_hdd(start: str, end: str) -> pd.Series:
+    """Noisy seasonal HDD: cold in January, none for most of the summer, the same climate every year."""
+    days = pd.date_range(start, end)
+    seasonal = 20 + 22 * np.cos(2 * np.pi * (days.day_of_year - 15) / 365.25)
+    noise = np.random.default_rng(2).normal(0, 6, len(days))
+    return pd.Series(np.clip(seasonal + noise, 0, None), index=days)
+
+
+def test_heating_seasons_run_october_to_april_and_part_seasons_are_dropped():
+    seasons = complete_heating_seasons(daily_hdd("2000-01-01", "2003-01-15"))
+    assert [(s.index[0], s.index[-1]) for s in seasons] == [
+        (pd.Timestamp("2000-10-01"), pd.Timestamp("2001-04-30")),
+        (pd.Timestamp("2001-10-01"), pd.Timestamp("2002-04-30")),
+    ]
+
+
+def test_hdd_drift_is_small_in_an_unchanged_climate_and_large_after_a_cold_season():
+    stable = daily_hdd("2000-01-01", "2020-12-31")
+    colder = stable.copy()
+    colder["2019-10-01":"2020-04-30"] += 12
+    assert hdd_drift_psi(stable) < 0.1
+    assert hdd_drift_psi(colder) > 0.25
+
+
+def test_hdd_drift_ignores_a_summer_with_no_heating_days():
+    stable = daily_hdd("2000-01-01", "2020-08-31")
+    no_summer_heating = stable.copy()
+    no_summer_heating["2020-05-01":] = 0.0
+    assert hdd_drift_psi(no_summer_heating) == hdd_drift_psi(stable)
+
+
+def test_hdd_drift_needs_two_complete_heating_seasons():
+    with pytest.raises(ValueError, match="two complete heating seasons"):
+        hdd_drift_psi(daily_hdd("2000-01-01", "2001-12-31"))
 
 
 def test_folds_tile_the_end_of_the_series_with_a_purge_gap():
