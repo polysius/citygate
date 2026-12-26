@@ -1,5 +1,4 @@
 from calendar import monthrange
-from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -173,40 +172,54 @@ def test_an_anomaly_alert_is_a_three_day_inspection_outage_at_the_start_of_the_p
 # --- overhauls -----------------------------------------------------------------------------------------
 
 
-def first_month_with_loss(result: Capacity, asset_id: str) -> date:
-    return lost(result, asset_id).index.min()
+def jobs(result: Capacity) -> pd.DataFrame:
+    return result.maintenance.set_index("asset_id")
 
 
-def test_an_overhaul_lasts_twenty_one_days_split_across_the_months_it_touches(assets, months, real_gold):
-    # 40 cycles is 160 days after as_of (the day before the plan year): the overhaul starts on day 145 of the
-    # plan year and runs to day 165, so it straddles January and February.
+def day_of(months, month_index: int) -> int:
+    """The day of the plan year on which a plan month starts."""
+    return sum(days_in(months, m) for m in range(month_index))
+
+
+def rule_month(result: Capacity, asset_id: str) -> int:
+    return int(jobs(result).loc[asset_id, "latest_month"])
+
+
+def test_an_overhaul_with_slack_is_a_maintenance_job_and_not_a_fixed_derate(assets, months, real_gold):
+    # 40 cycles is 160 days after as_of (the day before the plan year), so the unit fails on day 159 of the
+    # plan year. The planner's usual start, 14 days before that, is day 145: in January.
     result = compute(assets, months, real_gold, ruls={UNIT: 40})
 
-    by_month = lost(result, UNIT)
-    assert len(by_month) == 2
-    total_days = sum(by_month[m] * days_in(months, months.index(m)) for m in by_month.index)
-    assert total_days == pytest.approx(21)
-    assert set(result.detail["reason"]) == {"overhaul"}
+    assert result.detail.empty
+    assert np.array_equal(result.pipeline, np.ones(12))
+    job = jobs(result).loc[UNIT]
+    assert job["resource"] == "pipeline"
+    assert job["share"] == pytest.approx(UNIT_SHARE)
+    assert job["duration_days"] == 21
+    assert job["rule_start_day"] == 145
+    assert (job["earliest_month"], job["latest_month"]) == (0, 4)
 
 
-def test_a_shorter_predicted_remaining_life_moves_the_overhaul_derate_to_an_earlier_month(assets, months, real_gold):
-    # Both predictions sit below the model's healthy band, so both schedule an overhaul.
+def test_a_shorter_predicted_remaining_life_closes_the_overhaul_window_earlier(assets, months, real_gold):
     later = compute(assets, months, real_gold, ruls={UNIT: 80})
     sooner = compute(assets, months, real_gold, ruls={UNIT: 40})
 
-    assert first_month_with_loss(sooner, UNIT) < first_month_with_loss(later, UNIT)
-    # Pipeline availability dips in the earlier month only, and the dip moved with the overhaul.
-    dip_sooner = int(np.argmin(sooner.pipeline))
-    dip_later = int(np.argmin(later.pipeline))
-    assert dip_sooner < dip_later
+    assert rule_month(sooner, UNIT) < rule_month(later, UNIT)
 
 
-def test_an_overhaul_can_land_in_every_month_of_the_plan_year(assets, months, real_gold):
+def test_an_overhaul_window_can_close_in_every_month_of_the_plan_year(assets, months, real_gold):
     reached = set()
     for rul in range(RUL_CAP):
-        reached.update(lost(compute(assets, months, real_gold, ruls={UNIT: rul}), UNIT).index)
+        reached.update(compute(assets, months, real_gold, ruls={UNIT: rul}).maintenance["latest_month"])
 
-    assert reached == set(months)
+    assert reached == set(range(len(months)))
+
+
+def test_the_window_never_closes_after_the_usual_start_date(assets, months, real_gold):
+    for rul in range(4, RUL_CAP):
+        result = compute(assets, months, real_gold, ruls={UNIT: rul})
+        for job in result.maintenance.itertuples():
+            assert day_of(months, job.latest_month) <= job.rule_start_day < day_of(months, job.latest_month + 1)
 
 
 def test_the_overhauled_units_are_the_ones_that_truly_fail_inside_the_plan_year(
@@ -219,7 +232,8 @@ def test_the_overhauled_units_are_the_ones_that_truly_fail_inside_the_plan_year(
 
     result = build_capacity(assets, months, health, make_findings(), make_flood())
 
-    overhauled = set(result.detail.loc[result.detail["reason"] == "overhaul", "asset_id"])
+    fixed = set(result.detail.loc[result.detail["reason"] == "overhaul", "asset_id"])
+    overhauled = fixed | set(result.maintenance["asset_id"])
     true_end_of_life = truth.set_index("unit_id")["true_rul_cycles"] * DAYS_PER_CYCLE
     # A prediction can be off by a couple of months, so units failing close to the year's end may go either way.
     margin = 60
@@ -232,6 +246,8 @@ def test_an_end_of_life_beyond_the_plan_year_plans_no_overhaul(assets, months, r
     result = compute(assets, months, real_gold, ruls={UNIT: 500})
 
     assert result.detail.empty
+    assert result.maintenance.empty
+    assert list(result.maintenance.columns) == list(Capacity.MAINTENANCE_COLUMNS)
 
 
 def test_a_prediction_in_the_healthy_band_near_the_rul_cap_plans_no_overhaul(assets, months, real_gold):
@@ -239,25 +255,31 @@ def test_a_prediction_in_the_healthy_band_near_the_rul_cap_plans_no_overhaul(ass
     at_cap = compute(assets, months, real_gold, ruls={UNIT: 124.0})
     worn = compute(assets, months, real_gold, ruls={UNIT: 60.0})
 
-    assert at_cap.detail.empty
-    assert set(worn.detail["reason"]) == {"overhaul"}
+    assert at_cap.detail.empty and at_cap.maintenance.empty
+    assert list(worn.maintenance["asset_id"]) == [UNIT]
 
 
-def test_a_turbine_predicted_to_fail_now_is_overhauled_from_the_first_day(assets, months, real_gold):
-    result = compute(assets, months, real_gold, ruls={UNIT: 0.0})
-
-    assert first_month_with_loss(result, UNIT) == months[0]
-
-
-@pytest.mark.parametrize("predicted_rul", [0, 1, 3, 4])
-def test_an_overhaul_due_in_the_first_two_weeks_still_lasts_twenty_one_days(
+@pytest.mark.parametrize("predicted_rul", [0, 1, 3])
+def test_a_unit_at_end_of_life_is_overhauled_from_the_first_day_as_a_fixed_outage(
     assets, months, real_gold, predicted_rul
 ):
     result = compute(assets, months, real_gold, ruls={UNIT: predicted_rul})
 
+    assert result.maintenance.empty
+    assert set(result.detail["reason"]) == {"overhaul"}
     by_month = lost(result, UNIT)
+    assert by_month.index.min() == months[0]
     total_days = sum(by_month[m] * days_in(months, months.index(m)) for m in by_month.index)
     assert total_days == pytest.approx(capacity.OVERHAUL_DAYS)
+
+
+def test_a_unit_with_a_single_day_of_slack_has_a_job_that_must_start_in_the_first_month(
+    assets, months, real_gold
+):
+    result = compute(assets, months, real_gold, ruls={UNIT: 4})
+
+    job = jobs(result).loc[UNIT]
+    assert (job["rule_start_day"], job["earliest_month"], job["latest_month"]) == (1, 0, 0)
 
 
 # --- floods ----------------------------------------------------------------------------------------------
@@ -365,6 +387,8 @@ def test_the_capacity_node_sets_a_capacity_and_the_detail_table(run_context):
 
     assert isinstance(result, Capacity)
     assert result.months == plan_year(run_context.warehouse)
-    assert result.storage[0] < 1.0 and result.pipeline.min() < 1.0
+    assert result.storage[0] < 1.0
+    assert list(result.maintenance["asset_id"]) == [UNIT]
     assert run_context.warehouse.has_table("art_capacity_derates")
+    assert run_context.warehouse.has_table("art_maintenance_jobs")
     assert [d.id for d in registry.all()] == ["assets.capacity", "assets.health"]

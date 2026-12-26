@@ -3,6 +3,8 @@
 Each asset loses days of service to the rules below. The days an asset is down in a month, as a
 share of the month, are its ``lost_fraction``. A resource's availability in a month is
 ``1 - sum(capacity_share * lost_fraction)`` over the assets that provide it, never below zero.
+An overhaul that still has slack is not counted here: it becomes a maintenance job, and the supply
+plan chooses its month.
 
 Rules
 -----
@@ -13,10 +15,18 @@ flood           water depth at the site of at least 0.3 m                FLOOD_D
                                                                          of the storm month
 inspection:<c>  a finding of defect class <c> with confidence >= 0.5     REPAIR_DAYS[<c>] days from plan start
 reinspection    a finding with confidence below 0.5                      2 days from plan start
-overhaul        predicted end of life falls inside the plan year         21 days, starting 14 days before the end,
-                                                                         or with the plan year if that is later
+overhaul        predicted end of life falls inside the plan year         a 21 day maintenance job that must be
+                                                                         under way 14 days before the end
+                                                                         (see Overhauls)
 anomaly_alert   the anomaly detector alerts                              3 days from plan start
 =============== ======================================================== ==================================
+
+Overhauls
+---------
+The planner's usual rule starts an overhaul OVERHAUL_LEAD_DAYS (14) days before the predicted end of life.
+That is also the latest safe start, so a job's window runs from the first plan month to the month of that
+date: the supply plan can bring an overhaul forward but never push it past the usual margin. A unit with no
+slack left (the usual date is the first day of the plan, or earlier) keeps a fixed 21 day outage from day 0.
 
 Assumptions
 -----------
@@ -26,7 +36,7 @@ Assumptions
 - Days are charged to one reason only, in the order of the table (flood first), so an asset down for two
   reasons on the same day is not counted twice and the detail rows add up to the asset's loss.
 - An overhaul is planned only when the predicted end of life falls inside the plan year, even when the
-  planned start would.
+  usual start would.
 - The RUL model is trained on targets capped at RUL_CAP cycles (the usual C-MAPSS treatment: wear cannot
   be dated while a turbine is still healthy). A prediction near the cap therefore means "no datable wear yet".
   The cap is 500 days, past the end of the plan year, so such a unit gets no overhaul.
@@ -34,6 +44,7 @@ Assumptions
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -83,7 +94,8 @@ def build_capacity(
     _require_known_assets(assets, health.frame, findings.frame, flood.frame)
     calendar = _Calendar(months)
     repair_outages = _inspection_outages(findings.frame)
-    overhaul_outages = _overhaul_outages(health, calendar)
+    overhaul_starts = _usual_overhaul_starts(health, calendar)
+    overdue_overhauls = _fixed_overhaul_outages(overhaul_starts)
     alerted = set(health.frame.loc[health.frame["is_alert"].astype(bool), "asset_id"])
     flood_outages = _flood_outages(flood, calendar)
 
@@ -92,7 +104,7 @@ def build_capacity(
         outages = [
             *flood_outages.get(asset.asset_id, []),
             *repair_outages.get(asset.asset_id, []),
-            *overhaul_outages.get(asset.asset_id, []),
+            *overdue_overhauls.get(asset.asset_id, []),
             *([Outage(REASON_ANOMALY_ALERT, 0, ANOMALY_ALERT_DAYS)] if asset.asset_id in alerted else []),
         ]
         for reason, month, lost in _lost_fractions(outages, calendar):
@@ -104,7 +116,10 @@ def build_capacity(
     for row in detail.itertuples():
         available[row.resource][months.index(row.month)] -= shares[row.asset_id] * row.lost_fraction
     return Capacity(
-        months=months, detail=detail, **{r: np.clip(available[r], 0.0, 1.0) for r in RESOURCES}
+        months=months,
+        detail=detail,
+        maintenance=_maintenance_jobs(assets, overhaul_starts, calendar),
+        **{r: np.clip(available[r], 0.0, 1.0) for r in RESOURCES},
     )
 
 
@@ -129,6 +144,10 @@ class _Calendar:
 
     def days_in_month(self, month: int) -> int:
         return self.month_bounds[month + 1] - self.month_bounds[month]
+
+    def month_of(self, day: int) -> int:
+        """The index of the plan month that holds ``day``, which must be a day of the plan year."""
+        return bisect_right(self.month_bounds, day) - 1
 
 
 def _next_month(first_of_month: date) -> date:
@@ -169,16 +188,36 @@ def _finding_outage(predicted_class: str, confidence: float) -> Outage:
     return Outage(REASON_INSPECTION_PREFIX + predicted_class, 0, REPAIR_DAYS[predicted_class])
 
 
-def _overhaul_outages(health: AssetHealth, calendar: _Calendar) -> dict[str, list[Outage]]:
-    outages: dict[str, list[Outage]] = {}
+def _usual_overhaul_starts(health: AssetHealth, calendar: _Calendar) -> dict[str, int]:
+    """The day the planner's rule starts each overhaul, for the units predicted to fail inside the plan year."""
+    starts: dict[str, int] = {}
     for unit in health.frame.itertuples():
-        # A turbine predicted to be at its end of life already is overhauled from the first day.
+        # A turbine predicted to be at its end of life already counts as failing on the first day.
         days_left = max(round(unit.predicted_rul_cycles * DAYS_PER_CYCLE), 1)
         end_of_life = calendar.day_of(health.as_of) + days_left
         if 0 <= end_of_life < calendar.n_days:
-            start = max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # work already overdue still takes all its days
-            outages[unit.asset_id] = [Outage(REASON_OVERHAUL, start, OVERHAUL_DAYS)]
-    return outages
+            starts[unit.asset_id] = max(end_of_life - OVERHAUL_LEAD_DAYS, 0)  # overdue work starts at once
+    return starts
+
+
+def _fixed_overhaul_outages(starts: dict[str, int]) -> dict[str, list[Outage]]:
+    """The overhauls with no slack left, which are under way from the first day."""
+    return {
+        asset_id: [Outage(REASON_OVERHAUL, 0, OVERHAUL_DAYS)] for asset_id, start in starts.items() if start == 0
+    }
+
+
+def _maintenance_jobs(assets: pd.DataFrame, starts: dict[str, int], calendar: _Calendar) -> pd.DataFrame:
+    """The overhauls that can still be moved: any month up to the one the usual start falls in."""
+    rows = []
+    for asset in assets.itertuples():
+        start = starts.get(asset.asset_id, 0)
+        if start > 0:
+            rows.append((
+                asset.asset_id, asset.resource, asset.capacity_share, OVERHAUL_DAYS,
+                0, calendar.month_of(start), start,
+            ))
+    return pd.DataFrame(rows, columns=list(Capacity.MAINTENANCE_COLUMNS))
 
 
 def _flood_outages(flood: FloodImpact, calendar: _Calendar) -> dict[str, list[Outage]]:
