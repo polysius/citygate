@@ -127,6 +127,12 @@ The premium is a lower bound. Only the commitments are fixed before the surge is
 year the plan reacts in every month, including the months before the storm, as if it knew from the start
 whether the storm will come.
 
+The brief's requirement R2 asks for 98 percent service in every fitted weather year under every surge, and
+it is judged on the single worst case, not on averages. For each case the plan also stores a ceiling: the most
+any commitment could serve, ignoring cost. On seed 7 the worst case sits at that ceiling for both the optimised
+plan and the rule of thumb. R2 therefore fails for lack of capacity, not because of a planning choice.
+[RESULTS.md](RESULTS.md) gives how much more gas the target would need and which resources would supply it.
+
 The console's Plan tab shows each surge state beside the premium. `GET /plan` returns both, `citygate ask`
 can answer what flood risk adds, and the Academy's supply section teaches it.
 
