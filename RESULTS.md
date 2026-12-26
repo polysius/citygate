@@ -140,6 +140,8 @@ Uptake counts only the enrolments that showing an offer causes, measured against
 5 who is never shown one. Over the plan year the offers are expected to cause 13,836 extra
 enrolments, scaled to Massachusetts customer counts. They remove 35 MMcf of residential demand.
 
+Showing each offered customer their top 3 offers is estimated to cause 1.07% incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at 1.53%, so the estimate is 30% below the truth.
+
 ## Revenue variance
 
 Real data.

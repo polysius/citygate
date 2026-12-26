@@ -51,6 +51,18 @@ def hdd_weights(months: tuple[date, ...], normal_hdd: np.ndarray) -> np.ndarray:
     return hdd / hdd.sum()
 
 
+def offered_customers(customers: pd.DataFrame) -> pd.Series:
+    """Ids of the residential customers who are shown offers: everyone outside the holdout."""
+    residential = customers.loc[customers["segment"] == RESIDENTIAL, "customer_id"]
+    return residential[~in_holdout(residential)]
+
+
+def shown_offers(recommendations: pd.DataFrame, customers: pd.DataFrame) -> pd.DataFrame:
+    """The recommendations the program acts on: each offered customer's top offers."""
+    is_top = recommendations["rank"] <= TOP_OFFERS
+    return recommendations[is_top & recommendations["customer_id"].isin(offered_customers(customers))]
+
+
 def expected_enrolments(
     recommendations: pd.DataFrame, customers: pd.DataFrame, offers: pd.DataFrame, uptake_scale: float
 ) -> pd.DataFrame:
@@ -58,10 +70,8 @@ def expected_enrolments(
 
     Returns columns offer_category, enrollments, annual_therms.
     """
-    residential = customers.loc[customers["segment"] == RESIDENTIAL, "customer_id"]
-    shown = set(residential[~in_holdout(residential)])  # the holdout is never shown an offer
-    top = recommendations[(recommendations["rank"] <= TOP_OFFERS) & recommendations["customer_id"].isin(shown)]
-    top = top.merge(offers[["offer_id", "category", "annual_therm_savings"]], on="offer_id")
+    offer_columns = offers[["offer_id", "category", "annual_therm_savings"]]
+    top = shown_offers(recommendations, customers).merge(offer_columns, on="offer_id")
     top = top.assign(
         enrollments=top["enroll_probability"] * uptake_scale,
         annual_therms=top["enroll_probability"] * uptake_scale * top["annual_therm_savings"],

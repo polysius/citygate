@@ -219,6 +219,15 @@ def affinity_matrix(rng: np.random.Generator, customers: pd.DataFrame, offers: p
 # --- Events ------------------------------------------------------------------------------------
 
 
+def _click_probability(affinity: np.ndarray) -> np.ndarray:
+    """The chance that a customer shown an offer clicks it."""
+    return _sigmoid(CLICK_BASE + CLICK_SLOPE * affinity)
+
+
+def _enrolment_after_click_probability(affinity: np.ndarray) -> np.ndarray:
+    return _sigmoid(ENROLL_BASE + ENROLL_SLOPE * affinity)
+
+
 def _event_days(rng: np.random.Generator, size: int) -> np.ndarray:
     """Days since LOG_START, denser in autumn when heating campaigns run."""
     days = np.arange((LOG_END - LOG_START).days + 1)
@@ -279,9 +288,9 @@ def _shown_offers(
     )
 
     z = affinity[customer, offer]
-    clicked = rng.random(len(customer)) < _sigmoid(CLICK_BASE + CLICK_SLOPE * z)
+    clicked = rng.random(len(customer)) < _click_probability(z)
     click_time = view_time + pd.to_timedelta(rng.exponential(1.0, len(customer)), unit="D")
-    enrolled = clicked & (rng.random(len(customer)) < _sigmoid(ENROLL_BASE + ENROLL_SLOPE * z))
+    enrolled = clicked & (rng.random(len(customer)) < _enrolment_after_click_probability(z))
     enroll_time = click_time + pd.to_timedelta(rng.exponential(5.0, len(customer)), unit="D")
 
     events = pd.concat([
@@ -351,12 +360,38 @@ def make_world(
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Customers, offers and interactions for ``seed``; the same arguments always give the same frames."""
     settings = Settings(data_dir=Path("."), seed=seed)
+    customers, offers, event_rng, affinity = _people_offers_and_affinity(settings, n_customers, n_offers)
+    events = make_interactions(event_rng, _rng(settings, OWN_ENROLMENT_STREAM), customers, offers, affinity)
+    return customers, offers, events
+
+
+def _people_offers_and_affinity(
+    settings: Settings, n_customers: int, n_offers: int
+) -> tuple[pd.DataFrame, pd.DataFrame, np.random.Generator, np.ndarray]:
+    """The part of the world drawn before any event, and the event stream as it stands after drawing it."""
     customers = make_customers(_rng(settings, CUSTOMER_STREAM), n_customers)
     offers = make_offers(_rng(settings, OFFER_STREAM), n_offers)
     event_rng = _rng(settings, EVENT_STREAM)
-    affinity = affinity_matrix(event_rng, customers, offers)
-    events = make_interactions(event_rng, _rng(settings, OWN_ENROLMENT_STREAM), customers, offers, affinity)
-    return customers, offers, events
+    return customers, offers, event_rng, affinity_matrix(event_rng, customers, offers)
+
+
+def true_enrolment_probability(
+    seed: int, shown: pd.DataFrame, n_customers: int = DEFAULT_CUSTOMERS, n_offers: int = DEFAULT_OFFERS
+) -> np.ndarray:
+    """The chance that showing an offer once makes the customer enrol, for each (customer_id, offer_id) row.
+
+    This is the truth behind the recommender's ``enroll_probability``, taken from the probabilities that
+    generate the log for ``seed`` and not from the events drawn with them. Enrolments that need no offer
+    are not in it, because showing the offer does not cause them.
+    """
+    settings = Settings(data_dir=Path("."), seed=seed)
+    customers, offers, _, affinity = _people_offers_and_affinity(settings, n_customers, n_offers)
+    customer = pd.Index(customers["customer_id"]).get_indexer(shown["customer_id"])
+    offer = pd.Index(offers["offer_id"]).get_indexer(shown["offer_id"])
+    if (customer < 0).any() or (offer < 0).any():
+        raise ValueError(f"some shown customers or offers are not in the simulated world of seed {seed}")
+    z = affinity[customer, offer]
+    return _click_probability(z) * _enrolment_after_click_probability(z)
 
 
 def generate(settings: Settings, *, n_customers: int = DEFAULT_CUSTOMERS, n_offers: int = DEFAULT_OFFERS) -> list[Path]:

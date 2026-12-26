@@ -1,9 +1,14 @@
+import math
+
+import numpy as np
 import pandas as pd
+import pytest
 
 from citygate.core.catalog import SOURCES_BY_NAME
 from citygate.core.settings import Settings
+from citygate.recsys import synth
 from citygate.recsys.domain import CATEGORY_NAMES, in_holdout
-from citygate.recsys.synth import LOG_END, generate, make_world
+from citygate.recsys.synth import LOG_END, generate, make_world, true_enrolment_probability
 
 SOURCES = ("customers", "offers", "interactions")
 
@@ -107,3 +112,23 @@ def test_same_seed_world_is_identical_across_calls():
     first, second = make_world(3, 150, 30), make_world(3, 150, 30)
     for a, b in zip(first, second, strict=True):
         pd.testing.assert_frame_equal(a, b)
+
+
+def test_true_enrolment_probability_is_click_chance_times_enrolment_after_a_click(monkeypatch):
+    affinity = np.zeros((3, 10))
+    affinity[1, 2] = 1.0
+    monkeypatch.setattr(synth, "affinity_matrix", lambda rng, customers, offers: affinity)
+    shown = pd.DataFrame({"customer_id": ["C00001", "C00002"], "offer_id": ["O0001", "O0003"]})
+
+    truth = true_enrolment_probability(7, shown, n_customers=3, n_offers=10)
+
+    # Log-odds of a click are -2.2 + 1.6 z and of enrolling after it -6 + z.
+    average_taste = 1 / (1 + math.exp(2.2)) * 1 / (1 + math.exp(6.0))
+    keen = 1 / (1 + math.exp(0.6)) * 1 / (1 + math.exp(5.0))
+    assert truth == pytest.approx([average_taste, keen])
+
+
+def test_true_enrolment_probability_rejects_an_offer_the_world_does_not_have():
+    shown = pd.DataFrame({"customer_id": ["C00001"], "offer_id": ["O9999"]})
+    with pytest.raises(ValueError, match="not in the simulated world"):
+        true_enrolment_probability(7, shown, n_customers=3, n_offers=10)
