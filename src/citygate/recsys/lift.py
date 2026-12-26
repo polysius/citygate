@@ -51,16 +51,18 @@ def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
         raise ValueError("no offered customer clicked an offer, so there is nothing to measure lift on")
 
     holdout_enrolments = int(enrolments["customer_id"].isin(holdout).sum())
-    base_rate = holdout_enrolments / len(holdout)
-    extra = enrolments["customer_id"].isin(offered).sum() - base_rate * len(offered)
+    offered_enrolments = int(enrolments["customer_id"].isin(offered).sum())
+    # Offered enrolments less what the holdout's rate predicts for them, with a whole-number numerator so that
+    # offers that add nothing give exactly zero rather than a rounding leftover.
+    extra = (offered_enrolments * len(holdout) - holdout_enrolments * len(offered)) / len(holdout)
 
     times = pd.to_datetime(events["ts"])
     last_year = times.max() - pd.Timedelta(days=PARTICIPATION_DAYS)
     recent = events.loc[(times > last_year) & (events["event"] == "enroll"), "customer_id"]
     participation = compare_proportions(holdout.isin(recent), offered.isin(recent), ALPHA)
     return ProgramLift(
-        participation, enrolments_per_click=max(float(extra) / clicks, 0.0), holdout_enrolments=holdout_enrolments,
-        holdout_noise=_holdout_noise(holdout_enrolments, scale=len(offered) / len(holdout), extra=float(extra)),
+        participation, enrolments_per_click=max(extra / clicks, 0.0), holdout_enrolments=holdout_enrolments,
+        holdout_noise=_holdout_noise(holdout_enrolments, scale=len(offered) / len(holdout), extra=extra),
     )
 
 

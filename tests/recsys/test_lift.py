@@ -1,3 +1,5 @@
+import math
+
 import pandas as pd
 import pytest
 
@@ -41,6 +43,15 @@ def test_the_holdout_noise_is_one_standard_error_of_the_extra_enrolments():
     lift = estimate_lift(customers(HOLDOUT + OFFERED), events)
     assert lift.holdout_enrolments == 4
     assert lift.holdout_noise == pytest.approx(8 / 24)
+
+
+def test_a_lift_of_exactly_zero_has_no_noise_figure():
+    # 7 of 10 and 252 of 360 enrol: the same rate, which 7 / 10 * 360 in floating point leaves a hair off 252.
+    holdout, offered = list(IDS[in_holdout(IDS)][:10]), list(IDS[~in_holdout(IDS)][:360])
+    events = log(enrolments(holdout[:7]) + enrolments(offered[:252]) + clicks(offered[:100]))
+    lift = estimate_lift(customers(holdout + offered), events)
+    assert lift.enrolments_per_click == 0
+    assert lift.holdout_noise == math.inf
 
 
 def test_offers_that_add_nothing_over_the_holdout_cause_nothing():

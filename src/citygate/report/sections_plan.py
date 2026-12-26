@@ -386,6 +386,16 @@ def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> 
     )
 
 
+def at_limit_clause(limits: str, shown: str) -> str:
+    """What the capacity probe shows: a little more of each listed resource serves more gas.
+
+    Not that one resource alone could close the whole shortfall: storage, for one, also runs out of gas.
+    """
+    if "," in limits:
+        return f"; in that case {shown} are all at their limits, and more of any of them would serve more"
+    return f"; in that case {shown} is at its limit, and more of it would serve more"
+
+
 def _limits_clause(bound, scope: Scope, book: ClaimBook) -> str:
     if not bound.limits:
         return ""
@@ -395,7 +405,7 @@ def _limits_clause(bound, scope: Scope, book: ClaimBook) -> str:
         scope, bound.limits, value=bound.limits, sql=sql,
         text=f"Resources at their limit in that case: {bound.limits}",
     )
-    return f"; more of any of these would supply it: {limits}"
+    return at_limit_clause(bound.limits, limits)
 
 
 def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> dict[str, list[Cell]]:

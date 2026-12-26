@@ -131,7 +131,7 @@ The brief's requirement R2 asks for 98 percent service in every fitted weather y
 it is judged on the single worst case, not on averages. For each case the plan also stores a ceiling: the most
 any commitment could serve, ignoring cost. On seed 7 the worst case sits at that ceiling for both the optimised
 plan and the rule of thumb. R2 therefore fails for lack of capacity, not because of a planning choice.
-[RESULTS.md](RESULTS.md) gives how much more gas the target would need and which resources would supply it.
+[RESULTS.md](RESULTS.md) gives how much more gas the target would need and which resources are at their limit.
 
 The console's Plan tab shows each surge state beside the premium. `GET /plan` returns both, `citygate ask`
 can answer what flood risk adds, and the Academy's supply section teaches it.

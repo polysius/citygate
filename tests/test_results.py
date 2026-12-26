@@ -257,8 +257,8 @@ def _surge_outcomes_with_ceiling(worst_case_ceiling):
     ("ceiling", "sentence"),
     [
         (0.91, "No commitment could serve more than 91.00% in the worst case, which the optimised plan reaches, "
-               "and reaching 98% needs 70 MMcf more gas in the months that run short (any of these would supply "
-               "it: peaking)."),
+               "and reaching 98% needs 70 MMcf more gas in the months that run short; in that case peaking is at "
+               "its limit, and more of it would serve more."),
         (0.95, "No commitment could serve more than 95.00% in the worst case, above the optimised plan's worst "
                "case, and reaching 98% needs 30 MMcf more"),
         (0.985, "The most that could be served in the worst case is 98.00%, so capacity does not rule out"),

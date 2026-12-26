@@ -41,7 +41,7 @@ from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, surge_label
 from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
-from citygate.report.sections_plan import SERVICE_TARGET
+from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
@@ -543,7 +543,7 @@ def _capacity_bound_sentence(surges: pd.DataFrame, lowest: float) -> str:
         )
     at_ceiling = bound.is_reached_by(lowest)
     reached = "which the optimised plan reaches" if at_ceiling else "above the optimised plan's worst case"
-    limits = f" (any of these would supply it: {bound.limits})" if bound.limits else ""
+    limits = at_limit_clause(bound.limits, bound.limits) if bound.limits else ""
     return (
         f" No commitment could serve more than {ceiling} in the worst case, {reached}, and reaching "
         f"{SERVICE_TARGET:.0%} needs {bound.shortfall_mmcf:,.0f} MMcf more gas in the months that run short{limits}."
