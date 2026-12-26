@@ -121,6 +121,9 @@ def test_a_shorter_weather_window_replays_only_the_latest_years(
 
     assert shorter.weather_years == tuple(range(2011, 2026))
     np.testing.assert_allclose(shorter.total_mmcf, scenario_runs["base"].total_mmcf[-15:])
+    assert shorter.reference.weather_years == scenario_runs["base"].weather_years
+    np.testing.assert_allclose(shorter.reference.total_mmcf, scenario_runs["base"].total_mmcf)
+    assert scenario_runs["base"].reference is None
 
 
 def test_a_weather_window_with_fewer_years_than_held_out_folds_is_refused(

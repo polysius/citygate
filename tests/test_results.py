@@ -14,7 +14,8 @@ MONTHS = [date(2026, month, 1) for month in range(9, 13)] + [date(2027, month, 1
 JANUARY, FEBRUARY = 4, 5
 
 
-def _strategies(optimised=(100.0, 110.0), rule=(130.0, 131.0), fixed=(104.0, 116.0)):
+def _strategies(optimised=(100.0, 110.0), rule=(130.0, 131.0), fixed=(104.0, 116.0), reference=None):
+    """``reference`` is the (cost, lowest served) on the default window; by default the fit's own figures."""
     rows = []
     for name, (in_sample, held_out) in (
         ("optimised", optimised), ("rule_of_thumb", rule), ("optimised_fixed_maintenance", fixed)
@@ -22,7 +23,13 @@ def _strategies(optimised=(100.0, 110.0), rule=(130.0, 131.0), fixed=(104.0, 116
         rows.append((name, in_sample, 0.999))
         rows.append((name + "_out_of_sample", held_out, 0.998))
     frame = pd.DataFrame(rows, columns=["strategy", "expected_cost_musd", "served_fraction"])
-    return frame.assign(flood_risk_premium_musd=0.41)
+    fitted = ~frame["strategy"].str.endswith("_out_of_sample")
+    cost, lowest = reference or (frame["expected_cost_musd"], 0.91)
+    return frame.assign(
+        flood_risk_premium_musd=0.41,
+        reference_expected_cost_musd=pd.Series(cost, index=frame.index).where(fitted),
+        reference_lowest_served_fraction=pd.Series(lowest, index=frame.index).where(fitted),
+    )
 
 
 def _supply_plan(peaking_months=(JANUARY, FEBRUARY), nomination=1000.0):
@@ -451,7 +458,7 @@ def test_a_bias_the_actual_weather_does_not_remove_is_not_blamed_on_the_weather_
 
 def _window_run(weather_years):
     return _tables(
-        art_plan_strategies=_strategies(optimised=(98.0, 101.5)),
+        art_plan_strategies=_strategies(optimised=(98.0, 101.5), reference=(100.3, 0.90)),
         art_demand_scenarios=_scenarios(weather_years=weather_years).query("scenario == 0"),
     )
 
@@ -464,6 +471,19 @@ def test_the_weather_window_table_shows_cost_worst_case_and_bias_of_each_window(
     assert "| 2 (baseline) | 110.0 | 91.00% | +5.0% |" in text
     assert "| 1 | 101.5 | 91.00% | +3.0% |" in text
     assert "The 1-year window leaves out weather year 2015, where the baseline's lowest single case falls." in text
+
+
+def test_a_shorter_window_is_compared_with_the_baseline_on_the_same_years_first():
+    backtest = pd.concat([_backtest(count=2), _backtest(count=1)])
+
+    text = _render(_tables(eval_scenario_backtest=backtest), [("weather_year_count=1", _window_run((2014, 2014)))])
+
+    same_years = text.index("| 2 (baseline) | 100.0 | 91.00% |")
+    assert same_years < text.index("| 1 | 100.3 | 90.00% |") < text.index("| 1 | 101.5 |")
+    assert "costed on the same 2 weather years, those of the baseline." in _flat(text)
+    assert "judged on different years" in _flat(text)
+    # The what-if table's change is like for like too: not the 98.0 the plan expects on its own year.
+    assert "| `weather_year_count=1` | 100.3 | +0.3 |" in text
 
 
 def test_no_weather_window_section_when_no_run_changed_the_window():

@@ -139,7 +139,11 @@ class Forecast(Artifact):
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class ScenarioSet(Artifact):
-    """Monthly demand for the plan year under each historical weather year, in MMcf."""
+    """Monthly demand for the plan year under each historical weather year, in MMcf.
+
+    ``reference`` is the same plan year replayed over the default weather window, set only when this set replays a
+    different one. Plans fitted to different windows are compared on it. It is not stored in the warehouse.
+    """
 
     KIND: ClassVar[str] = "ScenarioSet"
 
@@ -147,6 +151,7 @@ class ScenarioSet(Artifact):
     weather_years: tuple[int, ...]
     residential_mmcf: np.ndarray  # (scenarios, 12)
     commercial_mmcf: np.ndarray  # (scenarios, 12)
+    reference: ScenarioSet | None = None
 
     def __post_init__(self) -> None:
         expected = (len(self.weather_years), MONTHS_PER_PLAN)
@@ -459,6 +464,9 @@ class SupplyPlan(Artifact):
 
     ``strategy_outcomes`` holds every strategy in every weather year, the probability-weighted mean over the
     surge states; ``strategies`` summarises it. A held-out strategy is costed in the year it was held out.
+
+    The ``reference_...`` columns of ``strategies`` cost each fitted strategy's commitments on the default weather
+    window, so that runs fitted to different windows can be compared. Held-out rows leave them blank.
     """
 
     KIND: ClassVar[str] = "SupplyPlan"

@@ -165,6 +165,43 @@ def test_a_single_weather_year_leaves_nothing_to_hold_out(gas_monthly):
     assert list(plan.strategies["strategy"]) == [OPTIMISED, RULE_OF_THUMB]
 
 
+# --- The reference weather years --------------------------------------------------------------------
+
+
+def _reference_scores(plan: SupplyPlan) -> pd.Series:
+    columns = ["reference_expected_cost_musd", "reference_lowest_served_fraction"]
+    return plan.strategies.set_index("strategy").loc[OPTIMISED, columns]
+
+
+def test_a_plan_fitted_to_the_reference_years_scores_the_same_on_them(baseline):
+    scores = _reference_scores(baseline)
+
+    assert scores["reference_expected_cost_musd"] == baseline.expected_cost_musd
+    assert scores["reference_lowest_served_fraction"] == pytest.approx(
+        baseline.surge_outcomes["served_fraction"].min()
+    )
+
+
+def test_a_plan_fitted_to_mild_years_is_costed_on_the_reference_years_too(gas_monthly):
+    every_year = with_one_extreme_year()
+    mild = ScenarioSet(
+        months=MONTHS,
+        weather_years=every_year.weather_years[:5],
+        residential_mmcf=every_year.residential_mmcf[:5],
+        commercial_mmcf=every_year.commercial_mmcf[:5],
+        reference=every_year,
+    )
+
+    plan = plan_with(gas_monthly, scenarios=mild)
+    scores = _reference_scores(plan)
+
+    # The extreme January is in the reference years only, so the plan is dearer and serves less there.
+    assert scores["reference_expected_cost_musd"] > plan.expected_cost_musd
+    assert scores["reference_lowest_served_fraction"] < plan.surge_outcomes["served_fraction"].min()
+    held_out = plan.strategies.set_index("strategy").loc[OPTIMISED_OUT_OF_SAMPLE]
+    assert pd.isna(held_out["reference_expected_cost_musd"])
+
+
 # --- Prices -----------------------------------------------------------------------------------------
 
 
