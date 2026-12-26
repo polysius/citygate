@@ -122,6 +122,14 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "surge (the same on every month's row, and 1 summed over the surges; surge_m 0 is no damaging "
             "surge) and pipeline_lost, peaking_lost and storage_lost, the share of each resource it takes away."
         ),
+        "art_site_protection": (
+            "Which sites are worth protecting from flood: the optimised plan re-solved with one flooded site "
+            "protected, one row per asset_id, and one row with asset_id 'every site'. resource is what the site "
+            "feeds (NULL for 'every site'), protected_cost_musd the expected cost with it protected, value_musd "
+            "the expected cost saved in the plan year (the most a year of protection is worth to the plan, under "
+            "assumed surge probabilities, leaving out repair costs and safety) and lowest_served_fraction the "
+            "single worst case with it protected; the service target is met at 0.98 or more."
+        ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "
             "lost_fraction and the reason (health, flood, defect). Overhauls that can "

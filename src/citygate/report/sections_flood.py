@@ -4,17 +4,28 @@ from __future__ import annotations
 
 import pandas as pd
 
+from citygate.core.contracts import EVERY_SITE
 from citygate.decision.planning import (
     FLOOD_MOVE_TOLERANCE_MMCF,
     OPTIMISED,
     commitments_moved_by_flood,
+    sites_by_value,
 )
 from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import month_key, month_label, musd, percent, plain, table
 from citygate.report.inputs import BriefArtifacts, BriefContext
-from citygate.report.sections_plan import SURGE_OUTCOMES_TABLE, cite_lowest_year_served, service, strategy_row
+from citygate.report.sections_plan import (
+    SERVICE_TARGET,
+    SURGE_OUTCOMES_TABLE,
+    cite_lowest_year_served,
+    service,
+    strategy_row,
+)
 
 OUTCOMES_TABLE = SURGE_OUTCOMES_TABLE
+PROTECTION_TABLE = "art_site_protection"
+# A value below this would print as $0.00M.
+NO_VALUE_MUSD = 0.005
 # Served fractions closer than this are the same result reached by two solves.
 SAME_SERVICE = 1e-9
 
@@ -154,6 +165,49 @@ def _commitment_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook) ->
     return f"Flood risk changed {count_cited} commitments of the optimised plan {compared}: {'; '.join(parts)}."
 
 
+def _protection_sentence(site_protection: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
+    """Which site is most worth protecting from flood, and whether that would be enough for R2."""
+    sites = sites_by_value(site_protection)
+    if sites.empty:
+        return "No supply site loses capacity under these surges, so there is none to protect."
+    top = sites.iloc[0]
+    value, lowest = float(top["value_musd"]), float(top["lowest_served_fraction"])
+    if value < NO_VALUE_MUSD:
+        return "Protecting any one flooded site would not lower the plan's expected cost."
+    of_sites = f"asset_id <> {sql_literal(EVERY_SITE)}"
+    top_row = f"asset_id = {sql_literal(top['asset_id'])}"
+    most_valuable = scope.rows("asset_id AS value", PROTECTION_TABLE, of_sites)
+    site_cited = book.cite_artifact(
+        scope, str(top["asset_id"]), value=str(top["asset_id"]), recomputes=True,
+        text=f"Flooded site whose protection is worth most to the plan: {top['asset_id']}",
+        sql=f"{most_valuable}\nORDER BY value_musd DESC, asset_id\nLIMIT 1",
+    )
+    value_cited = book.cite_artifact(
+        scope, musd(value), value=value,
+        text=f"Expected plan cost a year of protecting {top['asset_id']} saves, in $M: {value:.4f}",
+        sql=scope.select("max(value_musd)", PROTECTION_TABLE, top_row),
+    )
+    lowest_cited = book.cite_artifact(
+        scope, service(lowest), value=lowest,
+        text=f"Lowest served fraction in any case with {top['asset_id']} protected: {lowest:.4f}",
+        sql=scope.select("max(lowest_served_fraction)", PROTECTION_TABLE, top_row),
+    )
+    meets = "meets" if lowest >= SERVICE_TARGET else "misses"
+    return (
+        f"The flooded site most worth protecting is {site_cited}: it saves {value_cited} of expected cost in the "
+        f"plan year, the most a year of protection is worth to the plan, and leaves a worst case of "
+        f"{lowest_cited}, which {meets} the {SERVICE_TARGET:.0%} target of R2. The value rests on the assumed "
+        "surge probabilities and is a lower bound on what protection is worth: it prices unserved gas at the "
+        "filed penalty only and leaves out repair costs and safety."
+    )
+
+
+def _protection_paragraph(plan, scope: Scope, book: ClaimBook) -> str:
+    if plan.site_protection.empty:
+        return ""
+    return f"<p>{_protection_sentence(plan.site_protection, scope, book)}</p>"
+
+
 def flood_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     heading = '<h2 id="flood">Flood risk</h2>'
     plan = arts.plan
@@ -180,4 +234,5 @@ years it was fitted to.</strong></p>
 averages for the optimised plan is {lowest_average}. An average can hide a worse storm, so R2 is judged on the
 single worst case.
 {_worst_case_sentence(surges, scope, book)}</p>
-<p>{_commitment_sentence(arts, scope, book)}</p>"""
+<p>{_commitment_sentence(arts, scope, book)}</p>
+{_protection_paragraph(plan, scope, book)}"""

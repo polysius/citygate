@@ -19,7 +19,7 @@ import pandas as pd
 
 from citygate.agent.benchmark import load_questions
 from citygate.assets.health import FALSE_ALARM_RATE
-from citygate.core.contracts import RESOURCES
+from citygate.core.contracts import EVERY_SITE, RESOURCES
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import summarise_capacity_bound
@@ -30,6 +30,7 @@ from citygate.decision.planning import (
     RULE_OF_THUMB,
     MovedCommitments,
     commitments_moved_by_flood,
+    sites_by_value,
 )
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backtest, scenario_bias
@@ -52,7 +53,7 @@ RUN_TABLES = (
     "art_demand_scenarios", "art_demand_adjustment", "art_forecast_backtest", "art_forecast_points",
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
     "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
-    "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states",
+    "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states", "art_site_protection",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -524,6 +525,7 @@ def _flood_section(tables: Tables) -> str:
         _moved_by_flood_sentence(commitments_moved_by_flood(
             tables["art_supply_plan"], tables["art_maintenance_schedule"]
         )),
+        _protection_section(tables["art_site_protection"]),
     ])
 
 
@@ -618,6 +620,47 @@ def _moved_by_flood_sentence(moved: MovedCommitments) -> str:
         parts.append(f"peaking contracts in {_join([_month(m) for m in moved.peaking_months])}")
     parts += [f"the timing of the {asset_id} overhaul" for asset_id in moved.overhauls]
     return f"Flood risk changed these commitments of the optimised plan: {'; '.join(parts)}."
+
+
+def _protection_section(site_protection: pd.DataFrame) -> str:
+    """Which flooded sites are worth protecting, and up to what cost a year."""
+    sites = sites_by_value(site_protection)
+    if sites.empty:
+        return "No supply site loses capacity under these surges, so there is none to protect."
+    every_site = site_protection[site_protection["asset_id"] == EVERY_SITE]
+    rows = [
+        [
+            row.asset_id,
+            row.resource if pd.notna(row.resource) else "",
+            f"{row.value_musd:,.2f}",
+            f"{row.lowest_served_fraction:.2%}",
+            "yes" if row.lowest_served_fraction >= SERVICE_TARGET else "no",
+        ]
+        for row in pd.concat([sites, every_site]).itertuples()
+    ]
+    header = [
+        "Site protected", "Feeds", "Expected plan cost saved a year ($M)",
+        "Lowest share of demand served in any weather year", f"Meets the {SERVICE_TARGET:.0%} target",
+    ]
+    return "\n\n".join(["### Protecting sites from flood", _protection_lead(sites.iloc[0]), _table(header, rows)])
+
+
+def _protection_lead(top: pd.Series) -> str:
+    if top["value_musd"] < NO_DIFFERENCE_MUSD:
+        found = "Protecting any one flooded site changes expected cost by less than $0.1M."
+    else:
+        meets = "meets" if top["lowest_served_fraction"] >= SERVICE_TARGET else "misses"
+        found = (
+            f"The site most worth protecting is {top['asset_id']}: up to ${top['value_musd']:,.2f}M a year to the "
+            f"plan, and with it protected the worst case {meets} the {SERVICE_TARGET:.0%} target."
+        )
+    return (
+        f"{found} Each row re-solves the optimised plan with that protection. The saving is the most a year of "
+        "protection is worth to the plan under the surge probabilities above, which are assumptions of the twin. "
+        "It is a lower bound on what protection is worth, as the premium is: unserved gas costs the filed penalty "
+        "only, and repair costs and safety are left out. Protecting a site need not lift the worst case when "
+        "another resource binds."
+    )
 
 
 # --- What-if runs ------------------------------------------------------------------------------

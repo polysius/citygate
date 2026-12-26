@@ -444,6 +444,17 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     assert set(worst["method"]) == {"recomputes"}
 
 
+def test_the_flood_section_names_the_site_most_worth_protecting(rendered):
+    _, claims, soup = rendered
+    text = section_text(soup, "flood")
+
+    assert "most worth protecting is LNG-A: it saves $0.30M" in text
+    assert "worst case of 97.5%, which misses the 98% target of R2" in text
+    assert "leaves out repair costs and safety" in text
+    site = claims[claims["text"].str.startswith("Flooded site whose protection")]
+    assert list(site["method"]) == ["recomputes"]
+
+
 def test_flood_risk_that_moves_no_commitment_is_reported_from_the_stored_commitments(rendered):
     _, claims, soup = rendered
     text = section_text(soup, "flood")

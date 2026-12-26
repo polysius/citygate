@@ -17,6 +17,8 @@ turned weather years into scenarios are the same in every fold.
 With flood risk the scenarios are weather year x storm-surge state (see SupplyAssumptions.surge_states).
 The folds still split by weather year, and every figure is the probability-weighted mean over the surges.
 The in-sample strategies are also fitted without any flood, and the difference in cost is the risk premium.
+
+The optimised plan is also re-solved with each flooded site protected (see value_site_protection).
 """
 
 from dataclasses import dataclass, replace
@@ -26,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from citygate.core.contracts import (
+    EVERY_SITE,
     MONTHS_PER_PLAN,
     RESOURCES,
     Capacity,
@@ -379,6 +382,49 @@ def _no_state_loses_capacity(capacity: Capacity) -> bool:
     )
 
 
+def value_site_protection(
+    demand: np.ndarray,
+    prices: np.ndarray,
+    terms: SupplyTerms,
+    capacity: Capacity,
+    expected_cost_musd: float,
+    time_limit_seconds: float | None = None,
+) -> pd.DataFrame:
+    """What protecting each flooded site from flood is worth to the optimised plan in the plan year.
+
+    ``value_musd`` is ``expected_cost_musd``, the optimised plan's cost, less its cost when re-solved with the
+    site protected. It is the most a year of protection is worth to the plan, and holds only under the twin's
+    surge state probabilities, which are assumed and not measured. As a measure of what protection is worth it
+    is a lower bound in the same sense as the flood premium: unserved gas costs the filed penalty and nothing
+    else, and repair costs and safety are left out. The plan minimises expected cost and not the worst case, so
+    protecting a site may not lift ``lowest_served_fraction``, for one when another resource binds.
+
+    The ``EVERY_SITE`` row is the same program as the plan fitted with no storm possible, so its cost equals the
+    optimised strategy's ``expected_cost_without_flood_risk_musd``, to the solver's gap. Every surge state is
+    then left with the capacity of no storm, a what-if storm's included.
+    """
+    rows = []
+    for protection in capacity.protections:
+        protected = solve_supply_plan(
+            demand, prices, assumptions_from_terms(terms, protection.capacity),
+            time_limit_seconds=time_limit_seconds,
+        )
+        rows.append({
+            "asset_id": protection.asset_id,
+            "resource": protection.resource,
+            "protected_cost_musd": protected.expected_cost_musd,
+            "value_musd": expected_cost_musd - protected.expected_cost_musd,
+            "lowest_served_fraction": lowest_served_fraction(protected),
+        })
+    return pd.DataFrame(rows, columns=list(SupplyPlan.PROTECTION_COLUMNS))
+
+
+def sites_by_value(site_protection: pd.DataFrame) -> pd.DataFrame:
+    """The single-site rows, the most valuable first."""
+    sites = site_protection[site_protection["asset_id"] != EVERY_SITE]
+    return sites.sort_values(["value_musd", "asset_id"], ascending=[False, True])
+
+
 def plan_supply(
     scenarios: ScenarioSet,
     adjustment: DemandAdjustment,
@@ -403,6 +449,10 @@ def plan_supply(
         fitted[OPTIMISED].commitments.overhauls,
         without_flood[OPTIMISED].commitments.overhauls,
     )
-    return build_supply_plan(
+    plan = build_supply_plan(
         scenarios, demand, prices, assumptions, fitted, held_out, schedule, without_flood
     )
+    site_protection = value_site_protection(
+        demand, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds
+    )
+    return replace(plan, site_protection=site_protection)

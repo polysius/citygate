@@ -74,6 +74,13 @@ def _surge_states():
     )
 
 
+def _site_protection(value=0.8, lowest=0.985):
+    return pd.DataFrame(
+        [("LNG-A", "peaking", 99.2, value, lowest), ("every site", None, 99.0, 1.0, 0.99)],
+        columns=["asset_id", "resource", "protected_cost_musd", "value_musd", "lowest_served_fraction"],
+    )
+
+
 def _capacity(january_peaking=1.0):
     peaking = [1.0] * 12
     peaking[JANUARY] = january_peaking
@@ -112,6 +119,7 @@ def _tables(**replaced):
         "art_plan_strategy_outcomes": _strategy_outcomes(_strategies()),
         "art_plan_surge_outcomes": _surge_outcomes(),
         "art_capacity_surge_states": _surge_states(),
+        "art_site_protection": _site_protection(),
         "art_supply_plan": _supply_plan(),
         "art_maintenance_schedule": _schedule(),
         "art_capacity": _capacity(),
@@ -518,3 +526,24 @@ def test_a_failed_run_writes_no_file(tmp_path, monkeypatch):
         results.write_results(tmp_path / "RESULTS.md", tmp_path / "data", real_dir)
 
     assert not (tmp_path / "RESULTS.md").exists()
+
+
+def test_the_flood_section_names_the_site_most_worth_protecting_and_judges_it_against_the_target():
+    text = _flat(_render())
+
+    assert "The site most worth protecting is LNG-A: up to $0.80M a year" in text
+    assert "with it protected the worst case meets the 98% target" in text
+    assert "| LNG-A | peaking | 0.80 | 98.50% | yes |" in text
+    assert "| every site | | 1.00 | 99.00% | yes |" in text
+
+
+def test_a_protection_that_leaves_the_worst_case_short_of_the_target_says_so():
+    text = _flat(_render(_tables(art_site_protection=_site_protection(lowest=0.97))))
+
+    assert "with it protected the worst case misses the 98% target" in text
+
+
+def test_a_run_with_no_flooded_site_has_none_to_protect():
+    every_site_only = _site_protection().iloc[1:]
+
+    assert "there is none to protect" in _render(_tables(art_site_protection=every_site_only))

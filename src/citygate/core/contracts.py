@@ -343,6 +343,19 @@ class SurgeCapacity:
     capacity: Capacity
 
 
+# The asset_id of the what-if that flood-proofs all sites at once.
+EVERY_SITE = "every site"
+
+
+@dataclass(frozen=True, eq=False)
+class SiteProtection:
+    """The capacity there would be if one site, or ``EVERY_SITE``, could not be flooded."""
+
+    asset_id: str
+    resource: str | None  # what the site feeds; None for EVERY_SITE
+    capacity: Capacity
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class Capacity(Artifact):
     """The share of each supply resource available in each plan month, after every fixed derate.
@@ -355,7 +368,8 @@ class Capacity(Artifact):
 
     The shares and ``detail`` hold every derate that is certain, including a what-if storm. ``surge_states``
     give the capacity under each storm the plan weighs, and ``without_flood`` the capacity with no storm
-    at all, which prices what the flood risk costs.
+    at all, which prices what the flood risk costs. ``protections`` holds, for each site a surge state with a
+    chance floods, the capacity with that site flood-proofed, and then the same for every site at once.
     """
 
     KIND: ClassVar[str] = "Capacity"
@@ -374,6 +388,7 @@ class Capacity(Artifact):
     )
     surge_states: tuple[SurgeCapacity, ...] = ()
     without_flood: Capacity | None = None
+    protections: tuple[SiteProtection, ...] = ()
 
     def __post_init__(self) -> None:
         if self.surge_states:
@@ -459,6 +474,9 @@ class SupplyPlan(Artifact):
 
     ``strategy_outcomes`` holds every strategy in every weather year, the probability-weighted mean over the
     surge states; ``strategies`` summarises it. A held-out strategy is costed in the year it was held out.
+
+    ``site_protection`` re-solves the optimised plan with one flooded site protected, one row per site and one
+    for ``EVERY_SITE``. ``value_musd`` is the expected cost that saves in the plan year.
     """
 
     KIND: ClassVar[str] = "SupplyPlan"
@@ -474,6 +492,9 @@ class SupplyPlan(Artifact):
     STRATEGY_COLUMNS: ClassVar[tuple[str, ...]] = ("strategy", "expected_cost_musd", "served_fraction")
     STRATEGY_OUTCOME_COLUMNS: ClassVar[tuple[str, ...]] = (
         "strategy", "weather_year", "total_cost_musd", "unserved_mmcf", "served_fraction",
+    )
+    PROTECTION_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "asset_id", "resource", "protected_cost_musd", "value_musd", "lowest_served_fraction",
     )
     MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "share",
@@ -492,6 +513,8 @@ class SupplyPlan(Artifact):
     )
     # One row per surge state and weather year; `outcomes` holds their probability-weighted mean.
     surge_outcomes: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Empty when the run weighed no surge state.
+    site_protection: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
@@ -499,6 +522,8 @@ class SupplyPlan(Artifact):
         _require_columns(self.strategies, self.STRATEGY_COLUMNS, "SupplyPlan.strategies")
         _require_columns(self.maintenance, self.MAINTENANCE_COLUMNS, "SupplyPlan.maintenance")
         _require_columns(self.strategy_outcomes, self.STRATEGY_OUTCOME_COLUMNS, "SupplyPlan.strategy_outcomes")
+        if not self.site_protection.empty:
+            _require_columns(self.site_protection, self.PROTECTION_COLUMNS, "SupplyPlan.site_protection")
 
     @property
     def nominations_mmcf(self) -> np.ndarray:
@@ -514,6 +539,8 @@ class SupplyPlan(Artifact):
         }
         if not self.surge_outcomes.empty:
             tables["art_plan_surge_outcomes"] = self.surge_outcomes
+        if not self.site_protection.empty:
+            tables["art_site_protection"] = self.site_protection
         return tables
 
 

@@ -6,6 +6,7 @@ the filed contract terms and the asset-derived capacity.
 """
 
 import time
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -13,11 +14,14 @@ import pandas as pd
 import pytest
 
 from citygate.core.contracts import (
+    EVERY_SITE,
     Capacity,
     DemandAdjustment,
     ScenarioSet,
+    SiteProtection,
     SupplyPlan,
     SupplyTerms,
+    SurgeCapacity,
     plan_months,
 )
 from citygate.decision.nodes import register
@@ -31,6 +35,7 @@ from citygate.decision.planning import (
     assumptions_from_terms,
     citygate_prices_for_plan,
     plan_supply,
+    sites_by_value,
 )
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
@@ -283,3 +288,41 @@ def test_the_variance_node_sets_a_report_whose_effects_add_up(run_context):
     assert len(frame) == 12
     effects = frame[["weather_effect_musd", "volume_effect_musd", "mix_effect_musd", "price_effect_musd"]]
     np.testing.assert_allclose(effects.sum(axis=1), frame["total_variance_musd"], rtol=0, atol=1e-9)
+
+
+# --- What protecting a site from flood is worth ---------------------------------------------------
+
+
+def flooded_peaking_capacity() -> Capacity:
+    """One surge in ten takes most of January and February peaking, all of it at one site."""
+    dry = capacity()
+    share_left = np.ones(12)
+    share_left[[JANUARY, JANUARY + 1]] = 0.2
+    states = (SurgeCapacity(0.0, 0.9, dry), SurgeCapacity(3.0, 0.1, capacity(peaking=share_left)))
+    at_risk = replace(dry, surge_states=states, without_flood=dry)
+    protected = replace(at_risk, surge_states=(states[0], SurgeCapacity(3.0, 0.1, dry)))
+    protections = (SiteProtection("LNG-A", "peaking", protected), SiteProtection(EVERY_SITE, None, protected))
+    return replace(at_risk, protections=protections)
+
+
+def test_protecting_the_flooded_site_saves_the_whole_flood_premium_and_lifts_the_worst_case(gas_monthly):
+    plan = plan_with(gas_monthly, cap=flooded_peaking_capacity())
+    protection = plan.site_protection.set_index("asset_id")
+    optimised = plan.strategies.set_index("strategy").loc[OPTIMISED]
+
+    for row in (protection.loc["LNG-A"], protection.loc[EVERY_SITE]):
+        assert row["protected_cost_musd"] == pytest.approx(
+            optimised["expected_cost_without_flood_risk_musd"], abs=0.01
+        )
+        assert row["value_musd"] == pytest.approx(optimised["flood_risk_premium_musd"], abs=0.01)
+        assert row["value_musd"] > 0
+        assert row["lowest_served_fraction"] >= optimised["lowest_served_fraction"]
+    assert list(sites_by_value(plan.site_protection)["asset_id"]) == ["LNG-A"]
+    assert "art_site_protection" in plan.tables()
+
+
+def test_a_run_that_weighs_no_surge_states_no_protection(gas_monthly):
+    plan = plan_with(gas_monthly)
+
+    assert plan.site_protection.empty
+    assert "art_site_protection" not in plan.tables()
