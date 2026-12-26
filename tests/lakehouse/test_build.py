@@ -17,6 +17,7 @@ from citygate.core.warehouse import Warehouse
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.lakehouse import MARTS, alerts, build_lakehouse
+from citygate.lakehouse.gold import MART_SPECS, build_mart
 from citygate.lakehouse.nodes import register
 from tests.conftest import build_real_gold
 from tests.lakehouse.conftest import read_source, write_source
@@ -502,3 +503,19 @@ def test_a_few_hundred_thousand_rows_build_well_inside_the_time_budget(data_dir,
     assert build.passed, build.checks[~build.checks["passed"]]
     assert _count(warehouse, "fct_sensor_readings") == n_rows
     assert elapsed < 20
+
+
+def test_the_funnel_rate_counts_only_enrolments_by_customers_shown_the_offer(warehouse):
+    # The utility keeps some customers out of every offer; they still enrol on their own, without a view.
+    warehouse.replace("dim_offer", pd.DataFrame({"offer_id": ["O1"], "category": ["thermostat"]}))
+    warehouse.replace("fct_interactions", pd.DataFrame({
+        "customer_id": ["shown", "shown", "shown", "other", "holdout"],
+        "offer_id": ["O1"] * 5,
+        "event": ["view", "click", "enroll", "view", "enroll"],
+        "ts": ["2026-01-01 00:00:00"] * 5,
+    }))
+    build_mart(warehouse, next(spec for spec in MART_SPECS if spec.name == "metric_offer_funnel"))
+
+    funnel = warehouse.query("SELECT * FROM metric_offer_funnel").iloc[0]
+    assert (funnel["views"], funnel["enrolls"]) == (2, 2)
+    assert funnel["enroll_rate"] == pytest.approx(0.5)  # one of two viewers enrolled; the holdout enrolment is not
