@@ -35,6 +35,7 @@ from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 from citygate.report.sections_flood import SAME_SERVICE, surge_label
+from citygate.report.sections_maintenance import GROSS_SAVING_NOTE
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
 RUN_TABLES = (
@@ -419,12 +420,6 @@ def _maintenance_section(tables: Tables) -> str:
     )
 
 
-GROSS_SAVING_NOTE = (
-    "The saving is gross: the plan assumes enough crews for any number of overhauls in a month, and it charges "
-    "nothing for bringing an overhaul forward, though the next one then comes sooner too."
-)
-
-
 def _maintenance_worth(fitted: float, held_out: float) -> str:
     """What choosing the months saves against the same plan with every overhaul on its usual date."""
     if not _is_tie(fitted) and not _is_tie(held_out) and fitted > 0 and held_out > 0:
@@ -490,8 +485,7 @@ def _worst_case_sentences(tables: Tables) -> str:
     surges = tables["art_plan_surge_outcomes"]
     years = tables["art_plan_strategy_outcomes"]
     lowest_average = years.loc[years["strategy"] == OPTIMISED, "served_fraction"].min()
-    possible = surges[surges["probability"] > 0]
-    lowest = possible["served_fraction"].min()
+    lowest = surges["served_fraction"].min()
     sentence = (
         "Figures per weather year are averages over the surge states, and the lowest of those averages for the "
         f"optimised plan is {lowest_average:.2%}. "
@@ -499,12 +493,12 @@ def _worst_case_sentences(tables: Tables) -> str:
     if lowest >= 1 - SAME_SERVICE:
         return sentence + "Every weather year is served in full under every surge state."
 
-    worst = possible[possible["served_fraction"] <= lowest + SAME_SERVICE]
+    worst = surges[surges["served_fraction"] <= lowest + SAME_SERVICE]
     worst_years = sorted(worst["weather_year"].unique())
     year_word = "weather years" if len(worst_years) > 1 else "weather year"
     in_years = f"{year_word} {_join([str(int(year)) for year in worst_years])}"
     heights = sorted(float(surge) for surge in worst["surge_m"].unique())
-    if len(heights) == possible["surge_m"].nunique() > 1:
+    if len(heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
     else:
         # Tied states each give that service alone, so they read as alternatives.

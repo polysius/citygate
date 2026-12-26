@@ -17,6 +17,14 @@ def percent(fraction: float) -> str:
     return f"{fraction * 100:.1f}%"
 
 
+def served_percent(fraction: float, target: float) -> str:
+    """A served fraction to one decimal, or more where one decimal would print a miss as the target itself."""
+    digits = 1
+    while fraction < target and round(fraction * 100, digits) >= round(target * 100, digits) and digits < 4:
+        digits += 1
+    return f"{fraction * 100:.{digits}f}%"
+
+
 def plain(value: float) -> str:
     """A number with thousands separators and no trailing zeros."""
     text = f"{value:,.2f}".rstrip("0").rstrip(".")

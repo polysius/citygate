@@ -323,9 +323,11 @@ def strategy_outcome_table(weather_years: tuple[int, ...], compared: dict[str, l
 
 
 def lowest_served_fraction(plan: SolvedPlan) -> float:
-    """The single worst case: the lowest served fraction in any weather year under any surge that can happen."""
-    possible = [o for state, outcomes in plan.surge_outcomes if state.probability > 0 for o in outcomes]
-    return min(o.served_fraction for o in possible or plan.outcomes)
+    """The single worst case: the lowest served fraction in any weather year under any surge state.
+
+    Only surge states with a chance are solved (SupplyAssumptions.states), so every case here can happen.
+    """
+    return min(o.served_fraction for _, outcomes in plan.surge_outcomes for o in outcomes)
 
 
 def surge_outcome_table(weather_years: tuple[int, ...], plan: SolvedPlan) -> pd.DataFrame:

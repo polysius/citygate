@@ -37,16 +37,23 @@ def meaning(question: str) -> tuple[str, ...]:
     Words may move freely, except across an order word: each side of one is sorted on its own.
     """
     text = re.sub(r"\bsend[- ]out\b", "sendout", question.lower())
-    words = [SYNONYMS.get(_singular(word), _singular(word)) for word in _TOKEN.findall(text) if word not in FILLER]
     ordered: list[str] = []
     side: list[str] = []
-    for word in words:
+    for word in _TOKEN.findall(text):
+        if word in FILLER:
+            continue
+        # Checked before _singular, which would turn "minus" into "minu".
         if word in ORDER_WORDS:
             ordered += [*sorted(side), word]
             side = []
         else:
-            side.append(word)
+            side.append(_normalised(word))
     return tuple(ordered + sorted(side))
+
+
+def _normalised(word: str) -> str:
+    singular = _singular(word)
+    return SYNONYMS.get(singular, singular)
 
 
 def _singular(word: str) -> str:

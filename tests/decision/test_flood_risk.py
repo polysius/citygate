@@ -104,9 +104,3 @@ def test_the_worst_single_case_is_the_lowest_service_under_any_surge_that_can_ha
     assert lowest_served_fraction(flooded) == min(every_case)
     assert lowest_served_fraction(flooded) < min(o.served_fraction for o in flooded.outcomes)
 
-
-def test_a_surge_with_no_chance_is_not_a_case():
-    impossible = solve_supply_plan(DEMAND, PRICES, surge(0.0, pipeline=0.0))
-    dry = solve_supply_plan(DEMAND, PRICES, DRY)
-
-    assert lowest_served_fraction(impossible) == pytest.approx(min(o.served_fraction for o in dry.outcomes))

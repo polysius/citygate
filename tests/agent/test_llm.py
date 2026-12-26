@@ -233,6 +233,11 @@ def test_swapping_the_sides_of_a_comparison_changes_the_meaning():
     )
 
 
+@pytest.mark.parametrize("order_word", ["minus", "versus", "vs", "before", "after"])
+def test_every_order_word_keeps_its_sides_apart(order_word):
+    assert meaning(f"forecast {order_word} actual send-out") != meaning(f"actual send-out {order_word} forecast")
+
+
 def test_words_still_move_freely_on_one_side_of_a_comparison():
     assert meaning("How many days in 2024 had more than 40 heating degree days?") == meaning(
         "In 2024, how many days had more than 40 heating degree days?"

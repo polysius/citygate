@@ -276,13 +276,17 @@ def test_one_badly_served_storm_fails_r2_though_the_year_average_passes(brief_co
     assert "Fails R2" in card.get_text()
 
 
-def test_a_surge_with_no_chance_is_no_case_r2_is_judged_on(brief_context):
+def test_a_worst_case_just_under_the_target_does_not_print_as_the_target(brief_context):
     plan = make_plan()
-    impossible = plan.surge_outcomes.query("surge_m == 3.0").assign(surge_m=4.0, probability=0.0, served_fraction=0.5)
-    plan = dataclasses.replace(plan, surge_outcomes=pd.concat([plan.surge_outcomes, impossible], ignore_index=True))
+    # Every case is served in full but the 3 m surge in the coldest year.
+    plan.surge_outcomes["served_fraction"] = 1.0
+    stormy_coldest = plan.surge_outcomes.query("surge_m == 3.0 and weather_year == 2021").index
+    plan.surge_outcomes.loc[stormy_coldest, "served_fraction"] = 0.97963
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
-    assert "Fails R2" not in soup.find(id="strategy-optimised").get_text()
-    assert "96.3% of demand, in weather year 2021 with a 3 m surge" in section_text(soup, "flood")
+    rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
+    r2_optimised = rows[1].find_all("td")[1].get_text()
+    assert "97.96%" in r2_optimised and "98.0%" not in r2_optimised
+    assert "97.96% of demand" in section_text(soup, "flood")
 
 
 def test_r2_is_unknown_for_a_strategy_whose_worst_case_the_run_did_not_store(brief_context):

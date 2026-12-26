@@ -9,7 +9,7 @@ import pandas as pd
 
 from citygate.decision.planning import OPTIMISED, OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB, RULE_OF_THUMB_OUT_OF_SAMPLE
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
-from citygate.report.fmt import analysis, month_key, month_label, musd, percent, plain, table, tag
+from citygate.report.fmt import analysis, month_key, month_label, musd, plain, served_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
 
 HELD_OUT_NAMES = {OPTIMISED: OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB: RULE_OF_THUMB_OUT_OF_SAMPLE}
@@ -18,6 +18,10 @@ STRATEGY_TITLES = {OPTIMISED: "Optimised plan", RULE_OF_THUMB: "Rule of thumb"}
 SERVICE_TARGET = 0.98
 # A served fraction within three points of the target is a partial pass.
 SERVICE_PARTIAL = SERVICE_TARGET - 0.03
+
+
+def service(fraction: float) -> str:
+    return served_percent(fraction, SERVICE_TARGET)
 
 REQUIREMENTS: tuple[tuple[str, str], ...] = (
     ("R1", "Expected service at least 98 percent"),
@@ -70,15 +74,13 @@ def cite_lowest_year_served(
     worst = float(strategy_years(plan, strategy)["served_fraction"].min())
     title = STRATEGY_TITLES[strategy]
     return book.cite_artifact(
-        scope, percent(worst), value=worst, recomputes=True, verdict=verdict,
+        scope, service(worst), value=worst, recomputes=True, verdict=verdict,
         text=f"{title}: served fraction in its worst weather year, averaged over surge states: {worst:.4f}",
         sql=scope.select("min(served_fraction)", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy)),
     )
 
 
 SURGE_OUTCOMES_TABLE = "art_plan_surge_outcomes"
-# A surge state the run gave no chance cannot happen, so it is no case a requirement is judged on.
-POSSIBLE_SURGE = "probability > 0"
 
 
 def lowest_case_served(plan, strategy: str) -> float | None:
@@ -88,8 +90,7 @@ def lowest_case_served(plan, strategy: str) -> float | None:
     None when the run did not store it.
     """
     if strategy == OPTIMISED:
-        surges = plan.surge_outcomes
-        return float(surges.loc[surges["probability"] > 0, "served_fraction"].min())
+        return float(plan.surge_outcomes["served_fraction"].min())
     lowest = strategy_row(plan, strategy).get("lowest_served_fraction")
     return None if lowest is None or pd.isna(lowest) else float(lowest)
 
@@ -99,14 +100,14 @@ def cite_lowest_case_served(
 ) -> str:
     text = (
         f"{STRATEGY_TITLES[strategy]}: lowest served fraction in any weather year it was fitted to, under any "
-        f"storm surge with a chance above zero: {lowest:.4f}"
+        f"storm surge: {lowest:.4f}"
     )
     if strategy == OPTIMISED:
-        sql = scope.select("min(served_fraction)", SURGE_OUTCOMES_TABLE, POSSIBLE_SURGE)
-        return book.cite_artifact(scope, percent(lowest), value=lowest, text=text, sql=sql, recomputes=True,
+        sql = scope.select("min(served_fraction)", SURGE_OUTCOMES_TABLE)
+        return book.cite_artifact(scope, service(lowest), value=lowest, text=text, sql=sql, recomputes=True,
                                   verdict=verdict)
     sql = scope.select("max(lowest_served_fraction)", "art_plan_strategies", _of_strategy(strategy))
-    return book.cite_artifact(scope, percent(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
+    return book.cite_artifact(scope, service(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
 
 
 def has_held_out(plan) -> bool:
@@ -206,7 +207,7 @@ def _cite_comparison(
             recomputes=True,
         )
     served_cited = cite_strategy_figure(
-        book, scope, percent(served), strategy=comparison.optimised_name, column="served_fraction",
+        book, scope, service(served), strategy=comparison.optimised_name, column="served_fraction",
         text=f"Expected served fraction of the optimised plan {sample}: {served:.4f}", value=served,
     )
     return CitedComparison(optimised, rule, saving_cited, percent_cited, served_cited)
@@ -365,9 +366,9 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
         title = STRATEGY_TITLES[name]
         judged = _judged(plan, name)
         served = float(strategy_row(plan, judged)["served_fraction"])
-        service = _service_verdict(served)
-        service_cell = Cell(service, cite_strategy_figure(
-            book, scope, percent(served), strategy=judged, column="served_fraction", value=served, verdict=service,
+        verdict = _service_verdict(served)
+        service_cell = Cell(verdict, cite_strategy_figure(
+            book, scope, service(served), strategy=judged, column="served_fraction", value=served, verdict=verdict,
             text=f"{title}: expected served fraction {served:.4f} against the 98% requirement",
         ))
         cells[name] = [service_cell]
@@ -431,7 +432,7 @@ def _card_figures(plan, scope: Scope, book: ClaimBook, strategy: str) -> list[st
             text=f"Expected cost of the {title} {sample}, in $M: {cost:.2f}",
         )
         served_cited = cite_strategy_figure(
-            book, scope, percent(served), strategy=name, column="served_fraction", value=served,
+            book, scope, service(served), strategy=name, column="served_fraction", value=served,
             text=f"Expected served fraction of the {title} {sample}: {served:.4f}",
         )
         figures.append(f"Expected cost, {sample}: {cost_cited}")

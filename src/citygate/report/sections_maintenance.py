@@ -16,6 +16,11 @@ from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_plan import Comparison, cite_strategy_figure, cost_gap_sql, has_held_out, strategy_row
 
 SCHEDULE_TABLE = "art_maintenance_schedule"
+# The optimiser has no crew limit and no charge for an early overhaul (see OVERHAUL_TIE_BREAK_MUSD).
+GROSS_SAVING_NOTE = (
+    "The saving is gross: the plan assumes enough crews for any number of overhauls in a month, and it charges "
+    "nothing for bringing an overhaul forward, though the next one then comes sooner too."
+)
 JOBS_TABLE = "art_maintenance_jobs"
 # What a job column stands for, given the first plan month. Windows are stored as month indexes
 # and the usual date as a day of the plan year.
@@ -159,11 +164,13 @@ def maintenance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
         )
     basis = (
         "The comparison holds everything else optimised, so the gap is the effect of the overhaul dates alone. "
-        "The out-of-sample figure is the fairer one, since the months were not chosen on the years it is costed on."
+        "The out-of-sample figure is the fairer one, since the months were not chosen on the years it is costed on. "
+        + GROSS_SAVING_NOTE
     )
     return f"""{heading}
 {headline}
 {_moved_sentence(arts, scope, book)}
 {_schedule_table(arts, scope, Scope(ctx.run_id, arts.capacity), book)}
 {in_sample}
-{analysis(basis if held_out else "The run stored no held-out weather years, so this figure is in sample only.")}"""
+{analysis(basis if held_out else "The run stored no held-out weather years, so this figure is in sample only. "
+         + GROSS_SAVING_NOTE)}"""

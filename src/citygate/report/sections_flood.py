@@ -12,12 +12,7 @@ from citygate.decision.planning import (
 from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import month_key, month_label, musd, percent, plain, table
 from citygate.report.inputs import BriefArtifacts, BriefContext
-from citygate.report.sections_plan import (
-    POSSIBLE_SURGE,
-    SURGE_OUTCOMES_TABLE,
-    cite_lowest_year_served,
-    strategy_row,
-)
+from citygate.report.sections_plan import SURGE_OUTCOMES_TABLE, cite_lowest_year_served, service, strategy_row
 
 OUTCOMES_TABLE = SURGE_OUTCOMES_TABLE
 # Served fractions closer than this are the same result reached by two solves.
@@ -41,7 +36,7 @@ def _surge_table(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
             sql=scope.select("max(probability)", OUTCOMES_TABLE, at_surge),
         )
         lowest_cited = book.cite_artifact(
-            scope, percent(lowest), value=lowest, recomputes=True,
+            scope, service(lowest), value=lowest, recomputes=True,
             text=f"Lowest served fraction in any weather year, {surge_label(surge_m).lower()}: {lowest:.4f}",
             sql=scope.select("min(served_fraction)", OUTCOMES_TABLE, at_surge),
         )
@@ -62,20 +57,18 @@ def _probability_note(surges: pd.DataFrame) -> str:
 
 
 def _worst_case_sentence(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
-    possible = surges[surges["probability"] > 0]
-    lowest = float(possible["served_fraction"].min())
+    lowest = float(surges["served_fraction"].min())
     lowest_cited = book.cite_artifact(
-        scope, percent(lowest), value=lowest, recomputes=True,
-        text=f"Lowest served fraction in any weather year and surge state with a chance above zero: {lowest:.4f}",
-        sql=scope.select("min(served_fraction)", OUTCOMES_TABLE, POSSIBLE_SURGE),
+        scope, service(lowest), value=lowest, recomputes=True,
+        text=f"Lowest served fraction in any weather year and surge state: {lowest:.4f}",
+        sql=scope.select("min(served_fraction)", OUTCOMES_TABLE),
     )
     if lowest >= 1 - SAME_SERVICE:
         return f"Every weather year is served in full under every surge state: the lowest is {lowest_cited}."
 
-    worst = possible[possible["served_fraction"] <= lowest + SAME_SERVICE]
+    worst = surges[surges["served_fraction"] <= lowest + SAME_SERVICE]
     at_lowest = (
-        f"served_fraction <= ({scope.rows('min(served_fraction)', OUTCOMES_TABLE, POSSIBLE_SURGE)}) "
-        f"+ {SAME_SERVICE!r}"
+        f"served_fraction <= ({scope.rows('min(served_fraction)', OUTCOMES_TABLE)}) + {SAME_SERVICE!r}"
     )
 
     def cite_where(column: str, shown: str, values: list, what: str) -> str:
@@ -84,14 +77,14 @@ def _worst_case_sentence(surges: pd.DataFrame, scope: Scope, book: ClaimBook) ->
             scope, shown, value=listed, recomputes=True, text=f"{what} with the lowest served fraction: {listed}",
             sql=scope.select(
                 f"string_agg(DISTINCT CAST({column} AS VARCHAR), ', ' ORDER BY CAST({column} AS VARCHAR))",
-                OUTCOMES_TABLE, POSSIBLE_SURGE, at_lowest,
+                OUTCOMES_TABLE, at_lowest,
             ),
         )
 
     years = sorted(int(year) for year in worst["weather_year"].unique())
     year_cited = cite_where("weather_year", ", ".join(str(y) for y in years), years, "Weather years")
     surge_heights = sorted(float(surge) for surge in worst["surge_m"].unique())
-    if len(surge_heights) == possible["surge_m"].nunique() > 1:
+    if len(surge_heights) == surges["surge_m"].nunique() > 1:
         where = "under every surge state alike"
     else:
         # Several states can tie for the lowest; each one alone gives that service, so they read as "or".
