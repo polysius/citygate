@@ -15,7 +15,6 @@ import numpy as np
 # What each kind of event is worth. Views are exposure; clicks and enrolments are engagement.
 EVENT_RATING = {"view": 1.0, "click": 2.0, "enroll": 3.0}
 ENGAGED_RATING = EVENT_RATING["click"]
-ENROLLED_RATING = EVENT_RATING["enroll"]
 
 # The utility never shows offers to a random share of its customers, so that what the offers cause can be
 # measured against what people do on their own. The list is a hash of the customer id, which has nothing
