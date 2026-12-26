@@ -29,6 +29,8 @@ class ProgramLift:
     # Share of customers who enrolled in the log's last year: holdout (control) against offered (treatment).
     participation: ProportionResult
     enrolments_per_click: float  # extra enrolments each clicked offer brought, never negative
+    # The holdout's own enrolments, which set the base rate subtracted. Few of them make the estimate noisy.
+    holdout_enrolments: int
 
 
 def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
@@ -45,11 +47,14 @@ def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
     if clicks == 0:
         raise ValueError("no offered customer clicked an offer, so there is nothing to measure lift on")
 
-    base_rate = enrolments["customer_id"].isin(holdout).sum() / len(holdout)
+    holdout_enrolments = int(enrolments["customer_id"].isin(holdout).sum())
+    base_rate = holdout_enrolments / len(holdout)
     extra = enrolments["customer_id"].isin(offered).sum() - base_rate * len(offered)
 
     times = pd.to_datetime(events["ts"])
     last_year = times.max() - pd.Timedelta(days=PARTICIPATION_DAYS)
     recent = events.loc[(times > last_year) & (events["event"] == "enroll"), "customer_id"]
     participation = compare_proportions(holdout.isin(recent), offered.isin(recent), ALPHA)
-    return ProgramLift(participation, enrolments_per_click=max(float(extra) / clicks, 0.0))
+    return ProgramLift(
+        participation, enrolments_per_click=max(float(extra) / clicks, 0.0), holdout_enrolments=holdout_enrolments,
+    )

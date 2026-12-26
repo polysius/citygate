@@ -141,9 +141,15 @@ def _tables(**replaced):
             "mix_effect_musd": 1.0, "price_effect_musd": 4.0, "total_variance_musd": 10.0,
         }),
         "art_brief_claims": pd.DataFrame({"method": ["recomputes", "reads", "reads"]}),
-        "dim_customer": pd.DataFrame({"customer_id": ["C00001", "C00002"], "segment": "residential"}),
-        "dim_offer": pd.DataFrame({"offer_id": ["o"]}),
-        "fct_interactions": pd.DataFrame({"offer_id": ["o"] * 5}),
+        # C00004 falls in the holdout; C00001 and C00002 are shown offers.
+        "dim_customer": pd.DataFrame({"customer_id": ["C00001", "C00002", "C00004"], "segment": "residential"}),
+        "dim_offer": pd.DataFrame({"offer_id": ["o", "p"]}),
+        "fct_interactions": pd.DataFrame({
+            "customer_id": ["C00004", "C00004", "C00001", "C00001", "C00002"],
+            "offer_id": ["o", "p", "o", "o", "o"],
+            "event": ["enroll", "enroll", "click", "enroll", "click"],
+            "ts": pd.to_datetime(["2026-01-05", "2026-02-05", "2026-01-10", "2026-01-12", "2026-03-01"]),
+        }),
     }
     tables.update(replaced)
     return tables
@@ -311,6 +317,7 @@ def test_the_uptake_sentence_reports_the_estimate_the_truth_and_the_error(probab
 
     assert f"estimated to cause {probability:.2%} incremental enrolment" in text
     assert f"put it at 1.50%, so the estimate is {comparison}." in text
+    assert "that rests on 2 enrolments, so this error changes a lot from one seed to the next" in text
 
 
 def test_the_brief_section_separates_recomputed_claims_from_read_ones():

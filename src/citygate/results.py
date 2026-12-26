@@ -33,6 +33,7 @@ from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROV
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
 from citygate.recsys.domain import HOLDOUT_ONE_IN
+from citygate.recsys.lift import estimate_lift
 from citygate.recsys.synth import true_enrolment_probability
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
@@ -812,10 +813,13 @@ def _uptake_error_sentence(tables: Tables) -> str:
     truth = tables["eval_uptake_truth"]["true_enroll_probability"].sum() / offered
     error = estimate / truth - 1
     gap = f"{abs(error):.0%} {'above' if error > 0 else 'below'}"
+    holdout = estimate_lift(customers, tables["fct_interactions"]).holdout_enrolments
+    holdout_count = f"{holdout} enrolment{'s' if holdout != 1 else ''}"
     return (
         f"Showing each offered customer their top {TOP_OFFERS} offers is estimated to cause {estimate:.2%} "
         "incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at "
-        f"{truth:.2%}, so the estimate is {gap} the truth."
+        f"{truth:.2%}, so the estimate is {gap} the truth. The estimate subtracts the holdout's own enrolment "
+        f"rate, and that rests on {holdout_count}, so this error changes a lot from one seed to the next."
     )
 
 
