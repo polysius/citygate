@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
 
-`uv run citygate results` wrote every number here from one run of the decision cycle on seed 7 and four
+`uv run citygate results` wrote every number here from one run of the decision cycle on seed 7 and five
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
 real data or on the seeded synthetic world. The numbers the source projects published are in
 [docs/PROVENANCE.md](docs/PROVENANCE.md), not here.
@@ -22,7 +22,7 @@ The plan year runs from September 2026 to August 2027. The optimiser buys agains
 demand scenarios. Total plan-year demand across them ranges from 192,549 to 243,638 MMcf, with a
 mean of 218,429 MMcf.
 
-Rebuilt for the plan years starting September 2015 to September 2025, each from the send-out and weather before it, the mean of the scenarios ran 5.2% above the actual monthly send-out on average, and 5.7% above it in December to February. Given each year's actual weather, the same models ran 0.4% above it, so most of the gap comes from the weather years replayed. The earliest of those plan years had only 26 weather years to replay.
+Rebuilt for the plan years starting September 2015 to September 2025, each from the send-out and weather before it, the mean of the scenarios ran 5.2% above the actual monthly send-out on average, and 5.7% above it in December to February. Given each year's actual weather, the same models ran 0.4% above it, so most of the gap comes from the weather years replayed. The earliest of those plan years had only 26 weather years to replay. With the weather years of each rebuild moved along a temperature trend fitted to the weather years before that plan year, the mean ran 2.8% above the actual monthly send-out on average, and 3.8% above it in December to February. For this plan year, the straight line through the mean temperature of every complete weather year before it rises 0.57 F a decade. The trended figures rest on 11 rebuilt plan years, which limits how far they can be trusted.
 
 | Strategy | Expected cost ($M), fitted years | Expected cost ($M), held-out years | Demand served, fitted years | Demand served, held-out years |
 | --- | --- | --- | --- | --- |
@@ -33,6 +33,18 @@ Rebuilt for the plan years starting September 2015 to September 2025, each from 
 Fitted years are the weather years the plan was chosen on. That favours the optimised plan, so the
 held-out columns are the fair test: each weather year is costed under commitments made without it.
 The optimised plan costs $19.7M (1.2%) less than the rule of thumb on held-out weather years, and $22.6M less than it on the fitted years. It contracts peaking gas in January 2027 and February 2027.
+
+### Planning for an average winter, and knowing the winter in advance
+
+| Plan | Expected cost ($M), fitted years | Lowest single case served, fitted years |
+| --- | --- | --- |
+| Optimised plan | 1,582.9 | 97.96% |
+| Plan for an average winter | 1,606.3 | 97.4% |
+| Perfect weather foresight | 1,572.6 | cost only |
+
+The plan for an average winter is fitted to the mean of the weather years' demand in each month, then costed on every year. The optimised plan is expected to cost $23.4M (1.5%) less than it (the value of the stochastic solution). The average-winter plan nominates 241,413 MMcf of pipeline gas over the year against 237,648, and contracts peaking in no months against 2. The optimised plan was chosen on these years, which favours it in this comparison.
+
+Knowing each weather year before committing, with the storm surge still unknown, would save $10.3M a year of expected cost on the same years (the expected value of perfect information). No weather forecast could save this plan more, because none can say more about a year than its exact demand. The figure rests on these 30 years being the possible ones, on the assumed surge probabilities, and on a plan that already sees the whole year's demand when it adjusts storage and peaking.
 
 ## Maintenance schedule
 
@@ -79,7 +91,8 @@ The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and wi
 ## What-if runs
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
-baseline's weather years, so that a run fitted to a different window is compared on the same years.
+baseline's weather years, so that a run fitted to a different window or to trended years is compared on the same
+years.
 
 | Variable | Expected cost ($M) | Change | What moved |
 | --- | --- | --- | --- |
@@ -88,6 +101,7 @@ baseline's weather years, so that a run fitted to a different window is compared
 | `uptake_scale=0` | 1,583.2 | +0.3 | The programs remove 0 MMcf instead of 35 MMcf; pipeline nominations rise by 35 MMcf |
 | `temperature_shift_f=-3` | 1,770.4 | +187.5 | Mean plan-year demand before programs rises by 21,330 MMcf; pipeline nominations rise by 7,899 MMcf; the CS-C-2 overhaul moves from November 2026 to October 2026; the CS-C-4 overhaul moves from November 2026 to October 2026 |
 | `weather_year_count=15` | 1,583.2 | +0.3 | Mean plan-year demand before programs falls by 3,940 MMcf; pipeline nominations fall by 1,173 MMcf |
+| `trend_weather_years=True` | 1,583.5 | +0.6 | Mean plan-year demand before programs falls by 5,899 MMcf; pipeline nominations fall by 1,759 MMcf |
 
 ### The weather window
 
@@ -95,15 +109,17 @@ baseline's weather years, so that a run fitted to a different window is compared
 | --- | --- | --- |
 | 30 (baseline) | 1,582.9 | 97.96% |
 | 15 | 1,583.2 | 97.96% |
+| 30, trended | 1,583.5 | 97.96% |
 
-Each plan's commitments are costed on the same 30 weather years, those of the baseline. The baseline was fitted to all of them, which favours it on cost.
+Each plan's commitments are costed on the same 30 weather years, those of the baseline. The baseline was fitted to all of them, which favours it on cost. Those years are as recorded, not trended, which favours the baseline over a trended plan.
 
 | Weather years replayed | Expected cost ($M), held-out years | Lowest single case served, fitted years | Scenario mean against actual months |
 | --- | --- | --- | --- |
 | 30 (baseline) | 1,586.2 | 97.96% | +5.2% |
 | 15 | 1,555.7 | 99.5% | +3.8% |
+| 30, trended | 1,539.6 | 98.4% | +2.8% |
 
-Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so the two columns are not on one basis. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
+Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so the two columns are not on one basis. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. In the backtest, moving the weather years along the trend takes the scenario mean against actual months from +5.2% to +2.8% with 30 years and from +3.8% to +2.6% with 15 years. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
 
 ## Forecasting
 
@@ -140,6 +156,18 @@ Synthetic: held-out run-to-failure units in the NASA C-MAPSS sensor layout.
 
 5 of 12 compressor units raise an anomaly alert at a 5% false-alarm rate. 4 are due for overhaul inside the plan year.
 
+What each model's errors cost the supply plan. Each row plans on that model's remaining lives and costs the commitments on the true ones, with the inspection findings at the truth in both.
+
+| Model | RMSE (cycles) | Expected cost on true capacity ($M), fitted years | Added cost against the truth ($M) | Lowest single case served on true capacity |
+| --- | --- | --- | --- | --- |
+| Gradient boosting | 9.23 | 1,582.90 | +0.00 | 97.96% |
+| Linear regression | 11.53 | 1,593.33 | +10.42 | 97.96% |
+| The truth | | 1,582.90 | +0.00 | 97.96% |
+
+On the fitted years, the added cost against the truth is +$0.00M for Gradient boosting and +$10.42M for Linear regression.
+
+On true capacity the committed nominations and peaking contracts stay, and gas nominated above what the pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out from then until the overhaul ends. A unit with no overhaul committed is out for 21 days from its true end of life, so a missed failure carries no extra cost for coming unplanned.
+
 ## Inspection search
 
 Synthetic photos. Leave-one-out search on the labelled defect library:
@@ -151,6 +179,17 @@ Synthetic photos. Leave-one-out search on the labelled defect library:
 | Colour histogram (baseline) | 0.613 | 0.328 |
 
 The default embedder's classification matches the seeded truth on 22 of 22 asset photos. It finds 2 crack photos and 2 corrosion photos.
+
+What each embedder's errors cost the supply plan. Each row plans on that embedder's findings and costs the commitments on the true defects, with the turbines' remaining lives at the truth in both.
+
+| Model | Recall@1 | Expected cost on true capacity ($M), fitted years | Added cost against the truth ($M) | Lowest single case served on true capacity |
+| --- | --- | --- | --- | --- |
+| Handcrafted (default) | 0.975 | 1,582.90 | +0.00 | 97.96% |
+| Raw pixels (baseline) | 0.212 | 1,582.90 | +0.00 | 97.96% |
+| Colour histogram (baseline) | 0.613 | 1,582.91 | +0.01 | 97.96% |
+| The truth | | 1,582.90 | +0.00 | 97.96% |
+
+The default embedder matches the truth on all 22 asset photos, so its added cost is zero, against +$0.00M for Raw pixels (baseline) and +$0.01M for Colour histogram (baseline). Every repair starts with the plan year and lasts at most 30 days, so these costs show only what a wrong finding does in September 2026, when the run's plan nominates 9,750 of the 28,438 MMcf the pipeline can carry.
 
 ## Recommendations
 
@@ -199,5 +238,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 172 claims, each with its SQL and value stored. 93
-recompute their value from lower-level rows and 79 read back a stored row.
+The baseline brief makes 173 claims, each with its SQL and value stored. 93
+recompute their value from lower-level rows and 80 read back a stored row.
