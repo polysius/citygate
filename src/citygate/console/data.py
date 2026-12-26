@@ -16,14 +16,14 @@ from typing import Any
 import pandas as pd
 
 from citygate.ask import latest_run_id
-from citygate.core.contracts import EVERY_SITE
+from citygate.core.contracts import EVERY_SITE, SupplyPlan
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED, sites_by_value
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.graph.model import Primitive
 from citygate.graph.values import parse_text
-from citygate.report.sections_plan import SERVICE_TARGET
+from citygate.report.sections_plan import SERVICE_TARGET, WEATHER_PLAN_LABELS
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
 
@@ -38,6 +38,8 @@ STRATEGY_COLUMNS = [
 PROTECTION_SQL = """
 SELECT asset_id, resource, protected_cost_musd, value_musd, lowest_served_fraction
 FROM art_site_protection WHERE run_id = ?"""
+
+WEATHER_INFORMATION_SQL = "SELECT * FROM art_weather_information WHERE run_id = ?"
 
 # The loss is the worst plan month's, because a storm takes capacity only in the months its repairs last.
 SURGE_LOSSES_SQL = """
@@ -69,6 +71,9 @@ FROM art_capacity_derates WHERE run_id = ? GROUP BY asset_id, resource, reason O
 # Runs written before overhaul start dates have no kept_usual_date, so columns are picked after reading.
 MAINTENANCE_SQL = "SELECT * FROM art_maintenance_schedule WHERE run_id = ? ORDER BY chosen_month, asset_id"
 MAINTENANCE_COLUMNS = ["asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "kept_usual_date"]
+
+# Runs written before the warming trend lack trend_f_per_year, so the column is picked after reading.
+TREND_SQL = "SELECT * FROM art_demand_scenarios WHERE run_id = ? LIMIT 1"
 
 SCENARIO_COUNT_SQL = "SELECT count(DISTINCT scenario) AS total FROM art_demand_scenarios WHERE run_id = ?"
 
@@ -217,6 +222,18 @@ def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return pd.concat([sites_by_value(found), found[found["asset_id"] == EVERY_SITE]], ignore_index=True)
 
 
+def weather_information(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """The optimised plan beside a plan for an average winter and perfect weather foresight, in that order.
+
+    Empty for a run that did not compare them.
+    """
+    found = _read(warehouse, "art_weather_information", WEATHER_INFORMATION_SQL, run_id)
+    if found.empty:
+        return found
+    rows = found.set_index("plan").reindex(list(WEATHER_PLAN_LABELS)).dropna(how="all").reset_index()
+    return rows.reindex(columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
+
+
 def _requested_variables(warehouse: Warehouse, run_id: str) -> dict:
     run = find_run(warehouse, run_id)
     return {} if run is None else json.loads(run["variables_json"])
@@ -231,6 +248,14 @@ def requested_weather_trend(warehouse: Warehouse, run_id: str) -> bool:
     """Whether the run asked for its weather years to be moved along the warming trend."""
     requested = _requested_variables(warehouse, run_id).get("trend_weather_years", False)
     return parse_text(str(requested), Primitive.BOOL)
+
+
+def weather_trend_f_per_year(warehouse: Warehouse, run_id: str) -> float | None:
+    """The warming trend the run's weather years were moved along; None when they were replayed as recorded."""
+    found = _read(warehouse, "art_demand_scenarios", TREND_SQL, run_id)
+    if found.empty or "trend_f_per_year" not in found or pd.isna(found["trend_f_per_year"].iloc[0]):
+        return None
+    return float(found["trend_f_per_year"].iloc[0])
 
 
 def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
@@ -400,6 +425,7 @@ class RunView:
     surge_states: pd.DataFrame
     capacity_ceiling: BoundSummary | None
     site_protection: pd.DataFrame
+    weather_information: pd.DataFrame
     weather_year_count: int  # the years the scenarios replayed
     requested_weather_year_count: int
     trended_weather_years: bool
@@ -422,6 +448,7 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         surge_states=surge_states(warehouse, run_id),
         capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
         site_protection=site_protection(warehouse, run_id),
+        weather_information=weather_information(warehouse, run_id),
         weather_year_count=weather_year_count(warehouse, run_id),
         requested_weather_year_count=requested_weather_year_count(warehouse, run_id),
         trended_weather_years=requested_weather_trend(warehouse, run_id),

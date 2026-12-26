@@ -54,6 +54,19 @@ class SiteProtection(BaseModel):
     lowest_served_fraction: float | None  # single worst case with the protection
 
 
+class WeatherInformation(BaseModel):
+    """One way of planning for the weather, costed on the weather years the optimised plan was fitted to."""
+
+    # "optimised", "mean_weather" (planned for an average winter) or "perfect_weather_foresight"
+    plan: str
+    expected_cost_musd: float | None
+    # The rest is None for perfect foresight, which commits differently in every weather year.
+    lowest_served_fraction: float | None  # single worst case
+    nominated_mmcf: float | None  # pipeline gas over the plan year
+    peaking_months: list[str] | None  # "YYYY-MM"; empty when no peaking is contracted
+    overhaul_months: list[str] | None  # "asset_id YYYY-MM"
+
+
 class CapacityCeiling(BaseModel):
     """The most any commitment could serve in the worst weather year and storm surge, ignoring cost."""
 
@@ -121,6 +134,10 @@ class PlanResponse(BaseModel):
     flood_risk_premium_musd: float | None  # what flood risk adds to the optimised plan's expected cost
     surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
     site_protection: list[SiteProtection]  # most valuable first; empty for a run that did not value it
+    # The optimised plan, the plan for an average winter and perfect foresight; empty for a run without them.
+    weather_information: list[WeatherInformation]
+    trended_weather_years: bool  # whether the run moved its weather years along the warming trend
+    trend_f_per_year: float | None  # that trend in degrees F a year; None for years replayed as recorded
     capacity_ceiling: CapacityCeiling | None  # None for runs written before ceilings were stored
     capacity_bound_cases: list[CapacityBoundCase]  # empty for runs written before ceilings were stored
 

@@ -35,7 +35,8 @@
     "q32",
     "q33",
     "q34",
-    "q35"
+    "q35",
+    "q36"
   ],
   "mode": "offline-benchmark"
 }

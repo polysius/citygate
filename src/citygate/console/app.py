@@ -10,7 +10,7 @@ from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Header, Input, OptionList, Static, TabbedContent, TabPane, Tabs
 from textual.widgets.option_list import Option
 
@@ -24,7 +24,13 @@ from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.report.sections_flood import storm_is_certain
-from citygate.report.sections_plan import SERVICE_TARGET, at_limit_clause, limits_in_words, service
+from citygate.report.sections_plan import (
+    SERVICE_TARGET,
+    WEATHER_PLAN_LABELS,
+    at_limit_clause,
+    limits_in_words,
+    service,
+)
 
 MAX_ANSWER_ROWS = 50
 
@@ -62,6 +68,11 @@ def _service(fraction: float | None) -> str:
 
 def _yes_no(value: bool | None) -> str:
     return "" if value is None else "yes" if value else "no"
+
+
+def _commitment(months: str | None) -> str:
+    """Committed months as stored. Perfect foresight has none to show, as it commits differently every year."""
+    return "" if pd.isna(months) else months or "none"
 
 
 def _ceiling_note(ceiling: BoundSummary | None) -> str:
@@ -109,6 +120,7 @@ class CitygateConsole(App):
     Underline > .underline--bar {{ color: {theme.FLAME}; }}
     .heading {{ color: {theme.FLAME}; text-style: bold; margin: 1 0 0 0; }}
     #banner {{ color: {theme.AMBER}; padding: 0 1; }}
+    #weather-information {{ height: auto; }}
     DataTable {{ height: auto; max-height: 16; background: {theme.BACKGROUND}; }}
     DataTable > .datatable--header {{ background: {theme.SURFACE}; color: {theme.FLAME}; }}
     Input {{ background: {theme.SURFACE}; border: tall {theme.BAND}; }}
@@ -146,6 +158,14 @@ class CitygateConsole(App):
                 yield DataTable(id="strategies", cursor_type="row")
                 yield Static(id="capacity-ceiling", classes="muted")
                 yield Static(id="reference-note", classes="muted")
+                with Vertical(id="weather-information"):
+                    yield Static("Planning for every weather year or for an average winter", classes="heading")
+                    yield DataTable(id="weather-plans", cursor_type="row")
+                    yield Static(
+                        "All plans are costed on the weather years the optimised plan was fitted to, which "
+                        "favours it over the plan for an average winter.",
+                        classes="muted",
+                    )
                 yield Static("Flood risk: the storm-surge states the plan weighs", classes="heading")
                 yield DataTable(id="surge-states", cursor_type="row")
                 yield Static(id="flood-premium", classes="muted")
@@ -217,6 +237,7 @@ class CitygateConsole(App):
 
     def _show_plan(self, view: data.RunView) -> None:
         self._show_strategies(view)
+        self._show_weather_information(view)
         self._show_flood_risk(view)
         self._show_site_protection(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
@@ -282,6 +303,27 @@ class CitygateConsole(App):
             f"This run was fitted to the latest {view.weather_year_count} weather years{trended}. The "
             f"{DEFAULT_WEATHER_YEARS}-year columns score the same commitments on the latest {DEFAULT_WEATHER_YEARS} "
             "as recorded, so compare runs that replay different weather years on those."
+        )
+
+    def _show_weather_information(self, view: data.RunView) -> None:
+        compared = view.weather_information
+        self.query_one("#weather-information").display = not compared.empty
+        fill_table(
+            self.query_one("#weather-plans", DataTable),
+            (
+                "plan", "expected cost ($M), fitted years", "lowest single case served",
+                "peaking months", "overhaul months",
+            ),
+            [
+                (
+                    WEATHER_PLAN_LABELS[r.plan],
+                    _number(r.expected_cost_musd),
+                    _service(r.lowest_served_fraction),
+                    _commitment(r.peaking_months),
+                    _commitment(r.overhaul_months),
+                )
+                for r in compared.itertuples()
+            ],
         )
 
     def _show_site_protection(self, view: data.RunView) -> None:

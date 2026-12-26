@@ -10,7 +10,7 @@ from citygate.agent.guardrails import DEFAULT_MAX_CALLS, MAX_QUESTION_CHARS
 from citygate.agent.llm import OFFLINE_MODE
 from citygate.core.settings import Settings
 from citygate.serve.app import create_app
-from tests.console.small_run import BRIEF_HTML, NEW, OLD, add_failed_run
+from tests.console.small_run import BRIEF_HTML, NEW, OLD, add_failed_run, add_trended_scenarios
 
 
 @pytest.fixture
@@ -115,6 +115,31 @@ def test_plan_lists_the_value_of_protecting_each_flooded_site(client):
         "lowest_served_fraction": 0.9882,
     }
     assert protection[2]["resource"] is None
+
+
+def test_plan_compares_planning_for_every_weather_year_with_an_average_winter_and_foresight(client):
+    compared = client.get("/plan").json()["weather_information"]
+    assert [row["plan"] for row in compared] == ["optimised", "mean_weather", "perfect_weather_foresight"]
+    assert compared[1] == {
+        "plan": "mean_weather",
+        "expected_cost_musd": 21.5,
+        "lowest_served_fraction": 0.95,
+        "nominated_mmcf": 1100.0,
+        "peaking_months": [],
+        "overhaul_months": ["CS-B 2027-03"],
+    }
+    assert compared[2]["peaking_months"] is None
+    assert client.get("/plan", params={"run_id": OLD}).json()["weather_information"] == []
+
+
+def test_plan_says_whether_the_weather_years_were_trended_and_by_how_much(small_settings):
+    add_trended_scenarios(small_settings, NEW, 0.05)
+    client = TestClient(create_app(small_settings))
+    trend = lambda params: (  # noqa: E731
+        (plan := client.get("/plan", params=params).json())["trended_weather_years"], plan["trend_f_per_year"]
+    )
+    assert trend({}) == (True, 0.05)
+    assert trend({"run_id": OLD}) == (False, None)
 
 
 def test_plan_gives_each_strategys_figures_on_the_reference_years(client):

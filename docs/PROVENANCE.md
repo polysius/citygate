@@ -45,7 +45,8 @@ Repositories that are personal tooling, coursework or a website were left out on
   a shortfall can be told apart as a capacity limit or a planning choice. The number of weather years the
   scenarios replay is a graph variable, and so is moving them along the warming trend; a plan fitted to
   another window or to trended years is also costed on the default 30 years as recorded, so they are compared on
-  the same years.
+  the same years. The optimised plan is also compared with a plan for an average winter and with perfect
+  foresight of each weather year.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.
@@ -58,6 +59,7 @@ Repositories that are personal tooling, coursework or a website were left out on
   RMSE and the NASA score. The test-fleet generator became the synthetic telemetry generator.
 - **Changed:** one turbine cycle counts as four days, so a predicted end of life can fall in any plan month.
   An overhaul that still has slack is no longer a fixed outage. It is a decision in the supply plan.
+  RESULTS.md now judges the remaining-life models by what their errors cost the plan.
 - **Left out:** the LSTM, the 1D-CNN, the autoencoder, the Gaussian-process failure forecast, ONNX INT8
   export and the Kafka streaming demo. Gradient boosting beat the networks in the source project.
 - **Source results:** test RMSE on FD001 was 14.53 for gradient boosting and 16.10 for the LSTM.
@@ -68,6 +70,7 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Ported:** the gallery index (exact numpy search returns the same neighbours as FAISS IndexFlatIP), the
   Searcher, recall@k and average precision, the preprocessing, and the FastAPI upload app with its limits.
 - **Changed:** a colour-histogram embedder is scored beside raw pixels, as a harder baseline for the default.
+  RESULTS.md now judges the embedders by what their errors cost the plan.
 - **Left out:** LoRA contrastive training, ONNX export, YOLO cropping (AGPL licence) and the product
   datasets. CLIP stays as an optional extra (`uv sync --extra clip`).
 - **Source results:** on Stanford Online Products, CLIP with LoRA reached recall@1 0.831.

@@ -181,13 +181,18 @@ def add_run(
         "value_musd": [0.50, other_site_value, 1.50],
         "lowest_served_fraction": [0.99, 0.98, 0.99],
     })
+    # The extra cost of planning for an average winter differs between the runs.
+    weather_information = pd.DataFrame({
+        "plan": ["optimised", "mean_weather", "perfect_weather_foresight"],
+        "expected_cost_musd": [100.0, 107.0 if run_id == OLD_RUN else 102.5, 99.0],
+    })
     frames = {
         "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
         "art_recommendations": recommendations,
         "art_plan_strategies": strategies, "art_plan_outcomes": outcomes, "art_asset_health": health,
         "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
         "art_plan_surge_outcomes": surge_outcomes, "art_forecast_backtest": backtest,
-        "art_site_protection": site_protection,
+        "art_site_protection": site_protection, "art_weather_information": weather_information,
     }
     for table, frame in frames.items():
         stamped = frame.copy()

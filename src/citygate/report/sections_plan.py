@@ -13,6 +13,7 @@ from citygate.decision.planning import (
     MEAN_WEATHER,
     OPTIMISED,
     OPTIMISED_OUT_OF_SAMPLE,
+    PERFECT_WEATHER,
     RULE_OF_THUMB,
     RULE_OF_THUMB_OUT_OF_SAMPLE,
     sites_by_value,
@@ -350,6 +351,11 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
 
 
 WEATHER_INFORMATION_TABLE = "art_weather_information"
+WEATHER_PLAN_LABELS = {
+    OPTIMISED: "Optimised plan",
+    MEAN_WEATHER: "Plan for an average winter",
+    PERFECT_WEATHER: "Perfect weather foresight",
+}
 
 
 def _average_winter_item(plan, scope: Scope, book: ClaimBook) -> str:

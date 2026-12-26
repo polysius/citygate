@@ -101,6 +101,27 @@ async def test_plan_tab_adds_the_30_year_figures_only_for_a_run_on_another_windo
 
 
 @pilot_test
+async def test_plan_tab_compares_the_plan_with_an_average_winter_and_foresight(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert app.query_one("#weather-information").display
+        assert _cells(app, "#weather-plans") == [
+            ["Optimised plan", "20.0", "97.0%", "2027-02", "CS-B 2027-02"],
+            ["Plan for an average winter", "21.5", "95.0%", "none", "CS-B 2027-03"],
+            ["Perfect weather foresight", "19.0", "", "", ""],
+        ]
+
+
+@pilot_test
+async def test_plan_tab_hides_the_weather_comparison_for_a_run_without_it(small_settings):
+    app = CitygateConsole(small_settings, run_id=OLD)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert not app.query_one("#weather-information").display
+
+
+@pilot_test
 async def test_plan_tab_adds_the_30_year_figures_for_a_run_on_trended_weather_years(small_settings):
     set_weather_trend(small_settings, NEW)
     app = CitygateConsole(small_settings)
