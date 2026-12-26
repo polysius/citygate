@@ -74,6 +74,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   item-item CF, implicit ALS, candidate merging, ranking features, ranking metrics, and the A/B statistics.
   LightGBM lambdarank stands in for the hand-written LambdaMART, which the source project measured at
   parity (NDCG@10 0.852 against 0.855).
+- **Changed:** uptake is incremental. The utility never shows offers to 1 customer in 5, and only the
+  enrolments beyond what that holdout does on its own count. An offer's enrolment probability is its click
+  probability times the extra enrolments each click brought. The A/B statistics compare the two groups.
 - **Left out:** the two-tower model, the Redis cache and the axum server. This machine had no Rust
   toolchain, and the twin needed one language.
 - **Source results:** on Amazon Video Games, the ranker gained 19% NDCG@10 over recent popularity.

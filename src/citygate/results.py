@@ -30,6 +30,7 @@ from citygate.decision.planning import (
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.graph import GraphRunError
 from citygate.pipeline import DECISION_CYCLE, run_pipeline
+from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.report.sections_drivers import DRIFT_LARGE, DRIFT_SMALL
 
 # The tables a run stamps with its run id, and the tables of the world, which every run shares.
@@ -158,8 +159,11 @@ Synthetic: {customers} customers, {offers} offers and {events} events. Metrics c
 
 {recsys_table}
 
-{ranker_sentence} The plan year's expected enrolments, scaled to Massachusetts customer counts, are
-{enrolments}. They remove {reduction} MMcf of residential demand.
+{ranker_sentence}
+
+Uptake counts only the enrolments that showing an offer causes, measured against a holdout of 1 customer in
+{holdout_one_in} who is never shown one. Over the plan year the offers are expected to cause {enrolments} extra
+enrolments, scaled to Massachusetts customer counts. They remove {reduction} MMcf of residential demand.
 
 ## Revenue variance
 
@@ -264,6 +268,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         events=f"{len(baseline['fct_interactions']):,}",
         recsys_table=_recsys_table(baseline["art_recsys_metrics"]),
         ranker_sentence=_ranker_sentence(baseline["art_recsys_metrics"]),
+        holdout_one_in=HOLDOUT_ONE_IN,
         enrolments=f"{adjustment['expected_enrollments'].sum():,.0f}",
         reduction=f"{adjustment['reduction_mmcf'].sum():,.0f}",
         variance_sentence=_variance_sentence(baseline["art_revenue_variance"]),

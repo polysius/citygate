@@ -14,7 +14,8 @@ One run of the twin does the following:
 4. It scores turbine wear, searches inspection photos for defects, and floods the coast with a storm surge.
    Repairs, alerts and flooding remove capacity in the months they happen. A worn turbine also needs an
    overhaul, and the plan chooses its month.
-5. It recommends efficiency offers to customers. Expected enrolments remove residential demand.
+5. It recommends efficiency offers to customers. Only the enrolments that showing an offer causes remove
+   residential demand. They are measured against a holdout of 1 customer in 5 who is never shown an offer.
 6. It solves a mixed-integer supply plan over every scenario, then writes an HTML brief. Each claim in the
    brief stores its SQL and its value, and a slow test runs every query again. Some claims recompute their
    value from lower-level rows. Others read back a stored row. The brief's "Turbine maintenance" section
@@ -48,7 +49,7 @@ uv run citygate run --set temperature_shift_f=-3
 |---|---|---|
 | `storm_surge_m` | 0 | Storm surge at the coast in metres |
 | `storm_month_index` | 4 | Plan month the storm hits; 0 is September, 4 is January |
-| `uptake_scale` | 1 | Multiplier on expected program enrolment; 0 turns the programs off |
+| `uptake_scale` | 1 | Multiplier on the enrolments the programs cause; 0 turns the programs off |
 | `temperature_shift_f` | 0 | Degrees F added to every weather year; negative is colder |
 
 ## Use the results
@@ -88,7 +89,7 @@ uv run citygate graph palette
 | Step | Artifact | What it changes in the supply plan |
 |---|---|---|
 | `forecast.scenarios` | `ScenarioSet` | The demand the plan must meet in each weather year |
-| `recsys.uptake` | `DemandAdjustment` | Residential demand the efficiency programs remove |
+| `recsys.uptake` | `DemandAdjustment` | Residential demand removed by enrolments the programs cause |
 | `docs.supply_terms` | `SupplyTerms` | Contracted capacities, fees and penalties, each cited to a page |
 | `assets.health` | `AssetHealth` | Which compressor turbines need an overhaul or raise an anomaly alert |
 | `vision.inspect` | `InspectionFindings` | Repair outages for assets whose photos show a defect |
