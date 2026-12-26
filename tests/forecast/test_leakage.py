@@ -27,25 +27,12 @@ FIRST_ORIGIN_OF_A_FOLD = pd.Timestamp("2026-01-16")  # 30 days before the newest
 
 
 class Rebuild:
-    """Send-out and HDD rebuilt from the raw data with the weather after ``origin`` made colder.
-
-    The sectors' weather-independent base loads are fitted over every month, which the forecast
-    module cannot undo, so they are held at their honest values to isolate the monthly spread.
-    """
+    """Send-out and HDD rebuilt from the raw data with the weather after ``origin`` made colder."""
 
     def __init__(self) -> None:
         self.gas = pd.read_csv(REAL_DIR / "ma_gas_monthly.csv", parse_dates=["month"])
         self.weather = pd.read_csv(REAL_DIR / "boston_daily_temps.csv", parse_dates=["date"])
-        self.bases = []
-        fit = world_sendout.base_load_in_hdd
-
-        def record(*args):
-            self.bases.append(fit(*args))
-            return self.bases[-1]
-
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(world_sendout, "base_load_in_hdd", record)
-            self.honest = self._series(self.weather)
+        self.honest = self._series(self.weather)
 
     def _series(self, weather: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
         rows = world_sendout.disaggregate(self.gas, weather)
@@ -55,10 +42,7 @@ class Rebuild:
     def colder_after(self, origin: pd.Timestamp) -> tuple[pd.Series, pd.Series]:
         weather = self.weather.copy()
         weather.loc[weather["date"] > origin, ["tmax_f", "tmin_f"]] -= COLDER_F
-        bases = iter(self.bases)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(world_sendout, "base_load_in_hdd", lambda *args: next(bases))
-            return self._series(weather)
+        return self._series(weather)
 
 
 @pytest.fixture(scope="module")
