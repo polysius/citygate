@@ -9,6 +9,11 @@ Ported from two-stage-recsys src/commands/ranking.rs, with the same protocol:
 3. To recommend, train a second ranker the same way on the test window, refit the retrievers on the
    whole log, and rank every customer's candidates with it.
 
+``enroll_probability`` is the chance that showing a customer an offer causes an enrolment that would not
+have happened otherwise: the calibrated chance they click it, times the extra enrolments each click
+brought against the holdout (lift.py). Lift is measured on residential customers only, and commercial
+recommendations carry the same figure per click.
+
 Everything here is a pure function of data frames; the node adapter in nodes.py reads the warehouse.
 """
 
@@ -20,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from citygate.recsys.domain import COMMERCIAL, ENGAGED_RATING, offer_segment
+from citygate.recsys.lift import ProgramLift, estimate_lift
 from citygate.recsys.metrics import evaluate
 from citygate.recsys.ranker import (
     RankerConfig,
@@ -33,7 +39,6 @@ from citygate.recsys.ranking import Catalogue, Stage, build_stage
 from citygate.recsys.registry import RETRIEVER_NAMES, RetrieverConfig, RetrieverSet, fit_retrievers
 from citygate.recsys.retrieval import top_k_unseen
 from citygate.recsys.table import (
-    MS_PER_DAY,
     assert_no_time_leakage,
     engaged,
     factorize_events,
@@ -64,6 +69,7 @@ class RecsysResult:
     metrics: pd.DataFrame  # model, recall_at_10, ndcg_at_10, mrr, coverage on the test window
     candidate_recall: float  # share of test-window engagements the test candidates contain
     ranker_trees: int
+    lift: ProgramLift
 
 
 def make_catalogue(customers: pd.DataFrame, offers: pd.DataFrame) -> Catalogue:
@@ -78,7 +84,7 @@ def make_catalogue(customers: pd.DataFrame, offers: pd.DataFrame) -> Catalogue:
 
 
 def fit_ranker(stages: list[Stage], config: RankerConfig, seed: int) -> TrainedRanker:
-    """Train on the stages' labels, then calibrate enrolment odds on the users held out of training.
+    """Train on the stages' labels, then calibrate click odds on the users held out of training.
 
     The same users are held out in every stage, so no calibration user ever trained the ranker.
     """
@@ -86,14 +92,15 @@ def fit_ranker(stages: list[Stage], config: RankerConfig, seed: int) -> TrainedR
     held_out_user = holdout_groups(n_users, config.holdout_fraction, seed)
     features = pd.concat([stage.features for stage in stages], ignore_index=True)
     labels = np.concatenate([stage.engaged for stage in stages])
-    enrolled = np.concatenate([stage.enrolled for stage in stages])
+    shown = np.concatenate([stage.shown for stage in stages])
     group_sizes = np.concatenate([stage.frame.group_sizes for stage in stages])
     held_out = np.concatenate([held_out_user[stage.frame.query_users] for stage in stages])
 
     model = train_ranker(features, labels, group_sizes, held_out, config, seed)
-    held_out_rows = np.repeat(held_out, group_sizes)
-    calibrator = fit_calibrator(model.predict(features[held_out_rows]), enrolled[held_out_rows])
-    return TrainedRanker(model, calibrator, float(np.mean([stage.window_days for stage in stages])))
+    # Only offers that were shown can tell how likely a shown offer is to be clicked.
+    calibration_rows = np.repeat(held_out, group_sizes) & shown
+    calibrator = fit_calibrator(model.predict(features[calibration_rows]), labels[calibration_rows])
+    return TrainedRanker(model, calibrator)
 
 
 def lagged_windows(
@@ -155,9 +162,9 @@ def evaluate_models(
 
 
 def recommend(
-    ranker: TrainedRanker, stage: Stage, catalogue: Catalogue, k: int
+    ranker: TrainedRanker, stage: Stage, catalogue: Catalogue, lift: ProgramLift, k: int
 ) -> pd.DataFrame:
-    """The top ``k`` offers for every customer in the stage, with calibrated enrolment odds."""
+    """The top ``k`` offers for every customer in the stage, with the enrolments showing each one causes."""
     frame = stage.frame
     scores = ranker.score(stage.features)
     top = top_k_per_user(frame.users, frame.items, scores, frame.query_users, catalogue.n_items, k)
@@ -173,7 +180,7 @@ def recommend(
         "offer_id": catalogue.offers["offer_id"].to_numpy()[items],
         "rank": ranks,
         "score": top_scores,
-        "enroll_probability": ranker.enroll_probability(top_scores),
+        "enroll_probability": ranker.click_probability(top_scores) * lift.enrolments_per_click,
     })
 
 
@@ -186,30 +193,28 @@ def run_recsys(
     split = time_split(interactions.table, config.val_fraction, config.test_fraction)
     assert_no_time_leakage(split)
     end = interactions.table["timestamp"].max()
-    val_days = (split.test_start - split.val_start) / MS_PER_DAY
-    test_days = (end - split.test_start) / MS_PER_DAY
 
     def retrievers_for(history: pd.DataFrame) -> RetrieverSet:
         return fit_retrievers(
             interactions.n_users, interactions.n_items, engaged(history, ENGAGED_RATING), config.retrievers, seed
         )
 
-    def stage_for(retrievers: RetrieverSet, history: pd.DataFrame, window, days: float) -> Stage:
-        return build_stage(retrievers, history, window, days, catalogue, config.candidates_per_retriever, seed)
+    def stage_for(retrievers: RetrieverSet, history: pd.DataFrame, window) -> Stage:
+        return build_stage(retrievers, history, window, catalogue, config.candidates_per_retriever, seed)
 
-    def stages_for(pairs: list[tuple[pd.DataFrame, pd.DataFrame]], days: float) -> list[Stage]:
-        return [stage_for(retrievers_for(history), history, window, days) for history, window in pairs]
+    def stages_for(pairs: list[tuple[pd.DataFrame, pd.DataFrame]]) -> list[Stage]:
+        return [stage_for(retrievers_for(history), history, window) for history, window in pairs]
 
     extra = config.training_windows - 1
     val_length = split.test_start - split.val_start
     val_stages = stages_for(
-        [(split.train, split.val), *lagged_windows(split.train, split.val_start, val_length, extra)], val_days
+        [(split.train, split.val), *lagged_windows(split.train, split.val_start, val_length, extra)]
     )
     evaluation_ranker = fit_ranker(val_stages, config.ranker, seed)
 
     test_history = pd.concat([split.train, split.val])
     test_retrievers = retrievers_for(test_history)
-    test_stage = stage_for(test_retrievers, test_history, split.test, test_days)
+    test_stage = stage_for(test_retrievers, test_history, split.test)
     metrics = evaluate_models(
         test_retrievers, test_stage, evaluation_ranker, split.test, test_history, catalogue, config
     )
@@ -218,14 +223,16 @@ def run_recsys(
     test_length = end + 1 - split.test_start
     production_stages = [
         test_stage,
-        *stages_for(lagged_windows(test_history, split.test_start, test_length, extra), test_days),
+        *stages_for(lagged_windows(test_history, split.test_start, test_length, extra)),
     ]
     production_ranker = fit_ranker(production_stages, config.ranker, seed)
     full_history = interactions.table
-    serving_stage = stage_for(retrievers_for(full_history), full_history, None, test_days)
+    serving_stage = stage_for(retrievers_for(full_history), full_history, None)
+    lift = estimate_lift(customers, events)
     return RecsysResult(
-        recommendations=recommend(production_ranker, serving_stage, catalogue, config.top_k),
+        recommendations=recommend(production_ranker, serving_stage, catalogue, lift, config.top_k),
         metrics=metrics,
         candidate_recall=test_stage.candidate_recall,
         ranker_trees=int(evaluation_ranker.model.best_iteration_ or config.ranker.n_estimators),
+        lift=lift,
     )

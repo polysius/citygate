@@ -3,6 +3,8 @@ import pandas as pd
 
 from citygate.recsys.als import AlsConfig, apply_matrix, fit_als, regularised_gram
 from citygate.recsys.baselines import ItemItemCf, Popularity
+from citygate.recsys.candidates import generate_candidates
+from citygate.recsys.registry import RetrieverConfig, fit_retrievers
 from citygate.recsys.retrieval import EmbeddingRetriever, tie_break_key, top_k_unseen
 from citygate.recsys.table import MS_PER_DAY, binary_user_item
 
@@ -82,3 +84,11 @@ def test_als_separates_two_taste_groups():
     seen = binary_user_item(train, 20, 10).toarray().astype(bool)
     assert top_k_unseen(scores[[0]], seen[[0]], 1)[0, 0] < 5
     assert top_k_unseen(scores[[15]], seen[[15]], 1)[0, 0] >= 5
+
+
+def test_a_customer_with_no_history_is_only_offered_what_others_engaged_with():
+    """Offers 2 to 5 have no events and customer 2 has none, so no retriever can say anything about them."""
+    history = log([(0, 0), (0, 1), (1, 0)], times=[0, 1, 2])
+    retrievers = fit_retrievers(3, 6, history, RetrieverConfig(), seed=1)
+    frame = generate_candidates(retrievers, np.array([2]), np.zeros((3, 6), dtype=bool), per_retriever=4, seed=1)
+    assert sorted(frame.items) == [0, 1]

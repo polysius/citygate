@@ -1,9 +1,8 @@
 import time
 
 import numpy as np
-import pandas as pd
 
-from citygate.recsys.domain import CATEGORY_BY_NAME
+from citygate.recsys.domain import in_holdout
 from citygate.recsys.pipeline import MODEL_ORDER, TWO_STAGE, run_recsys
 from citygate.recsys.synth import make_world
 
@@ -48,20 +47,27 @@ def test_recommendations_skip_offers_the_customer_already_acted_on(world, full_r
     assert overlap.empty
 
 
-def test_enrolment_probability_is_calibrated_to_the_observed_enrolment_rate(world, full_result):
-    """Over the plan year the observed enrolment rate per pair is far below 1; calibrated odds sit in the same range."""
-    _, offers, events = world
-    customers_n = events["customer_id"].nunique()
-    years = (pd.to_datetime(events["ts"]).max() - pd.to_datetime(events["ts"]).min()).days / 365
-    observed_per_customer_year = (events["event"] == "enroll").sum() / customers_n / years
-    top3 = full_result.recommendations.query("rank <= 3").groupby("customer_id")["enroll_probability"].sum()
-    # The top three offers should be worth more than an average customer's enrolments spread over three offers,
-    # but nowhere near a certain enrolment.
-    assert 0.003 < top3.mean() < observed_per_customer_year * 3
-    best = full_result.recommendations.query("rank == 1")["enroll_probability"].mean()
-    tenth = full_result.recommendations.query("rank == 10")["enroll_probability"].mean()
+def test_enrolment_probability_is_the_extra_chance_that_showing_the_offer_causes(world, full_result):
+    customers, _, _ = world
+    recs = full_result.recommendations
+    residential = customers.loc[customers["segment"] == "residential", "customer_id"]
+    mailed = recs[(recs["rank"] <= 3) & recs["customer_id"].isin(residential)]
+    per_customer = mailed.groupby("customer_id")["enroll_probability"].sum().mean()
+    # Three offers shown once cause less than the roughly ten a year that the log's customers saw.
+    participation = full_result.lift.participation
+    assert 0.002 < per_customer < participation.difference
+    # Each probability is a click chance times the extra enrolments a click brings.
+    click_chance = recs["enroll_probability"] / full_result.lift.enrolments_per_click
+    assert click_chance.between(0, 1).all()
+    best = recs.query("rank == 1")["enroll_probability"].mean()
+    tenth = recs.query("rank == 10")["enroll_probability"].mean()
     assert best > tenth
-    assert set(offers["category"]) <= set(CATEGORY_BY_NAME)
+
+
+def test_customers_who_were_never_shown_an_offer_still_get_recommendations(world, full_result):
+    customers, _, _ = world
+    holdout = customers.loc[in_holdout(customers["customer_id"]), "customer_id"]
+    assert holdout.isin(full_result.recommendations["customer_id"]).mean() > 0.99
 
 
 def test_candidates_hold_most_of_the_new_engagements(full_result):

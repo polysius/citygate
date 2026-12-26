@@ -63,7 +63,7 @@ def test_reduction_is_largest_in_the_coldest_months(program):
     months = adjustment.months
     reduction = adjustment.residential_reduction_mmcf
     peak = months[int(np.argmax(reduction))]
-    assert peak.month in (1, 2)
+    assert peak.month in (1, 2, 3)  # enrolments are still arriving, so late winter saves as much as January
     summer = [r for m, r in zip(months, reduction, strict=True) if m.month in (6, 7, 8)]
     assert max(summer) < 0.1 * reduction.max()
     assert (reduction >= 0).all()
@@ -81,9 +81,15 @@ def test_reduction_matches_a_hand_calculation(program):
     expected_last_month = annual_therms * weights[-1] / THERMS_PER_MMCF  # every enrolment is in force by August
     assert adjustment.residential_reduction_mmcf[-1] == pytest.approx(expected_last_month)
     assert adjustment.detail["expected_enrollments"].sum() == pytest.approx(4 * (0.2 + 0.1) * population)
-    # Enrolments arrive over the first six plan months only.
-    arrivals = adjustment.detail.groupby("month")["expected_enrollments"].sum()
-    assert (arrivals.iloc[6:] == 0).all() and (arrivals.iloc[:6] > 0).all()
+    first_month = annual_therms / 12 * weights[0] / THERMS_PER_MMCF
+    assert adjustment.residential_reduction_mmcf[0] == pytest.approx(first_month)
+
+
+def test_enrolments_arrive_evenly_over_the_whole_plan_year(program):
+    arrivals = run_uptake(program).detail.groupby("month")["expected_enrollments"].sum()
+    assert len(arrivals) == 12
+    assert arrivals.iloc[0] > 0
+    assert np.allclose(arrivals, arrivals.iloc[0])
 
 
 def test_commercial_customers_do_not_reduce_residential_demand(program):

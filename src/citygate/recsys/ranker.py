@@ -6,7 +6,8 @@ validation NDCG@10 0.852 against 0.855 for LightGBM with the same settings (RESU
 test), so nothing is lost by using the library and 1,400 lines of tree code are not carried over.
 
 A ranker score orders items for one customer; it is not a probability. ``fit_calibrator`` maps scores to
-the chance the pair ends in an enrolment, using enrolment outcomes of customers the ranker never trained on.
+the chance a customer clicks an offer they are shown, using the outcomes of customers the ranker never
+trained on.
 """
 
 from __future__ import annotations
@@ -20,8 +21,7 @@ from sklearn.linear_model import LogisticRegression
 
 from citygate.recsys.retrieval import top_k_unseen
 
-MIN_CALIBRATION_ENROLMENTS = 5
-DAYS_PER_PLAN_YEAR = 365.0
+MIN_CALIBRATION_CLICKS = 5
 
 
 @dataclass(frozen=True)
@@ -42,19 +42,13 @@ class RankerConfig:
 class TrainedRanker:
     model: lgb.LGBMRanker
     calibrator: LogisticRegression
-    window_days: float  # how long the window the calibrator saw outcomes in lasted
 
     def score(self, features: pd.DataFrame) -> np.ndarray:
         return self.model.predict(features)
 
-    def enroll_probability(self, scores: np.ndarray, horizon_days: float = DAYS_PER_PLAN_YEAR) -> np.ndarray:
-        """Chance of enrolling within ``horizon_days``.
-
-        The calibrator learned the chance within the label window. The horizon is longer, and a constant
-        enrolment hazard turns one into the other: ``1 - (1 - p_window) ** (horizon / window)``.
-        """
-        in_window = self.calibrator.predict_proba(scores[:, None])[:, 1]
-        return 1.0 - (1.0 - in_window) ** (horizon_days / self.window_days)
+    def click_probability(self, scores: np.ndarray) -> np.ndarray:
+        """Chance that the customer clicks the offer when shown it."""
+        return self.calibrator.predict_proba(scores[:, None])[:, 1]
 
 
 def holdout_groups(n_groups: int, fraction: float, seed: int) -> np.ndarray:
@@ -116,15 +110,15 @@ def train_ranker(
     return model
 
 
-def fit_calibrator(scores: np.ndarray, enrolled: np.ndarray) -> LogisticRegression:
-    """Platt scaling: a logistic curve from ranker score to enrolment.
+def fit_calibrator(scores: np.ndarray, clicked: np.ndarray) -> LogisticRegression:
+    """Platt scaling: a logistic curve from ranker score to a click.
 
-    Platt scaling has two parameters, so it holds up on the few hundred enrolments a validation window
-    has. Isotonic regression would fit steps to that noise.
+    Platt scaling has two parameters, so it holds up on a small validation window. Isotonic regression
+    would fit steps to its noise.
     """
-    if enrolled.sum() < MIN_CALIBRATION_ENROLMENTS:
-        raise ValueError(f"only {int(enrolled.sum())} enrolments to calibrate on; need {MIN_CALIBRATION_ENROLMENTS}")
-    return LogisticRegression(alpha=1e-4).fit(scores[:, None], enrolled)
+    if clicked.sum() < MIN_CALIBRATION_CLICKS:
+        raise ValueError(f"only {int(clicked.sum())} clicks to calibrate on; need {MIN_CALIBRATION_CLICKS}")
+    return LogisticRegression(alpha=1e-4).fit(scores[:, None], clicked)
 
 
 def top_k_per_user(frame_users: np.ndarray, frame_items: np.ndarray, scores: np.ndarray, query_users: np.ndarray,

@@ -40,13 +40,18 @@ def generate_candidates(
     per_retriever: int,
     seed: int,
 ) -> CandidateFrame:
-    """The top ``per_retriever`` unblocked items of each retriever, merged, for each of ``query_users``."""
+    """The top ``per_retriever`` unblocked items of each retriever, merged, for each of ``query_users``.
+
+    A score of exactly zero means the retriever has no evidence about the pair (the customer or the offer has
+    no history), so it proposes nothing for it rather than an arbitrary item. A customer with no history is
+    left with what is popular.
+    """
     blocked = blocked[query_users]
     n_query, n_items = blocked.shape
     rank_matrices, score_matrices = [], []
     for scores in retrievers.score_matrices:
         scores = scores[query_users]
-        top = top_k_unseen(scores, blocked, per_retriever)
+        top = top_k_unseen(scores, blocked | (scores == 0), per_retriever)
         ranks = np.full((n_query, n_items), np.nan)
         positions = np.arange(per_retriever)[None, :] + 1.0
         proposed = top != NO_ITEM

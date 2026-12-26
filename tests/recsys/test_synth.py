@@ -2,7 +2,7 @@ import pandas as pd
 
 from citygate.core.catalog import SOURCES_BY_NAME
 from citygate.core.settings import Settings
-from citygate.recsys.domain import CATEGORY_NAMES
+from citygate.recsys.domain import CATEGORY_NAMES, in_holdout
 from citygate.recsys.synth import LOG_END, generate, make_world
 
 SOURCES = ("customers", "offers", "interactions")
@@ -60,14 +60,47 @@ def test_segments_never_cross_and_events_follow_launch_and_signup(world):
     assert (ts >= pd.to_datetime(joined["signup_date"])).all()
 
 
-def test_funnel_has_structure_enrolment_follows_click_and_ends_the_pair(world):
+def test_funnel_has_structure_and_enrolment_ends_the_pair(world):
     _, _, events = world
-    kinds = events.groupby(["customer_id", "offer_id"])["event"].agg(set)
-    assert all("click" in k for k in kinds if "enroll" in k)
     clicks = (events["event"] == "click").sum()
     assert 0.15 < clicks / (events["event"] == "view").sum() < 0.45
     after = events.sort_values("ts").groupby(["customer_id", "offer_id"])["event"].agg(list)
     assert all("enroll" not in e[:-1] for e in after)
+
+
+def _last_year_participation(customers, events) -> pd.Series:
+    """For each residential customer, whether they enrolled in anything in the last 12 months of the log."""
+    recent = pd.to_datetime(events["ts"]) > pd.Timestamp(LOG_END) - pd.Timedelta(days=365)
+    enrolled = events.loc[recent & (events["event"] == "enroll"), "customer_id"]
+    residential = customers.loc[customers["segment"] == "residential", "customer_id"]
+    return pd.Series(residential.isin(enrolled).to_numpy(), index=residential.to_numpy())
+
+
+def test_holdout_customers_are_never_shown_an_offer_yet_some_enrol(world):
+    customers, _, events = world
+    holdout = in_holdout(customers["customer_id"])
+    assert 0.15 < holdout.mean() < 0.25
+    theirs = events[in_holdout(events["customer_id"])]
+    assert set(theirs["event"]) == {"enroll"}
+
+
+def test_annual_participation_is_low_single_digit_and_showing_offers_adds_to_it(world):
+    customers, _, events = world
+    participated = _last_year_participation(customers, events)
+    held_out = in_holdout(participated.index)
+    base, offered = participated[held_out].mean(), participated[~held_out].mean()
+    assert 0.005 < base < 0.03
+    assert 0.025 < offered < 0.07
+    assert offered > base + 0.01
+
+
+def test_most_enrolments_of_offered_customers_come_through_a_click(world):
+    _, _, events = world
+    offered = events[~in_holdout(events["customer_id"])]
+    kinds = offered.groupby(["customer_id", "offer_id"])["event"].agg(set)
+    enrolled = kinds[[("enroll" in k) for k in kinds]]
+    through_a_click = enrolled.map(lambda k: "click" in k).mean()
+    assert 0.4 < through_a_click < 0.95  # the rest enrolled on their own
 
 
 def test_same_seed_world_is_identical_across_calls():
