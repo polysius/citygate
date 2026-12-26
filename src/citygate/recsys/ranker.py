@@ -94,6 +94,9 @@ def train_ranker(
         lambdarank_truncation_level=30,
         random_state=seed,
         deterministic=True,
+        # One thread: these fits are small, and LightGBM's threads spend far longer waiting on each other than
+        # working when the machine is busy. The trees are the same either way.
+        n_jobs=1,
         force_row_wise=True,
         verbose=-1,
     )

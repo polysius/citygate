@@ -5,11 +5,14 @@ from __future__ import annotations
 import pandas as pd
 
 from citygate.core.contracts import DemandAdjustment, Recommendations
+from citygate.core.memo import cache_by_content
 from citygate.core.plan import plan_year
 from citygate.graph.model import NodeContext, NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
 from citygate.recsys import uptake
 from citygate.recsys.pipeline import TWO_STAGE, run_recsys
 from citygate.recsys.stats import sample_size_per_arm
+
+_run_recsys = cache_by_content(run_recsys)
 
 
 def _read(warehouse, table: str, required: tuple[str, ...]) -> pd.DataFrame:
@@ -28,7 +31,7 @@ def _recommend(ctx: NodeContext) -> None:
     offers = _read(warehouse, "dim_offer", ("offer_id", "category", "annual_therm_savings", "upfront_cost_usd",
                                             "rebate_usd"))
     events = _read(warehouse, "fct_interactions", ("customer_id", "offer_id", "event", "ts"))
-    result = run_recsys(customers, offers, events, seed=ctx.run.settings.seed)
+    result = _run_recsys(customers, offers, events, seed=ctx.run.settings.seed)
 
     participation = result.lift.participation
     low, high = participation.difference_ci

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from citygate.core.contracts import Forecast, ScenarioSet
+from citygate.core.memo import cache_by_content
 from citygate.core.plan import as_of, plan_year
 from citygate.decision.planning import HOLDOUT_FOLDS
 from citygate.forecast.scenarios import (
@@ -16,6 +17,7 @@ from citygate.forecast.train import build_forecast
 from citygate.graph.model import NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
 
 SERIES_ID = "sendout_total_mmcf"
+_build_forecast = cache_by_content(build_forecast)
 
 
 def _read_inputs(ctx):
@@ -29,7 +31,7 @@ def _read_inputs(ctx):
 def _train(ctx) -> None:
     ctx.input("lakehouse")
     by_sector, weather = _read_inputs(ctx)
-    result = build_forecast(total_sendout(by_sector), weather["hdd65"])
+    result = _build_forecast(total_sendout(by_sector), weather["hdd65"])
     ctx.set("forecast", Forecast(
         series_id=SERIES_ID, champion=result.champion, points=result.points,
         backtest=result.backtest, drift_psi=result.drift_psi,
