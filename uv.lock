@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.13.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -96,7 +96,6 @@ dependencies = [
     { name = "beautifulsoup4" },
     { name = "duckdb" },
     { name = "fastapi" },
-    { name = "httpx" },
     { name = "lightgbm" },
     { name = "lxml" },
     { name = "numpy" },
@@ -139,7 +138,6 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "duckdb", specifier = ">=1.2" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "httpx", specifier = ">=0.28" },
     { name = "lightgbm", specifier = ">=4.5" },
     { name = "lxml", specifier = ">=5.3" },
     { name = "numpy", specifier = ">=2.2" },

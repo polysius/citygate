@@ -16,7 +16,6 @@ dependencies = [
     "ortools>=9.12",
     "pydantic>=2.10",
     "pyyaml>=6",
-    "httpx>=0.28",
     "beautifulsoup4>=4.12",
     "lxml>=5.3",
     "pillow>=11",
