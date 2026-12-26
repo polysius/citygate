@@ -23,7 +23,8 @@ Repositories that are personal tooling, coursework or a website were left out on
   split-conformal intervals, PSI drift and the champion and challenger gate.
 - **Changed:** the backtest and the production forecast see only the weather known on the day the forecast is
   made. A score given the actual weather is kept as a diagnostic. Each month is also forecast whole and
-  compared with the published EIA total.
+  compared with the published EIA total, by a model refitted every third month on what is known the day
+  before the month starts. Its signed bias is reported beside its error.
 - **Left out:** the LSTM, MLflow, ONNX serving, FastAPI, Prometheus, Grafana and the EIA client. The LSTM
   lost to seasonal naive in the source project, so it was not worth the torch dependency.
 - **Source results:** on UCI electricity load, the LSTM had MASE 1.03 to 1.19 against 0.74 for seasonal
@@ -39,7 +40,9 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Changed:** capacity is now a value per month, so outages land in the months they happen. Contract terms
   come from the filed supply plan document. Take-or-pay is owed on the contracted pipeline capacity, even in
   a month that cannot receive it. Both strategies are also scored on weather years they were not fitted to.
-  The plan chooses the month of each turbine overhaul.
+  The plan chooses the month of each turbine overhaul. Service is also judged on each strategy's single
+  worst weather year and storm surge, beside a ceiling on what any commitment could serve in that case, so
+  a shortfall can be told apart as a capacity limit or a planning choice.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.
@@ -77,6 +80,8 @@ Repositories that are personal tooling, coursework or a website were left out on
 - **Changed:** uptake is incremental. The utility never shows offers to 1 customer in 5, and only the
   enrolments beyond what that holdout does on its own count. An offer's enrolment probability is its click
   probability times the extra enrolments each click brought. The A/B statistics compare the two groups.
+  RESULTS compares the estimate with the simulator's own enrolment probabilities and states the noise that
+  the holdout's few enrolments put on it.
 - **Left out:** the two-tower model, the Redis cache and the axum server. This machine had no Rust
   toolchain, and the twin needed one language.
 - **Source results:** on Amazon Video Games, the ranker gained 19% NDCG@10 over recent popularity.
