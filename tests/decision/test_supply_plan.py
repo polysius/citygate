@@ -355,10 +355,22 @@ def flooded_peaking_capacity() -> Capacity:
     return replace(at_risk, protections=protections)
 
 
-def test_protecting_the_flooded_site_saves_the_whole_flood_premium_and_lifts_the_worst_case(gas_monthly):
-    plan = plan_with(gas_monthly, cap=flooded_peaking_capacity())
-    protection = plan.site_protection.set_index("asset_id")
-    optimised = plan.strategies.set_index("strategy").loc[OPTIMISED]
+def _plan_with_flooded_peaking(gas_monthly) -> SupplyPlan:
+    return plan_with(gas_monthly, cap=flooded_peaking_capacity())
+
+
+# Keyed on the prices alone: every flooded capacity is made with new artifact ids, so it never matches another.
+_cached_plan_with_flooded_peaking = cache_by_content(_plan_with_flooded_peaking)
+
+
+@pytest.fixture
+def flooded_plan(gas_monthly) -> SupplyPlan:
+    return _cached_plan_with_flooded_peaking(gas_monthly)
+
+
+def test_protecting_the_flooded_site_saves_the_whole_flood_premium_and_lifts_the_worst_case(flooded_plan):
+    protection = flooded_plan.site_protection.set_index("asset_id")
+    optimised = flooded_plan.strategies.set_index("strategy").loc[OPTIMISED]
 
     for row in (protection.loc["LNG-A"], protection.loc[EVERY_SITE]):
         assert row["protected_cost_musd"] == pytest.approx(
@@ -367,8 +379,8 @@ def test_protecting_the_flooded_site_saves_the_whole_flood_premium_and_lifts_the
         assert row["value_musd"] == pytest.approx(optimised["flood_risk_premium_musd"], abs=0.01)
         assert row["value_musd"] > 0
         assert row["lowest_served_fraction"] >= optimised["lowest_served_fraction"]
-    assert list(sites_by_value(plan.site_protection)["asset_id"]) == ["LNG-A"]
-    assert "art_site_protection" in plan.tables()
+    assert list(sites_by_value(flooded_plan.site_protection)["asset_id"]) == ["LNG-A"]
+    assert "art_site_protection" in flooded_plan.tables()
 
 
 def test_a_run_that_weighs_no_surge_states_no_protection(baseline):
@@ -413,9 +425,8 @@ def test_a_service_floor_no_plan_can_meet_is_refused():
         solve_supply_plan(demand, prices, replace(assumptions, peaking_capacity=0.0), service_floor=0.98)
 
 
-def test_the_target_study_records_the_ceiling_where_only_protection_meets_the_target(gas_monthly):
-    plan = plan_with(gas_monthly, cap=flooded_peaking_capacity())
-    study = plan.service_target.set_index("asset_id")
+def test_the_target_study_records_the_ceiling_where_only_protection_meets_the_target(flooded_plan):
+    study = flooded_plan.service_target.set_index("asset_id")
 
     assert list(study.index) == [NO_SITE, "LNG-A", EVERY_SITE]
     assert study.loc[NO_SITE, "status"] == CEILING_SHORT
@@ -424,7 +435,7 @@ def test_the_target_study_records_the_ceiling_where_only_protection_meets_the_ta
     assert study["protection_value_musd"].isna().all()
     assert study.loc["LNG-A", "status"] == TARGET_MET
     assert study.loc["LNG-A", "lowest_served_fraction"] >= SERVICE_TARGET
-    assert "art_service_target" in plan.tables()
+    assert "art_service_target" in flooded_plan.tables()
 
 
 def test_the_target_study_prices_the_target_and_what_protection_is_then_worth():
