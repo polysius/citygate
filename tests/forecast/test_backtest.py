@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from citygate.forecast.backtest import MONTHS_PER_REFIT, run_backtest
-from citygate.forecast.models import HddRegression, SeasonalNaive, predict_path
+from citygate.forecast.models import HddRegression, SeasonalNaive
 from citygate.forecast.promote import MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.series import sendout_known_through
 
@@ -27,6 +27,9 @@ class FitSpy:
 
     def predict_batch(self, sendout, hdd, origins, step):
         return self.inner.predict_batch(sendout, hdd, origins, step)
+
+    def predict_path(self, sendout, hdd, origin, horizon):
+        return self.inner.predict_path(sendout, hdd, origin, horizon)
 
 
 @pytest.fixture(scope="module")
@@ -173,7 +176,7 @@ def test_the_month_ahead_score_compares_summed_forecasts_with_the_published_mont
     for start, total in months.items():
         days = pd.date_range(start, start + pd.offsets.MonthEnd(0))
         eve = start - pd.Timedelta(days=1)
-        forecast = predict_path(SeasonalNaive(), sendout, sendout, eve, len(days)).sum()
+        forecast = SeasonalNaive().predict_path(sendout, sendout, eve, len(days)).sum()
         errors.append(abs(forecast - total) / total)
     assert len(months) >= 34
     assert result.scores["month_ahead_mape"].to_numpy() == pytest.approx(np.full(3, np.mean(errors)))
@@ -192,6 +195,9 @@ class TenPercentHigh:
 
     def predict_batch(self, sendout, hdd, origins, step):
         return 1.1 * self.truth.reindex(origins + pd.Timedelta(days=step)).to_numpy()
+
+    def predict_path(self, sendout, hdd, origin, horizon):
+        return 1.1 * self.truth.reindex(pd.date_range(origin + pd.Timedelta(days=1), periods=horizon)).to_numpy()
 
 
 def test_the_month_ahead_bias_is_positive_for_a_model_that_forecasts_high(sendout):
