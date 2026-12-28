@@ -132,6 +132,7 @@ def test_plan_says_what_meeting_the_service_target_costs_under_each_protection(c
         "nominated_mmcf": None,
         "peaking_months": None,
         "overhaul_months": None,
+        "relative_gap": None,
     }
     assert study[1]["added_cost_musd"] == -0.4
     assert study[1]["peaking_months"] == ["2027-02"]
@@ -157,6 +158,7 @@ def test_plan_compares_planning_for_every_weather_year_with_an_average_winter_an
         "nominated_mmcf": 1100.0,
         "peaking_months": [],
         "overhaul_months": ["CS-B 2027-03"],
+        "relative_gap": None,
     }
     assert compared[2]["peaking_months"] is None
     assert client.get("/plan", params={"run_id": OLD}).json()["weather_information"] == []

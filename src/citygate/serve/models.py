@@ -85,6 +85,7 @@ class WeatherInformation(BaseModel):
     nominated_mmcf: float | None  # pipeline gas over the plan year
     peaking_months: list[str] | None  # "YYYY-MM"; empty when no peaking is contracted
     overhaul_months: list[str] | None  # "asset_id YYYY-MM"
+    relative_gap: float | None = None  # how far the fit may sit above its optimum; None for foresight and old runs
 
 
 class CapacityCeiling(BaseModel):

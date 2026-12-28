@@ -135,10 +135,12 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_service_target": (
             "What meeting the service target (at least 0.98 of demand in every weather year under every surge) "
             "costs: the cheapest plan that does, with nothing protected (asset_id 'no site') and with each flooded "
-            "site or 'every site' protected. status is 'met', 'ceiling_short' (capacity rules the target out) or "
-            "'infeasible' (no one plan serves every case); costs are NULL unless met. added_cost_musd is the cost "
-            "above the optimised plan, which has no target; protection_value_musd is the 'no site' cost less this "
-            "row's. Both rest on the surge probabilities and leave out repair costs and safety."
+            "site or 'every site' protected. status is 'met', 'ceiling_short' (today's contracted capacity rules "
+            "the target out), 'infeasible' (no one plan serves every case) or 'solver could not tell' (the time "
+            "limit ran out first); costs are NULL unless met. added_cost_musd is the cost above the optimised plan, "
+            "which has no target; protection_value_musd is the 'no site' cost less this row's. Both rest on the "
+            "surge probabilities and leave out repair costs and safety. relative_gap is how far the row's cost may "
+            "sit above the optimum, as a share, and is NULL unless met."
         ),
         "art_weather_information": (
             "What planning against every weather year is worth, on the years the plan was fitted to: plan is "
@@ -147,7 +149,8 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "mean_weather less optimised is the value of the stochastic solution; optimised less "
             "perfect_weather_foresight is the expected value of perfect information. lowest_served_fraction is "
             "the single worst case, nominated_mmcf the year's pipeline nominations, peaking_months and "
-            "overhaul_months what is committed; all four are NULL for perfect_weather_foresight."
+            "overhaul_months what is committed; all four are NULL for perfect_weather_foresight. relative_gap is "
+            "how far that plan's fit may sit above its optimum, as a share; NULL for perfect_weather_foresight."
         ),
         "art_capacity_derates": (
             "Why each asset lost capacity: asset_id, resource, month, "

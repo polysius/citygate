@@ -815,6 +815,18 @@ def test_an_unprotected_plan_that_cannot_meet_r2_is_shown_without_a_cost():
     assert "protection's worth under it has no dollar figure" in text
 
 
+def test_a_study_the_solver_could_not_decide_is_not_worded_as_a_miss():
+    undecided = _service_target(unprotected_met=False).assign(
+        status=lambda frame: frame["status"].where(frame["asset_id"] != "no site", "solver could not tell")
+    )
+
+    text = _flat(_render(_tables(art_service_target=undecided)))
+
+    assert "| none | not known, the solver ran out of time | | | | | | | |" in text
+    assert "the solver could not tell whether a plan meets R2" in text
+    assert "no plan within today's contracts meets R2" not in text
+
+
 def test_a_protection_that_leaves_the_worst_case_short_of_the_target_says_so():
     text = _flat(_render(_tables(art_site_protection=_site_protection(lowest=0.97))))
 

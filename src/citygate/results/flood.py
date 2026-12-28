@@ -11,6 +11,7 @@ from citygate.decision.planning import (
     NO_PLAN_MEETS,
     OPTIMISED,
     TARGET_MET,
+    UNDECIDED,
     MovedCommitments,
     commitments_moved_by_flood,
     sites_by_value,
@@ -184,6 +185,7 @@ def _service_target_section(service_target: pd.DataFrame) -> str:
     reasons = {
         CEILING_SHORT: "no, today's contracted capacity rules it out",
         NO_PLAN_MEETS: "no, no one plan serves every case",
+        UNDECIDED: "not known, the solver ran out of time",
     }
     rows = []
     for row in service_target.itertuples():
@@ -203,11 +205,15 @@ def _service_target_section(service_target: pd.DataFrame) -> str:
         "Overhaul months",
     ]
     unprotected = service_target.set_index("asset_id").loc[NO_SITE]
-    worth_note = (
-        "Protection's worth under R2 is what it takes off the cost of the unprotected row."
-        if unprotected["status"] == TARGET_MET
-        else "With nothing protected no plan within today's contracts meets R2, so protection's worth under it has no "
-        "dollar figure."
+    worth_notes = {
+        TARGET_MET: "Protection's worth under R2 is what it takes off the cost of the unprotected row.",
+        UNDECIDED: "With nothing protected the solver could not tell whether a plan meets R2, so protection's worth "
+        "under it has no dollar figure.",
+    }
+    worth_note = worth_notes.get(
+        unprotected["status"],
+        "With nothing protected no plan within today's contracts meets R2, so protection's worth under it has no "
+        "dollar figure.",
     )
     return "\n\n".join([
         "#### What meeting R2 costs",
