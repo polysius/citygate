@@ -15,8 +15,9 @@ def brief(artifacts, brief_context):
     return parse(html), claims
 
 
-def table_rows(soup) -> list[list[str]]:
-    table = soup.find(id="monthly-plan").find_next("table")
+def table_rows(soup, position: int = 0) -> list[list[str]]:
+    """The commitments table is first under the heading, the expected flows table second."""
+    table = soup.find(id="monthly-plan").find_all_next("table")[position]
     return [[reading_text(cell) for cell in row.find_all(["th", "td"])] for row in table.select("tbody tr")]
 
 
@@ -29,11 +30,20 @@ def test_each_plan_month_shows_its_commitments_and_the_year_is_totalled(brief):
     assert rows[-1] == ["Total for the year", "30,000", "3 months", "2", "31,200"]
 
 
-def test_nominations_and_yearly_expectations_are_cited(brief):
+def test_each_plan_month_shows_its_expected_flows_and_the_year_is_totalled(brief):
+    soup, _ = brief
+    rows = table_rows(soup, position=1)
+    assert len(rows) == len(MONTHS) + 1
+    assert rows[0] == ["Nov 2026", "83", "40", "14", "0"]
+    assert rows[-1] == ["Total for the year", "1,000", "480", "170", "4"]
+
+
+def test_nominations_and_expected_flow_totals_are_cited(brief):
     soup, claims = brief
     nominations = claims[claims["text"].str.startswith("Pipeline nomination of the optimised plan in ")]
     assert len(nominations) == len(MONTHS)
-    expected = claims[claims["text"].str.contains("over the plan year, the mean over the fitted weather years")]
-    assert [float(v) for v in expected["expected_value"]] == pytest.approx([1000.0, 170.0, 4.0])
+    totals = claims[claims["sql"].str.contains(r"sum\(expected_")]
+    assert [float(v) for v in totals["expected_value"]] == pytest.approx([1000.0, 480.0, 170.0, 4.0])
+    assert set(totals["method"]) == {"recomputes"}
     note = reading_text(soup.find(id="monthly-plan").find_next("table").find_next("p"))
     assert "before the weather is known" in note

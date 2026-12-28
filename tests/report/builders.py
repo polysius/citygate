@@ -105,6 +105,11 @@ def make_plan(
         "citygate_price": np.linspace(4.0, 6.0, 12),
         "nomination_without_flood_mmcf": np.linspace(2000.0, 3000.0, 12),
         "peaking_active_without_flood": [False, False, True, True, True, False] + [False] * 6,
+        # The twelve months add up to the means of the yearly columns below.
+        "expected_storage_withdrawn_mmcf": np.full(12, 1000.0 / 12),
+        "expected_storage_injected_mmcf": np.full(12, 40.0),
+        "expected_peaking_mmcf": np.full(12, 170.0 / 12),
+        "expected_unserved_mmcf": np.full(12, 4.0 / 12),
     })
     outcomes = pd.DataFrame({
         "scenario": [0, 1, 2],

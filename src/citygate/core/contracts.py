@@ -512,6 +512,8 @@ class SupplyPlan(Artifact):
         "month", "nomination_mmcf", "peaking_active", "mean_demand_mmcf",
         "pipeline_cap_mmcf", "peaking_cap_mmcf", "storage_cap_mmcf", "citygate_price",
         "nomination_without_flood_mmcf", "peaking_active_without_flood",
+        "expected_storage_withdrawn_mmcf", "expected_storage_injected_mmcf",
+        "expected_peaking_mmcf", "expected_unserved_mmcf",
     )
     OUTCOME_COLUMNS: ClassVar[tuple[str, ...]] = (
         "scenario", "weather_year", "total_cost_musd", "unserved_mmcf", "served_fraction",

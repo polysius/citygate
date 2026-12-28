@@ -22,6 +22,17 @@ def test_each_query_reads_only_its_own_run(small_settings):
         assert data.program_reduction_mmcf(warehouse, NEW) == 12.0
 
 
+def test_a_plan_written_before_the_monthly_flows_reads_with_them_blank():
+    with Warehouse() as warehouse:
+        warehouse.execute(
+            "CREATE TABLE art_supply_plan AS SELECT 'old' AS run_id, DATE '2027-01-01' AS month, "
+            "100.0 AS nomination_mmcf"
+        )
+        plan = data.plan_by_month(warehouse, "old")
+    assert plan["nomination_mmcf"].tolist() == [100.0]
+    assert plan["expected_peaking_mmcf"].isna().all()
+
+
 def test_derates_sum_by_asset_and_reason(small_settings):
     with Warehouse(small_settings.warehouse_path, read_only=True) as warehouse:
         derates = data.derates(warehouse, NEW)
