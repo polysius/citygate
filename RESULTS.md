@@ -284,7 +284,7 @@ Showing each offered customer their top 3 offers is estimated to cause 1.34% inc
 
 The holdout gives the extra enrolments per click over every offer customers were shown. The offers the program picks are clicked more often than those, so the estimate also lets a click on them lead to an enrolment more often, by an amount learned from which clicked offers enrolled.
 
-One world says little, so the comparison was repeated on 100 simulated worlds. On average the estimate was 1.20% and the simulator's figure 1.24%, so the estimate was 4% below it, with a standard error of 2%. That is within two standard errors of zero, so these runs do not show that the estimate leans, though they cannot rule out a small lean. In a single world the gap varies much more: its standard deviation is 20% of the simulator's figure, and the estimate came out low in 57 of the 100 worlds.
+One world says little, so the comparison was repeated on 100 simulated worlds by `uv run python -m citygate.recsys.uptake_study 1 100`. That study takes about 20 minutes, so its figures are recorded in the code, and `citygate results` prints them without running it again. On average the estimate was 1.20% and the simulator's figure 1.24%, so the estimate was 3.8% below it, with a standard error of 2.0%. That is within two standard errors of zero, so these runs do not show that the estimate leans, though they cannot rule out a small lean. In a single world the gap varies much more: its standard deviation is 20% of the simulator's figure, and the estimate came out low in 57 of the 100 worlds. The estimator was chosen while looking at the first 10 of these worlds; on the other 90 alone it was 3.5% below the simulator's figure.
 
 ### How big should the holdout be?
 
@@ -313,5 +313,5 @@ language model. This run measured no live-model accuracy.
 
 ## Brief
 
-The baseline brief makes 173 claims, each with its SQL and value stored. 93
-recompute their value from lower-level rows and 80 read back a stored row.
+The baseline brief makes 207 claims, each with its SQL and value stored. 101
+recompute their value from lower-level rows and 106 read back a stored row.
