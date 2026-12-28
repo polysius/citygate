@@ -19,8 +19,8 @@ The bottom line compares the optimised plan with a rule of thumb. The rule of th
 reserve, contracts peaking gas for December to February and keeps overhauls on their usual dates. Both plans
 are costed on weather years held out from the fit. The brief recommends the optimised plan only when it saves
 at least 0.5% of the rule of thumb's cost there and serves no less. Its expected service, its worst held-out
-year and its worst fitted case must each be within 0.05 points of the rule of thumb's. Otherwise the brief says
-why the figures do not settle the choice. The recommendation is marked "My analysis:" because it is a
+year and its worst fitted case must each be within 0.05 points of the rule of thumb's, and its verdict on each
+requirement no worse. Otherwise the brief says why the figures do not settle the choice. The recommendation is marked "My analysis:" because it is a
 judgement and not a cited figure.
 
 The brief also shows the following:

@@ -418,8 +418,9 @@ brief says which.
 The bottom line opens with a recommendation. `_recommendation` in `sections_plan.py` takes the optimised plan
 only when its saving against the rule of thumb on held-out weather years is at least `MATERIAL_SAVING_SHARE`,
 0.5% of the rule of thumb's cost. Its expected service, its worst held-out year and its worst fitted case must
-also each be within `SERVED_TOLERANCE`, 0.05 points, of the rule of thumb's. Otherwise the sentence says why the
-figures do not settle the choice. The recommendation is marked "My analysis:" and carries no claim. The R2 item
+also each be within `SERVICE_MATERIALITY`, 0.05 points, of the rule of thumb's, and its verdict on each
+requirement must be no worse than the rule of thumb's. Otherwise the sentence says why the figures do not settle
+the choice, naming any requirement the rule of thumb meets and the optimised plan does not. The recommendation is marked "My analysis:" and carries no claim. The R2 item
 says whether the worst case meets R2. When it misses, the item says whether the ceiling rules the target out or
 protecting a flooded site would meet it, and cites the smallest `plan_move` of `art_break_even` among the synthetic inputs and the move in demand. The next
 item reads `art_service_target` for what meeting R2 costs, and says when the solver could not tell.
