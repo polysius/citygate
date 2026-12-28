@@ -12,6 +12,7 @@ from citygate.decision.planning import (
     PERFECT_WEATHER,
     RULE_OF_THUMB,
 )
+from citygate.decision.weather_uncertainty import weather_uncertainty_sentences
 from citygate.report.fmt import joined
 from citygate.report.sections_plan import WEATHER_PLAN_LABELS
 from citygate.results.fmt import cheaper_than, is_tie, markdown_table, served
@@ -87,7 +88,8 @@ def weather_information_section(tables: Tables) -> str:
         f"years, and the demand the scenarios give them, as the possible ones, though the scenarios run above "
         f"actual send-out. They rest on the assumed surge probabilities. And the plan already sees the whole year's "
         f"demand when it adjusts storage and peaking, so they leave out what a forecast is worth to those "
-        f"adjustments."
+        f"adjustments.\n\n"
+        f"{weather_uncertainty_sentences(tables['art_weather_information'], tables['eval_weather_resamples'])}"
     )
 
 

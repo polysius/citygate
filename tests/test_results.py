@@ -192,6 +192,14 @@ def _sensitivity(price_down=0.98, overhauls=()):
     ])
 
 
+def _weather_resamples():
+    """Four draws with no solver gap: the value of the stochastic solution runs from 2 to 8."""
+    return pd.DataFrame(
+        {"resample": range(4), "stochastic_solution_value_musd": [2.0, 4.0, 6.0, 8.0],
+         "perfect_information_value_musd": [1.0, 1.5, 2.0, 2.5], "relative_gap": 0.0},
+    )
+
+
 def _break_even():
     """Pipeline capacity breaks even first; storage was not searched far enough to find a plan."""
     return pd.DataFrame(
@@ -253,6 +261,7 @@ def _tables(**replaced):
         "eval_model_value": _model_value(),
         "eval_sensitivity": _sensitivity(price_down=0.9796),
         "eval_break_even": _break_even(),
+        "eval_weather_resamples": _weather_resamples(),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -763,6 +772,7 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
     monkeypatch.setattr(results_run, "plan_inputs_of", lambda *args: None)
     monkeypatch.setattr(results_run, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
     monkeypatch.setattr(results_run, "break_even_table", lambda *args, **kwargs: _break_even())
+    monkeypatch.setattr(results_run, "_weather_resamples", lambda *args: _weather_resamples())
     monkeypatch.setattr(results_run, "_plan_backtest", lambda *args: _plan_backtest())
     out = tmp_path / "RESULTS.md"
 
@@ -968,3 +978,16 @@ def test_the_page_puts_the_break_even_margins_under_what_moves_the_plan():
 
     assert text.index("## What moves the plan") < text.index("### How far today's assumptions are from R2")
     assert text.index("### How far today's assumptions are from R2") < text.index("## Maintenance schedule")
+
+
+def test_the_weather_figures_carry_their_spread_over_resampled_years():
+    text = _flat(_render(_tables()))
+
+    assert "Drawing that many years from it again with replacement, 4 times" in text
+    assert "It does not cover a changing climate or errors in the model." in text
+
+
+def test_the_uptake_check_reports_the_recorded_study_over_many_worlds():
+    text = _flat(_render(_tables()))
+
+    assert "the comparison was repeated on 100 simulated worlds" in text

@@ -11,6 +11,7 @@ from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.recsys.holdout_design import HoldoutDesign, compare_holdouts
 from citygate.recsys.lift import estimate_lift
 from citygate.recsys.uptake import TOP_OFFERS, offered_customers, shown_offers
+from citygate.recsys.uptake_study import uptake_check_sentences
 from citygate.results.fmt import label_of, markdown_table
 from citygate.results.readings import Tables, reference_figure
 
@@ -59,7 +60,9 @@ def uptake_error_sentence(tables: Tables) -> str:
         f"Showing each offered customer their top {TOP_OFFERS} offers is estimated to cause {estimate:.2%} "
         "incremental enrolment (enrolments per offered customer). The simulator's own probabilities put it at "
         f"{truth:.2%}, so the estimate {verdict}. The estimate subtracts the holdout's own enrolment rate, which "
-        f"rests on {holdout_count}{noise}."
+        f"rests on {holdout_count}{noise}.\n\n"
+        # One world cannot tell a lean in the estimator from chance, so the recorded study over many worlds follows.
+        f"{uptake_check_sentences()}"
     )
 
 

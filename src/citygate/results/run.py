@@ -15,7 +15,8 @@ from citygate.core.warehouse import Warehouse
 from citygate.decision.break_even import break_even_table
 from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
 from citygate.decision.plan_backtest import CurrentSystem, plan_backtest
-from citygate.decision.sensitivity import sensitivity_table
+from citygate.decision.sensitivity import PlanInputs, sensitivity_table
+from citygate.decision.weather_uncertainty import bootstrap_weather_value
 from citygate.forecast.scenario_backtest import past_plan_starts, scenario_backtest
 from citygate.forecast.scenarios import weather_candidates
 from citygate.forecast.series import sendout_by_sector, weather_daily
@@ -83,6 +84,7 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             "eval_model_value": value_models(warehouse, baseline_id, settings),
             "eval_sensitivity": sensitivity_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
             "eval_break_even": break_even_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
+            "eval_weather_resamples": _weather_resamples(plan_inputs),
             "eval_plan_backtest": _plan_backtest(warehouse, baseline, baseline_id),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))
@@ -131,6 +133,13 @@ def _plan_backtest(warehouse: Warehouse, baseline: Tables, baseline_id: str) -> 
         ),
         weather_year_count=weather_year_count(baseline),
         time_limit_seconds=PLAN_TIME_LIMIT_SECONDS,
+    )
+
+
+def _weather_resamples(inputs: PlanInputs) -> pd.DataFrame:
+    """The value of the stochastic solution and of perfect information on resampled weather years."""
+    return bootstrap_weather_value(
+        inputs.demand(), inputs.prices, inputs.assumptions(), time_limit_seconds=PLAN_TIME_LIMIT_SECONDS
     )
 
 
