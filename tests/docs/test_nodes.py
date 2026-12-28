@@ -1,5 +1,3 @@
-import time
-
 import pandas as pd
 
 from citygate.core.contracts import DocIndex, LakehouseBuild, SupplyTerms
@@ -9,6 +7,7 @@ from citygate.docs.synth import generate
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.world.fleet import FILED_SUPPLY_TERMS
+from tests.timing import stopwatch
 
 
 def lakehouse() -> LakehouseBuild:
@@ -43,19 +42,20 @@ def test_the_index_then_terms_run_fills_supply_terms_from_the_filed_plan(run_con
     load_dim_document(run_context)
     nodes, build = registry(), lakehouse()
 
-    started = time.perf_counter()
-    index = run_node(nodes.find("docs.index"), run_context, {"lakehouse": build})["index"]
-    terms = run_node(
-        nodes.find("docs.supply_terms"), run_context, {"index": index, "lakehouse": build}
-    )["terms"]
-    elapsed = time.perf_counter() - started
+    with stopwatch() as timing:
+        index = run_node(nodes.find("docs.index"), run_context, {"lakehouse": build})["index"]
+        terms = run_node(
+            nodes.find("docs.supply_terms"), run_context, {"index": index, "lakehouse": build}
+        )["terms"]
 
     assert isinstance(index, DocIndex) and isinstance(terms, SupplyTerms)
     assert dict(terms.values) == FILED_SUPPLY_TERMS
     assert set(index.chunks["doc_id"]) == {
         "gas-supply-plan", "rate-case", "inspection-standard", "efficiency-programs"
     }
-    assert elapsed < 10
+    # Both nodes took 0.06 s of CPU. 3 times that is small enough for one garbage collection to fail it,
+    # so the budget is 1 s.
+    assert timing.cpu_seconds < 1
     assert run_context.warehouse.query("SELECT count(*) AS n FROM art_supply_terms")["n"][0] == 10
 
 

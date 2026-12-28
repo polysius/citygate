@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -21,6 +19,7 @@ from citygate.lakehouse.gold import MART_SPECS, build_mart
 from citygate.lakehouse.nodes import register
 from tests.conftest import build_real_gold
 from tests.lakehouse.conftest import read_source, write_source
+from tests.timing import stopwatch
 
 REAL_GOLD_TABLES = ("fct_weather_daily", "fct_gas_monthly", "fct_sendout_daily", "dim_customer_counts")
 
@@ -496,13 +495,14 @@ def test_a_few_hundred_thousand_rows_build_well_inside_the_time_budget(data_dir,
     big.insert(0, "fleet", "history")
     write_source(data_dir, "sensor_readings", big)
 
-    started = time.perf_counter()
-    build = build_lakehouse(settings, warehouse)
-    elapsed = time.perf_counter() - started
+    with stopwatch() as timing:
+        build = build_lakehouse(settings, warehouse)
 
     assert build.passed, build.checks[~build.checks["passed"]]
     assert _count(warehouse, "fct_sensor_readings") == n_rows
-    assert elapsed < 20
+    # Wall time, unlike most budgets: DuckDB builds on several threads, so CPU time grows with the core
+    # count. The build took 3 s when this was written, which leaves this budget room for a loaded machine.
+    assert timing.wall_seconds < 20
 
 
 def test_the_funnel_rate_counts_only_enrolments_by_customers_shown_the_offer(warehouse):

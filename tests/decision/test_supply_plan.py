@@ -5,7 +5,6 @@ The perturbation tests are the proof that the plan really depends on the forecas
 the filed contract terms and the asset-derived capacity.
 """
 
-import time
 from dataclasses import replace
 from datetime import date
 
@@ -48,6 +47,7 @@ from citygate.decision.planning import (
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.world.fleet import FILED_SUPPLY_TERMS
+from tests.timing import stopwatch
 
 MONTHS = plan_months(date(2026, 9, 1))  # September to August
 JANUARY = 4
@@ -163,9 +163,10 @@ def test_optimised_plan_is_no_costlier_than_the_rule_of_thumb_on_the_same_scenar
 
 
 def test_the_supply_plan_with_36_scenarios_solves_within_the_time_budget(gas_monthly):
-    started = time.perf_counter()
-    plan_with(gas_monthly)
-    assert time.perf_counter() - started < 30.0
+    with stopwatch() as timing:
+        plan_with(gas_monthly)
+    # The plan took 2.6 to 3.0 s of CPU when this budget was set; about 3 times that.
+    assert timing.cpu_seconds < 9.0
 
 
 # --- Weather years the plan has not seen -----------------------------------------------------------

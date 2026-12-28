@@ -4,7 +4,6 @@ import dataclasses
 import itertools
 import math
 import re
-import time
 from datetime import date
 
 import pandas as pd
@@ -28,6 +27,7 @@ from tests.report.builders import (
 )
 from tests.report.claim_checks import assert_claims_hold
 from tests.report.conftest import save_all
+from tests.timing import stopwatch
 
 
 def parse(html: str) -> BeautifulSoup:
@@ -1026,9 +1026,11 @@ def test_data_strings_are_escaped(brief_context):
 
 
 def test_runs_inside_the_time_budget(artifacts, brief_context):
-    started = time.perf_counter()
-    render_brief(artifacts, brief_context)
-    assert time.perf_counter() - started < 2.0
+    with stopwatch() as timing:
+        render_brief(artifacts, brief_context)
+    # Rendering took 0.05 s of CPU. 3 times that is small enough for one garbage collection to fail it,
+    # so the budget is 1 s.
+    assert timing.cpu_seconds < 1.0
 
 
 def test_node_writes_the_brief_file_and_sets_claims(run):

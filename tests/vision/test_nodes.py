@@ -1,5 +1,3 @@
-import time
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,6 +7,7 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.vision import synth
 from citygate.vision.nodes import register
+from tests.timing import stopwatch
 
 
 @pytest.fixture
@@ -65,8 +64,9 @@ def test_swapping_one_photo_for_a_crack_makes_that_asset_a_crack(description, vi
 
 def test_generation_and_inspection_fit_the_time_budget(description, vision_run):
     # vision_run already generated; time a second full generation and a node run together.
-    start = time.perf_counter()
-    synth.generate(vision_run.settings)
-    inspect(description, vision_run)
+    with stopwatch() as timing:
+        synth.generate(vision_run.settings)
+        inspect(description, vision_run)
 
-    assert time.perf_counter() - start < 20
+    # Both steps took 2.4 s of CPU when this budget was set; about 3 times that.
+    assert timing.cpu_seconds < 7.5
