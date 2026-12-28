@@ -14,7 +14,8 @@ What stands on true capacity
 * Overhaul timing: a chosen overhaul month stays as committed (starting on its first day, or on the usual
   date if the plan kept that), and a unit that reaches its true end of life first is out from then until
   the overhaul ends. A unit that fails with no overhaul committed is out for 21 days from its true end of
-  life, the length of a planned one, so a missed failure carries no extra cost for coming unplanned.
+  life, the length of a planned one. A missed failure has no penalty of its own: it costs what losing
+  those days costs, including gas already nominated that the pipeline can no longer carry.
 """
 
 from __future__ import annotations
