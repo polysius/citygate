@@ -132,6 +132,14 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "those counts it understates what protection is worth) and lowest_served_fraction the single worst "
             "case with it protected; the service target is met at 0.98 or more."
         ),
+        "art_service_target": (
+            "What meeting the service target (at least 0.98 of demand in every weather year under every surge) "
+            "costs: the cheapest plan that does, with nothing protected (asset_id 'no site') and with each flooded "
+            "site or 'every site' protected. status is 'met', 'ceiling_short' (capacity rules the target out) or "
+            "'infeasible' (no one plan serves every case); costs are NULL unless met. added_cost_musd is the cost "
+            "above the optimised plan, which has no target; protection_value_musd is the 'no site' cost less this "
+            "row's. Both rest on the surge probabilities and leave out repair costs and safety."
+        ),
         "art_weather_information": (
             "What planning against every weather year is worth, on the years the plan was fitted to: plan is "
             "'optimised', 'mean_weather' (planned for the years' mean demand in each month, then costed on every "

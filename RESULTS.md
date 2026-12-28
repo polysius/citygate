@@ -22,7 +22,7 @@ The plan year runs from September 2026 to August 2027. The optimiser buys agains
 demand scenarios. Total plan-year demand across them ranges from 192,549 to 243,638 MMcf, with a
 mean of 218,429 MMcf.
 
-Rebuilt for the plan years starting September 2015 to September 2025, each from the send-out and weather before it, the mean of the scenarios ran 5.2% above the actual monthly send-out on average, and 5.7% above it in December to February. Given each year's actual weather, the same models ran 0.4% above it, so most of the gap comes from the weather years replayed. The earliest of those plan years had only 26 weather years to replay. With the weather years of each rebuild moved along a temperature trend fitted to the weather years before that plan year, the mean ran 2.8% above the actual monthly send-out on average, and 3.8% above it in December to February. For this plan year, the straight line through the mean temperature of every complete weather year before it rises 0.57 F a decade. The trended figures rest on 11 rebuilt plan years, which limits how far they can be trusted.
+Rebuilt for the plan years starting September 2015 to September 2025, each from the send-out and weather before it, the mean of the scenarios ran 5.2% above the actual monthly send-out on average, and 5.7% above it in December to February. Given each year's actual weather, the same models ran 0.4% above it, so most of the gap comes from the weather years replayed. The earliest of those plan years had only 26 weather years to replay. With the weather years of each rebuild moved along a temperature trend fitted to the weather years before that plan year, the mean ran 2.8% above the actual monthly send-out on average, and 3.8% above it in December to February. For this plan year, the straight line through the mean temperature of every complete weather year before it rises 0.57 F a decade. Both sets of figures rest on the same 11 rebuilt plan years. The trend was tried because of the bias as recorded, on those years, so they do not test it out of sample.
 
 | Strategy | Expected cost ($M), fitted years | Expected cost ($M), held-out years | Demand served, fitted years | Demand served, held-out years |
 | --- | --- | --- | --- | --- |
@@ -44,7 +44,38 @@ The optimised plan costs $19.7M (1.2%) less than the rule of thumb on held-out w
 
 The plan for an average winter is fitted to the mean of the weather years' demand in each month, then costed on every year. The optimised plan is expected to cost $23.4M (1.5%) less than it (the value of the stochastic solution). The average-winter plan nominates 241,413 MMcf of pipeline gas over the year against 237,648, and contracts peaking in no months against 2. The optimised plan was chosen on these years, which favours it in this comparison.
 
-Knowing each weather year before committing, with the storm surge still unknown, would save $10.3M a year of expected cost on the same years (the expected value of perfect information). No weather forecast could save this plan more, because none can say more about a year than its exact demand. The figure rests on these 30 years being the possible ones, on the assumed surge probabilities, and on a plan that already sees the whole year's demand when it adjusts storage and peaking.
+Knowing each weather year before committing, with the storm surge still unknown, would save $10.3M a year of expected cost on the same years (the expected value of perfect information), and $13.6M against the optimised plan's cost on held-out years. Only within the model do these figures bound what knowing the weather better is worth. They take these 30 years, and the demand the scenarios give them, as the possible ones, though the scenarios run above actual send-out. They rest on the assumed surge probabilities. And the plan already sees the whole year's demand when it adjusts storage and peaking, so they leave out what a forecast is worth to those adjustments.
+
+## What moves the plan
+
+Real demand, weather and prices, with synthetic contract terms, operating limits, capacity derates, program
+savings and surge probabilities.
+
+Each input is moved 10% down and 10% up, the others held, and the optimised plan is fitted again. A cost is that of the plan made knowing the moved value, not the cost of having been wrong about it. The unmoved plan costs $1,582.9M on the fitted years and serves 97.96% in its lowest single case. A 10% move is a probe of each input, not an estimate of how uncertain it is.
+
+| Input | Data | Cost at -10% ($M), fitted years | Cost at +10% ($M), fitted years | Lowest single case served at -10% | Lowest single case served at +10% | Commitments changed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Demand level | real | 1,421.3 | 1,813.7 | 99.5% | 96.2% | -10%: peaking dropped in January 2027 and February 2027, CS-C-4 overhaul, nominations in 4 months; +10%: CS-C-2 overhaul, CS-C-4 overhaul, nominations in 2 months |
+| Citygate price level | real | 1,426.1 | 1,739.7 | 97.96% | 97.96% | none |
+| Pipeline take-or-pay share | synthetic | 1,551.7 | 1,615.7 | 97.96% | 97.96% | -10%: nominations in 6 months; +10%: nominations in 8 months |
+| Storage capacity | synthetic | 1,614.8 | 1,553.9 | 97.5% | 98.4% | -10%: nominations in 2 months; +10%: peaking dropped in February 2027, nominations in 2 months |
+| Pipeline capacity | synthetic | 1,607.9 | 1,604.3 | 96.5% | 99.4% | -10%: CS-C-2 overhaul, CS-C-4 overhaul, nominations in 12 months; +10%: peaking dropped in February 2027, CS-C-4 overhaul, nominations in 11 months |
+| Storage fill at the start | synthetic | 1,599.5 | 1,567.1 | 97.96% | 97.96% | -10%: nominations in 1 month; +10%: nominations in 1 month |
+| Surplus resale share | synthetic | 1,593.2 | 1,571.9 | 97.96% | 97.96% | -10%: nominations in 2 months; +10%: nominations in 1 month |
+| Storage withdrawal limit | synthetic | 1,589.7 | 1,578.9 | 97.5% | 98.4% | +10%: peaking dropped in February 2027 |
+| Storage injection limit | synthetic | 1,584.3 | 1,582.0 | 97.96% | 97.96% | -10%: nominations in 2 months; +10%: nominations in 2 months |
+| Peaking capacity | synthetic | 1,584.0 | 1,581.9 | 97.9% | 98.0% | none |
+| Peaking price multiple | synthetic | 1,582.2 | 1,583.6 | 97.96% | 97.96% | none |
+| Unserved demand penalty | synthetic | 1,582.3 | 1,583.6 | 97.96% | 97.96% | none |
+| Peaking standby fee | synthetic | 1,582.5 | 1,583.3 | 97.96% | 97.96% | none |
+| Storage injection fee | synthetic | 1,582.6 | 1,583.2 | 97.96% | 97.96% | none |
+| Storage withdrawal fee | synthetic | 1,582.7 | 1,583.1 | 97.96% | 97.96% | none |
+| Storm surge probabilities | synthetic | 1,582.9 | 1,582.9 | 97.96% | 97.96% | none |
+| Efficiency program savings | synthetic | 1,582.9 | 1,582.9 | 97.96% | 97.96% | none |
+
+Cost moves most with demand level (real, -$161.6M at -10% and +$230.7M at +10%) and citygate price level (real, -$156.8M at -10% and +$156.8M at +10%). Among the synthetic inputs it moves most with pipeline take-or-pay share (synthetic, -$31.2M at -10% and +$32.8M at +10%). Pipeline capacity raises cost whichever way it moves. Less pipeline capacity leaves more demand to storage, peaking or going unserved, and more of it raises the take-or-pay bill, which is owed on the contracted capacity whether or not the gas is needed. The unmoved plan misses the 98% worst-case target (R2). Each of these moves alone makes it meet the target: -10% demand level, +10% storage capacity, +10% pipeline capacity, +10% storage withdrawal limit and +10% peaking capacity.
+
+A commitment has changed when a month gains or loses peaking, an overhaul changes month or dates, or a month's nomination differs by more than 1%.
 
 ## Maintenance schedule
 
@@ -92,7 +123,7 @@ The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and wi
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
 baseline's weather years, so that a run fitted to a different window or to trended years is compared on the same
-years.
+years. A temperature shift is the exception: it is costed on the shifted years, since those are what it asks about.
 
 | Variable | Expected cost ($M) | Change | What moved |
 | --- | --- | --- | --- |
@@ -119,7 +150,23 @@ Each plan's commitments are costed on the same 30 weather years, those of the ba
 | 15 | 1,555.7 | 99.5% | +3.8% |
 | 30, trended | 1,539.6 | 98.4% | +2.8% |
 
-Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so the two columns are not on one basis. They say what each plan expects. The window trades warm bias against the cold the plan prepares for. In the backtest, moving the weather years along the trend takes the scenario mean against actual months from +5.2% to +2.8% with 30 years and from +3.8% to +2.6% with 15 years. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
+Here the rows are judged on different years, each on its own, so their costs and worst cases are not comparable. Within a row the cost is on held-out years and the lowest case is on the fitted years, so the two columns are not on one basis. They say what each plan expects. A shorter window replays the warmer recent years, so its scenarios run closer to actual send-out but prepare the plan for less cold. In the backtest, moving the weather years along the trend takes the scenario mean against actual months from +5.2% to +2.8% with 30 years and from +3.8% to +2.6% with 15 years. The 15-year window leaves out weather year 2003, where the baseline's lowest single case falls.
+
+#### Plans costed on the years that happened
+
+Each of the 11 plan years starting September 2015 to September 2025 is planned from the send-out, weather and citygate prices before it: the optimised plan on the weather years as recorded, the optimised plan on the weather years moved along their trend, and the rule of thumb on the recorded ones. Each plan's commitments are then costed on that year's actual residential and commercial send-out, from the real EIA totals, at its actual citygate prices. Only the no-surge state is costed, because no storm surge is recorded in these years. Where a month has no published citygate price, its value is interpolated from its neighbours (months filled: 1).
+
+| Strategy | Mean realised cost ($M a plan year) | Lowest share of a year's demand served | Plan years with the lowest cost, by starting year |
+| --- | --- | --- | --- |
+| Optimised plan, weather years as recorded | 1,475.2 | 99.5% | 4 of 11: 2017, 2018, 2024, 2025 |
+| Optimised plan, weather years trended | 1,479.7 | 98.8% | 6 of 11: 2015, 2019, 2020, 2021, 2023, 2024 |
+| Rule of thumb | 1,481.1 | 99.97% | 2 of 11: 2016, 2022 |
+
+Plans within $0.05M of the cheapest in a year share it.
+
+On average over the 11 plan years the trended plan's realised cost was $4.5M (0.3%) more than the as-recorded plan's. It was cheaper in 6 of the 11 years and dearer in 4, with 1 the same to within $0.05M. Year by year the difference, trended less as recorded, ran from -$20.2M to +$90.4M. The largest single difference is in the plan year starting September 2016; without that year the average difference is -$4.1M. The as-recorded optimised plan's realised cost was $6.0M (0.4%) less than the rule of thumb's on average, and in its worst year it served 99.5% of demand against 99.97%.
+
+These are 11 years, too few to separate a small difference from luck. Supply terms, capacity, overhaul jobs, surge states and efficiency programs have no history, so every year takes those of the current plan year, month by month. Costs are in each year's own prices with the current filed fees and penalty. The adjustments after the commitments see the whole year, which flatters every plan. The earliest plan years had as few as 26 weather years to replay, not 30.
 
 ## Forecasting
 
@@ -164,8 +211,6 @@ What each model's errors cost the supply plan. Each row plans on that model's re
 | Linear regression | 11.53 | 1,593.33 | +10.42 | 97.96% |
 | The truth | | 1,582.90 | +0.00 | 97.96% |
 
-On the fitted years, the added cost against the truth is +$0.00M for Gradient boosting and +$10.42M for Linear regression.
-
 On true capacity the committed nominations and peaking contracts stay, and gas nominated above what the pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out from then until the overhaul ends. A unit with no overhaul committed is out for 21 days from its true end of life, so a missed failure carries no extra cost for coming unplanned.
 
 ## Inspection search
@@ -189,7 +234,7 @@ What each embedder's errors cost the supply plan. Each row plans on that embedde
 | Colour histogram (baseline) | 0.613 | 1,582.91 | +0.01 | 97.96% |
 | The truth | | 1,582.90 | +0.00 | 97.96% |
 
-The default embedder matches the truth on all 22 asset photos, so its added cost is zero, against +$0.00M for Raw pixels (baseline) and +$0.01M for Colour histogram (baseline). Every repair starts with the plan year and lasts at most 30 days, so these costs show only what a wrong finding does in September 2026, when the run's plan nominates 9,750 of the 28,438 MMcf the pipeline can carry.
+The default embedder matches the truth on all 22 asset photos, so its added cost is zero. The added cost is +$0.00M for Raw pixels (baseline) and +$0.01M for Colour histogram (baseline). Every repair starts with the plan year and lasts at most 30 days, so these costs show only what a wrong finding does in September 2026, when the run's plan nominates 9,750 of the 28,438 MMcf the pipeline can carry.
 
 ## Recommendations
 
@@ -232,7 +277,7 @@ Revenue from September 2025 to August 2026 came in $383.6M above a normal-weathe
 
 ## Text-to-SQL agent
 
-The agent has 35 benchmark questions with stored SQL. Offline, it answers a question only
+The agent has 36 benchmark questions with stored SQL. Offline, it answers a question only
 when it means the same as one of them, and declines the rest. That is retrieval of known questions, not a
 language model. This run measured no live-model accuracy.
 

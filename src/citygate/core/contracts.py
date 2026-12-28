@@ -355,6 +355,8 @@ class SurgeCapacity:
 
 # The asset_id of the what-if that flood-proofs all sites at once.
 EVERY_SITE = "every site"
+# The row of SupplyPlan.service_target that protects nothing.
+NO_SITE = "no site"
 
 
 @dataclass(frozen=True, eq=False)
@@ -496,6 +498,9 @@ class SupplyPlan(Artifact):
     ``site_protection`` re-solves the optimised plan with one flooded site protected, one row per site and one
     for ``EVERY_SITE``. ``value_musd`` is the expected cost that saves in the plan year.
 
+    ``service_target`` re-solves the plan so that every weather year under every surge meets the service target,
+    with nothing protected (``NO_SITE``) and with each protection (see planning.value_service_target).
+
     ``weather_information`` sets the optimised plan beside a plan for the mean weather and beside perfect
     foresight of the weather year, on the fitted years (see planning.value_weather_information).
     """
@@ -516,6 +521,10 @@ class SupplyPlan(Artifact):
     )
     PROTECTION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "resource", "protected_cost_musd", "value_musd", "lowest_served_fraction",
+    )
+    SERVICE_TARGET_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "asset_id", "status", "ceiling_served_fraction", "expected_cost_musd", "added_cost_musd",
+        "protection_value_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months", "overhaul_months",
     )
     WEATHER_INFORMATION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
@@ -541,6 +550,7 @@ class SupplyPlan(Artifact):
     # Empty when the run weighed no surge state.
     site_protection: pd.DataFrame = field(default_factory=pd.DataFrame)
     weather_information: pd.DataFrame = field(default_factory=pd.DataFrame)
+    service_target: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
@@ -550,6 +560,8 @@ class SupplyPlan(Artifact):
         _require_columns(self.strategy_outcomes, self.STRATEGY_OUTCOME_COLUMNS, "SupplyPlan.strategy_outcomes")
         if not self.site_protection.empty:
             _require_columns(self.site_protection, self.PROTECTION_COLUMNS, "SupplyPlan.site_protection")
+        if not self.service_target.empty:
+            _require_columns(self.service_target, self.SERVICE_TARGET_COLUMNS, "SupplyPlan.service_target")
         if not self.weather_information.empty:
             _require_columns(
                 self.weather_information, self.WEATHER_INFORMATION_COLUMNS, "SupplyPlan.weather_information"
@@ -573,6 +585,8 @@ class SupplyPlan(Artifact):
             tables["art_site_protection"] = self.site_protection
         if not self.weather_information.empty:
             tables["art_weather_information"] = self.weather_information
+        if not self.service_target.empty:
+            tables["art_service_target"] = self.service_target
         return tables
 
 

@@ -148,6 +148,7 @@ def make_plan(
         expected_cost_musd=optimised_cost, served_fraction=served,
         site_protection=make_site_protection(optimised_cost),
         weather_information=make_weather_information(optimised_cost),
+        service_target=make_service_target(optimised_cost),
         **({"maintenance": make_schedule()} if movable else {}),
     )
 
@@ -160,6 +161,28 @@ def make_weather_information(optimised_cost: float) -> pd.DataFrame:
         ("perfect_weather_foresight", optimised_cost - 1.5, None, None, None, None),
     ]
     return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
+
+
+def make_service_target(optimised_cost: float, *, unprotected_met: bool = True) -> pd.DataFrame:
+    """Meeting the target costs $1.20M more than the optimised plan, and $0.20M more with LNG-A protected."""
+    rows = [
+        ("no site", "met" if unprotected_met else "ceiling_short", 0.99, 1.2, None),
+        ("LNG-A", "met", 0.99, 0.2, 1.0),
+        ("every site", "met", 0.99, 0.1, 1.1),
+    ]
+    table = pd.DataFrame([
+        {
+            "asset_id": asset, "status": status, "ceiling_served_fraction": ceiling,
+            "expected_cost_musd": optimised_cost + added, "added_cost_musd": added,
+            "protection_value_musd": worth, "lowest_served_fraction": 0.98, "nominated_mmcf": 30_000.0,
+            "peaking_months": "2027-01", "overhaul_months": "",
+        }
+        for asset, status, ceiling, added, worth in rows
+    ], columns=list(SupplyPlan.SERVICE_TARGET_COLUMNS))
+    if not unprotected_met:
+        table.loc[0, ["expected_cost_musd", "added_cost_musd", "lowest_served_fraction", "nominated_mmcf"]] = None
+        table["protection_value_musd"] = None
+    return table.astype({"protection_value_musd": float})
 
 
 def make_site_protection(optimised_cost: float) -> pd.DataFrame:
