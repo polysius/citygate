@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from citygate.core.contracts import EVERY_SITE
+from citygate.core.contracts import EVERY_SITE, NO_SITE
 from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import (
     MEAN_WEATHER,
@@ -16,6 +16,8 @@ from citygate.decision.planning import (
     PERFECT_WEATHER,
     RULE_OF_THUMB,
     RULE_OF_THUMB_OUT_OF_SAMPLE,
+    SERVICE_TARGET,
+    TARGET_MET,
     sites_by_value,
 )
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
@@ -25,7 +27,6 @@ from citygate.report.inputs import BriefArtifacts, BriefContext
 HELD_OUT_NAMES = {OPTIMISED: OPTIMISED_OUT_OF_SAMPLE, RULE_OF_THUMB: RULE_OF_THUMB_OUT_OF_SAMPLE}
 STRATEGY_TITLES = {OPTIMISED: "Optimised plan", RULE_OF_THUMB: "Rule of thumb"}
 
-SERVICE_TARGET = 0.98
 # A served fraction within three points of the target is a partial pass.
 SERVICE_PARTIAL = SERVICE_TARGET - 0.03
 
@@ -350,6 +351,84 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     )
 
 
+SERVICE_TARGET_TABLE = "art_service_target"
+
+
+def _cite_service_target_figure(
+    scope: Scope, book: ClaimBook, column: str, asset_id: str, value: float, text: str,
+) -> str:
+    return book.cite_artifact(
+        scope, musd(abs(value)), value=value, text=f"{text}, in $M: {value:.4f}",
+        sql=scope.select(f"max({column})", SERVICE_TARGET_TABLE, _of_site(asset_id)),
+    )
+
+
+def _best_site_under_target(service_target: pd.DataFrame) -> pd.Series | None:
+    """The single flooded site whose protected plan meets the target most cheaply, if any does."""
+    sites = service_target[
+        ~service_target["asset_id"].isin([NO_SITE, EVERY_SITE]) & (service_target["status"] == TARGET_MET)
+    ]
+    if sites.empty:
+        return None
+    return sites.sort_values(["expected_cost_musd", "asset_id"]).iloc[0]
+
+
+def _protection_meets_target_alone(plan, asset_id: str) -> bool:
+    """Whether protecting the site meets the target with no change to how the plan is chosen."""
+    row = plan.site_protection[plan.site_protection["asset_id"] == asset_id]
+    return float(row["lowest_served_fraction"].iloc[0]) >= SERVICE_TARGET
+
+
+def _worth_under_target(plan, scope: Scope, book: ClaimBook, site: pd.Series) -> str:
+    """The second half of the sentence when the plan's own commitments can meet the target."""
+    asset_id, worth = str(site["asset_id"]), float(site["protection_value_musd"])
+    if worth < NO_VALUE_MUSD:
+        return "; protecting one flooded site would not lower that cost."
+    worth_cited = _cite_service_target_figure(
+        scope, book, "protection_value_musd", asset_id, worth,
+        f"What protecting {asset_id} is worth a year to a plan that must meet R2",
+    )
+    saved = float(plan.site_protection.set_index("asset_id").loc[asset_id, "value_musd"])
+    if _protection_meets_target_alone(plan, asset_id) and saved >= NO_VALUE_MUSD:
+        start = (
+            f"; protecting {esc(asset_id)} meets it and saves "
+            f"{cite_protection_value(scope, book, asset_id, saved)}, so protection is"
+        )
+    else:
+        start = f"; protecting {esc(asset_id)} lowers that cost, and is"
+    return f"{start} worth up to {worth_cited} a year to the plan under R2."
+
+
+def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
+    """What meeting R2 costs and what protection is then worth; empty when the plan already meets it."""
+    lowest = lowest_case_served(plan, OPTIMISED) if not plan.surge_outcomes.empty else None
+    if plan.service_target.empty or lowest is None or lowest >= SERVICE_TARGET:
+        return ""
+    unprotected = plan.service_target.set_index("asset_id").loc[NO_SITE]
+    if unprotected["status"] != TARGET_MET:
+        # The R2 item already says that capacity rules the target out and which protection would meet it.
+        return ""
+    site = _best_site_under_target(plan.service_target)
+    added = float(unprotected["added_cost_musd"])
+    added_cited = _cite_service_target_figure(
+        scope, book, "added_cost_musd", NO_SITE, added,
+        "Extra expected cost a year of meeting R2 through the plan's own commitments, within today's contracts",
+    )
+    ending = "." if site is None else _worth_under_target(plan, scope, book, site)
+    sentence = (
+        f"Meeting R2 through the plan's own commitments, within today's contracts, would cost {added_cited} a year "
+        f"more{ending}"
+    )
+    rests_on = "The storm is certain in this run" if storm_is_certain(plan.surge_outcomes) else (
+        "These figures rest on assumed surge probabilities"
+    )
+    return (
+        f"<li>{sentence} {rests_on}. Unserved gas costs the filed penalty only, and repair costs and safety are "
+        "left out, so on those counts what protection is worth is understated. The plan also sees each weather year's "
+        "demand in advance, which could bias it either way.</li>"
+    )
+
+
 WEATHER_INFORMATION_TABLE = "art_weather_information"
 WEATHER_PLAN_LABELS = {
     OPTIMISED: "Optimised plan",
@@ -430,6 +509,7 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 <ul>
 <li>Expected served fraction of demand under the optimised plan: {cited.served}.</li>
 {_service_target_item(plan, scope, book)}
+{_cost_of_target_item(plan, scope, book)}
 {context_item}
 {_average_winter_item(plan, scope, book)}
 <li>{peaking_html}</li>

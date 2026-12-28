@@ -48,6 +48,15 @@ def capacity_bound(demand: np.ndarray, supply: SurgeSupply, assumptions: SupplyA
     return CapacityBound(best.served_fraction, best.unserved_mmcf, limits)
 
 
+def lowest_ceiling_served_fraction(demand_scenarios: np.ndarray, assumptions: SupplyAssumptions) -> float:
+    """The lowest ceiling of any weather year and surge state: no plan's single worst case can be above it."""
+    return min(
+        _most_servable(demand, supply, assumptions).served_fraction
+        for supply in assumptions.states()
+        for demand in demand_scenarios
+    )
+
+
 def _most_servable(demand: np.ndarray, supply: SurgeSupply, assumptions: SupplyAssumptions) -> Outcome:
     only_service_counts = replace(
         assumptions,
