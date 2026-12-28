@@ -46,7 +46,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   scenarios replay is a graph variable, and so is moving them along the warming trend; a plan fitted to
   another window or to trended years is also costed on the default 30 years as recorded, so they are compared on
   the same years. The optimised plan is also compared with a plan for an average winter and with perfect
-  foresight of each weather year.
+  foresight of each weather year. The plan also solves for the cheapest plan that meets R2, and, when the
+  optimised plan misses R2, for the smallest move in one capacity or limit, or in demand, that would let one
+  plan meet it.
 - **Left out:** the Excel workbook, the Power BI export and the business summary.
 - **Source results:** over three plan years the optimised plan cost $5,053M against $5,077M for the rule of
   thumb.
@@ -85,9 +87,10 @@ Repositories that are personal tooling, coursework or a website were left out on
   parity (NDCG@10 0.852 against 0.855).
 - **Changed:** uptake is incremental. The utility never shows offers to 1 customer in 5, and only the
   enrolments beyond what that holdout does on its own count. An offer's enrolment probability is its click
-  probability times the extra enrolments each click brought. The A/B statistics compare the two groups.
-  RESULTS compares the estimate with the simulator's own enrolment probabilities and states the noise that
-  the holdout's few enrolments put on it.
+  probability times the extra enrolments each click brought, scaled by how that offer's clicks convert
+  against the average. The A/B statistics compare the two groups. RESULTS compares the estimate with the
+  simulator's own enrolment probabilities, states the noise that the holdout's few enrolments put on it, and
+  prints the same comparison recorded over 100 simulated worlds.
 - **Left out:** the two-tower model, the Redis cache and the axum server. This machine had no Rust
   toolchain, and the twin needed one language.
 - **Source results:** on Amazon Video Games, the ranker gained 19% NDCG@10 over recent popularity.
@@ -152,7 +155,9 @@ Repositories that are personal tooling, coursework or a website were left out on
   claim, verdict tags on candidate cards, a requirement matrix, interpretation marked apart from fact, and
   a method footer.
 - **Changed:** each claim stores its SQL and its value, so a test can run the query again. A claim either
-  recomputes its value from rows or reads back a stored one, and the brief says which.
+  recomputes its value from rows or reads back a stored one, and the brief says which. The content is a
+  supply planner's brief: a recommendation that needs a held-out saving of at least 0.5% with no worse
+  service, the plan month by month, and what changed since the previous run.
 - **Left out:** the report's content. deep-research is private.
 
 ## ghostty-windows
