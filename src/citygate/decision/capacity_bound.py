@@ -14,7 +14,13 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pandas as pd
 
-from citygate.decision.optimisation import Outcome, SupplyAssumptions, SurgeSupply, solve_supply_plan
+from citygate.decision.optimisation import (
+    Outcome,
+    SupplyAssumptions,
+    SurgeSupply,
+    outcomes_year_by_year,
+    solve_supply_plan,
+)
 
 # Any figure far above the overhaul tie-break does: it only has to make serving gas the sole aim.
 _UNSERVED_PENALTY = 1000.0  # $/Mcf
@@ -50,15 +56,22 @@ def capacity_bound(demand: np.ndarray, supply: SurgeSupply, assumptions: SupplyA
 
 def lowest_ceiling_served_fraction(demand_scenarios: np.ndarray, assumptions: SupplyAssumptions) -> float:
     """The lowest ceiling of any weather year and surge state: no plan's single worst case can be above it."""
+    no_prices = np.zeros(np.shape(demand_scenarios)[-1])
     return min(
-        _most_servable(demand, supply, assumptions).served_fraction
+        outcome.served_fraction
         for supply in assumptions.states()
-        for demand in demand_scenarios
+        for outcome in outcomes_year_by_year(demand_scenarios, no_prices, _only_service_counts(supply, assumptions))
     )
 
 
 def _most_servable(demand: np.ndarray, supply: SurgeSupply, assumptions: SupplyAssumptions) -> Outcome:
-    only_service_counts = replace(
+    only_service = _only_service_counts(supply, assumptions)
+    return solve_supply_plan(demand, np.zeros(len(demand)), only_service).outcomes[0]
+
+
+def _only_service_counts(supply: SurgeSupply, assumptions: SupplyAssumptions) -> SupplyAssumptions:
+    """The assumptions of the ceiling: this surge for certain, and no price or fee to weigh against serving gas."""
+    return replace(
         assumptions,
         surge_states=(replace(supply, probability=1.0),),
         unserved_penalty=_UNSERVED_PENALTY,
@@ -66,7 +79,6 @@ def _most_servable(demand: np.ndarray, supply: SurgeSupply, assumptions: SupplyA
         storage_withdrawal_fee=0.0,
         peaking_standby_fee_musd=0.0,
     )
-    return solve_supply_plan(demand, np.zeros(len(demand)), only_service_counts).outcomes[0]
 
 
 def _with_more_of_each_resource(

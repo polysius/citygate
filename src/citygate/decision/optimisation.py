@@ -39,7 +39,9 @@ never lowers the cost of the best plan:
   within that month's rate limit, is written off at no value.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass, fields, replace
+from math import inf
 
 import numpy as np
 from ortools.linear_solver import pywraplp
@@ -241,6 +243,57 @@ class _RecourseVariables:
     surplus: list
 
 
+@dataclass
+class _Recourse:
+    """One scenario's part of the program."""
+
+    variables: _RecourseVariables
+    cost: list  # (variable, thousands of dollars per MMcf) pairs
+    gas_balance_rows: list  # one per month, the only rows that hold the demand
+
+
+@dataclass
+class _SupplyProgram:
+    """The program in the solver, with what is needed to read a plan from its solution."""
+
+    solver: pywraplp.Solver
+    demand_scenarios: np.ndarray
+    prices: np.ndarray
+    assumptions: SupplyAssumptions
+    fixed: Commitments | None
+    picks: list  # per overhaul job, one variable per choice
+    nominations: list
+    peaking_active: list
+    groups: list[list[SurgeSupply]]  # surge states that share their recourse
+    blocks: list[list[_Recourse]]  # per group, one per demand scenario
+
+
+# Every row and coefficient is set directly, because building the solver's natural expressions
+# (``solver.Add(x <= y)``) takes several times as much CPU time. A linear expression here is a list of
+# (coefficient, operand) terms. An operand is a solver variable or, where fixed commitments have already settled
+# it, a number.
+def _add_constraint(
+    solver: pywraplp.Solver, terms: list, lower: float = -inf, upper: float = inf
+) -> pywraplp.Constraint:
+    """Require ``lower <= sum of the terms <= upper``. Terms with a number for an operand move into the bounds."""
+    constant = 0.0
+    variable_terms = []
+    for coefficient, operand in terms:
+        if isinstance(operand, (int, float)):
+            constant += coefficient * operand
+        else:
+            variable_terms.append((coefficient, operand))
+    row = solver.Constraint(lower - constant, upper - constant)
+    for coefficient, variable in variable_terms:
+        row.SetCoefficient(variable, coefficient)
+    return row
+
+
+def _add_limit(solver: pywraplp.Solver, variable: pywraplp.Variable, limit: list) -> None:
+    """Require ``variable <= limit``, where the limit is a linear expression."""
+    _add_constraint(solver, [(1.0, variable), *((-coefficient, operand) for coefficient, operand in limit)], upper=0.0)
+
+
 def _add_recourse(
     solver: pywraplp.Solver,
     demand: np.ndarray,
@@ -249,7 +302,7 @@ def _add_recourse(
     nominations: list,
     peaking_active: list,
     pipeline_limit: list | None,
-) -> tuple[_RecourseVariables, pywraplp.LinearExpr]:
+) -> _Recourse:
     """Add one scenario's variables and constraints; return them with its cost.
 
     `pipeline_limit` caps what arrives of each month's nomination when a storm has cut the pipeline
@@ -271,73 +324,100 @@ def _add_recourse(
             solver.NumVar(0, a.storage_injection_limit_fraction * storage[t], "") for t in months
         ],
         inventory=[solver.NumVar(0, storage[t], "") for t in months],
-        peaking=[solver.NumVar(0, solver.infinity(), "") for _ in months],
+        peaking=[solver.NumVar(0, inf, "") for _ in months],
         unserved=[solver.NumVar(0, float(demand[t]), "") for t in months],
-        surplus=[solver.NumVar(0, solver.infinity(), "") for _ in months],
+        surplus=[solver.NumVar(0, inf, "") for _ in months],
     )
     # Gas lost because it no longer fits. Allowing it in every month, derated or not, is what
     # makes every plan that works with less storage also work with more.
-    written_off = [solver.NumVar(0, solver.infinity(), "") for _ in months]
+    written_off = [solver.NumVar(0, inf, "") for _ in months]
 
     received = nominations
     if pipeline_limit is not None:
-        received = [solver.NumVar(0, solver.infinity(), "") for _ in months]
+        received = [solver.NumVar(0, inf, "") for _ in months]
         for t in months:
-            solver.Add(received[t] <= nominations[t])
-            solver.Add(received[t] <= pipeline_limit[t])
+            _add_limit(solver, received[t], [(1.0, nominations[t])])
+            _add_limit(solver, received[t], pipeline_limit[t])
 
+    gas_balance_rows = []
     for t in months:
-        # Gas delivered to customers: what is bought and withdrawn, less what
-        # is injected or resold, plus peaking gas. Demand not met is unserved.
-        solver.Add(
-            received[t] + v.withdraw[t] - v.inject[t] + v.peaking[t] - v.surplus[t]
-            + v.unserved[t]
-            == float(demand[t])
-        )
+        gas_balance_rows.append(_add_gas_balance(solver, v, t, received[t], float(demand[t])))
         previous = start_inventory if t == 0 else v.inventory[t - 1]
-        solver.Add(v.inventory[t] == previous + v.inject[t] - v.withdraw[t] - written_off[t])
-        solver.Add(v.peaking[t] <= peaking_capacity[t] * peaking_active[t])
+        _add_storage_balance(solver, v, t, previous, written_off[t])
+        _add_limit(solver, v.peaking[t], [(peaking_capacity[t], peaking_active[t])])
 
     final_inventory = v.inventory[n_months - 1]
     if a.require_cyclic_storage:
-        solver.Add(final_inventory >= start_inventory)
-        terminal_credit = 0 * final_inventory
-    else:
-        terminal_credit = terminal_value * final_inventory
+        _add_constraint(solver, [(1.0, final_inventory)], lower=start_inventory)
 
-    cost = sum(
-        a.storage_injection_fee * v.inject[t]
-        + a.storage_withdrawal_fee * v.withdraw[t]
-        + a.peaking_price_multiple * prices[t] * v.peaking[t]
-        + a.unserved_penalty * v.unserved[t]
-        - a.surplus_resale_fraction * prices[t] * v.surplus[t]
+    cost = [
+        term
         for t in months
-    ) - terminal_credit
-    return v, cost * MMCF_PRICE_TO_MUSD
+        for term in (
+            (v.inject[t], a.storage_injection_fee),
+            (v.withdraw[t], a.storage_withdrawal_fee),
+            (v.peaking[t], a.peaking_price_multiple * prices[t]),
+            (v.unserved[t], a.unserved_penalty),
+            (v.surplus[t], -(a.surplus_resale_fraction * prices[t])),
+        )
+    ]
+    if not a.require_cyclic_storage:
+        cost.append((final_inventory, -terminal_value))
+    return _Recourse(v, cost, gas_balance_rows)
+
+
+def _add_gas_balance(
+    solver: pywraplp.Solver, v: _RecourseVariables, t: int, received, demand: float
+) -> pywraplp.Constraint:
+    """Gas delivered to customers: what is bought and withdrawn, less what is injected or resold, plus
+    peaking gas. Demand not met is unserved."""
+    terms = [
+        (1.0, received),
+        (1.0, v.withdraw[t]),
+        (-1.0, v.inject[t]),
+        (1.0, v.peaking[t]),
+        (-1.0, v.surplus[t]),
+        (1.0, v.unserved[t]),
+    ]
+    return _add_constraint(solver, terms, demand, demand)
+
+
+def _add_storage_balance(
+    solver: pywraplp.Solver, v: _RecourseVariables, t: int, previous, written_off: pywraplp.Variable
+) -> None:
+    """A month ends with the gas it started with, plus what is injected, less what is withdrawn or written off."""
+    terms = [
+        (1.0, v.inventory[t]),
+        (-1.0, previous),
+        (-1.0, v.inject[t]),
+        (1.0, v.withdraw[t]),
+        (1.0, written_off),
+    ]
+    _add_constraint(solver, terms, 0.0, 0.0)
 
 
 def _add_overhaul_choice(solver: pywraplp.Solver, jobs: tuple[OverhaulJob, ...]) -> list[list]:
     """One yes/no variable for every way of doing every job, exactly one of them yes per job."""
     picks = [[solver.BoolVar("") for _ in job.choices] for job in jobs]
     for job_picks in picks:
-        solver.Add(sum(job_picks) == 1)
+        _add_constraint(solver, [(1.0, pick) for pick in job_picks], 1.0, 1.0)
     return picks
 
 
-def _lost_to_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list], month: int):
-    return sum(
-        choice.lost_mmcf[month] * pick
+def _lost_to_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list], month: int) -> list:
+    return [
+        (choice.lost_mmcf[month], pick)
         for job, job_picks in zip(jobs, picks, strict=True)
         for choice, pick in zip(job.choices, job_picks, strict=True)
-    )
+    ]
 
 
-def _overhaul_tie_break(jobs: tuple[OverhaulJob, ...], picks: list[list]):
-    return OVERHAUL_TIE_BREAK_MUSD * sum(
-        _steps_from_usual(job, choice) * pick
+def _overhaul_tie_break(jobs: tuple[OverhaulJob, ...], picks: list[list]) -> list:
+    return [
+        (pick, OVERHAUL_TIE_BREAK_MUSD * _steps_from_usual(job, choice))
         for job, job_picks in zip(jobs, picks, strict=True)
         for choice, pick in zip(job.choices, job_picks, strict=True)
-    )
+    ]
 
 
 def _steps_from_usual(job: OverhaulJob, choice: Overhaul) -> int:
@@ -358,6 +438,8 @@ def _surge_pipeline_limit(
 ) -> list | None:
     """What the pipeline can deliver in each month of a surge state, given what is `available` without it.
 
+    Both are one linear expression per month.
+
     None when the surge does not reach the pipeline.
     ASSUMPTION: a flood takes the same share of what the overhauls leave as of the whole capacity.
     """
@@ -366,7 +448,10 @@ def _surge_pipeline_limit(
     if np.array_equal(dry, flooded):
         return None
     share_left = np.divide(flooded, dry, out=np.zeros(n_months), where=dry > 0)
-    return [float(share_left[t]) * available[t] for t in range(n_months)]
+    return [
+        [(float(share_left[t]) * coefficient, operand) for coefficient, operand in available[t]]
+        for t in range(n_months)
+    ]
 
 
 def _capacity_key(supply: SurgeSupply, n_months: int) -> bytes:
@@ -390,14 +475,18 @@ def _decide_alike_until_surge_is_known(
     """Make each weather year's adjustments before `known_month` the same in every surge state.
 
     Nothing tells the states apart until then, so a plan cannot act on which one is coming.
-    `blocks` holds, for each group of surge states, one (variables, cost) pair per weather year.
+    `blocks` holds, for each group of surge states, one recourse per weather year.
     """
     reference_block, *other_blocks = blocks
     for block in other_blocks:
-        for (reference, _), (variables, _) in zip(reference_block, block, strict=True):
+        for reference, recourse in zip(reference_block, block, strict=True):
             for decision in fields(_RecourseVariables):
                 for month in range(known_month):
-                    solver.Add(getattr(variables, decision.name)[month] == getattr(reference, decision.name)[month])
+                    terms = [
+                        (1.0, getattr(recourse.variables, decision.name)[month]),
+                        (-1.0, getattr(reference.variables, decision.name)[month]),
+                    ]
+                    _add_constraint(solver, terms, 0.0, 0.0)
 
 
 def _require_service(
@@ -405,7 +494,8 @@ def _require_service(
 ) -> None:
     """Serve at least ``floor`` of one case's demand over the year, the way ``Outcome.served_fraction`` counts it."""
     allowed_share = max(1.0 - floor - margin, 0.0)
-    solver.Add(sum(variables.unserved) <= allowed_share * float(demand.sum()))
+    terms = [(1.0, unserved) for unserved in variables.unserved]
+    _add_constraint(solver, terms, upper=allowed_share * float(demand.sum()))
 
 
 def _weighted_mean(weighted: list[tuple[float, Outcome]]) -> Outcome:
@@ -451,6 +541,34 @@ def solve_supply_plan(
     under every surge state. The floor is held `service_floor_margin` higher, and `ServiceFloorError` is raised
     when no plan can do that. Raises `SolveStoppedError` when the time runs out before there is a plan or a proof.
     """
+    demand_scenarios = _checked_demand(demand_scenarios, prices, assumptions)
+    solver = pywraplp.Solver.CreateSolver("SCIP")
+    if time_limit_seconds is not None:
+        solver.SetTimeLimit(int(time_limit_seconds * 1000))
+    program = _build_program(
+        solver, demand_scenarios, prices, assumptions, fixed, service_floor, service_floor_margin
+    )
+    return _solve_program(program, relative_gap, service_floor)
+
+
+def outcomes_year_by_year(
+    demand_scenarios: np.ndarray, prices: np.ndarray, assumptions: SupplyAssumptions
+) -> Iterator[Outcome]:
+    """What `solve_supply_plan` gives for each demand scenario planned on its own, in order.
+
+    The programs differ only in demand, so one is built and its bounds changed from year to year,
+    which takes less CPU time than building each.
+    """
+    demand_scenarios = _checked_demand(demand_scenarios, prices, assumptions)
+    solver = pywraplp.Solver.CreateSolver("SCIP")
+    program = _build_program(solver, demand_scenarios[:1], prices, assumptions, None, None, 0.0)
+    for demand in demand_scenarios:
+        _set_demand(program, demand)
+        yield _solve_program(program, DEFAULT_RELATIVE_GAP, service_floor=None).outcomes[0]
+
+
+def _checked_demand(demand_scenarios: np.ndarray, prices: np.ndarray, assumptions: SupplyAssumptions) -> np.ndarray:
+    """The demand as (scenarios, months), once it is known that a program can be built from it."""
     demand_scenarios = np.atleast_2d(demand_scenarios)
     if not (np.isfinite(demand_scenarios).all() and np.isfinite(prices).all()):
         raise ValueError("Demand and prices must be finite; fill or drop missing months first")
@@ -458,13 +576,24 @@ def solve_supply_plan(
     known_month = assumptions.surge_known_month
     if known_month is not None and known_month >= n_months:
         raise ValueError(f"surge_known_month is {known_month}, but the plan has only months 0 to {n_months - 1}")
+    return demand_scenarios
+
+
+def _build_program(
+    solver: pywraplp.Solver,
+    demand_scenarios: np.ndarray,
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    fixed: Commitments | None,
+    service_floor: float | None,
+    service_floor_margin: float,
+) -> _SupplyProgram:
+    """Put the variables, constraints and objective of `solve_supply_plan` into the solver."""
+    n_months = demand_scenarios.shape[1]
     months = range(n_months)
     take_or_pay = assumptions.take_or_pay_mmcf()
     jobs = assumptions.maintenance
-
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    if time_limit_seconds is not None:
-        solver.SetTimeLimit(int(time_limit_seconds * 1000))
+    picks = []
     if fixed is None:
         picks = _add_overhaul_choice(solver, jobs)
         capacity = assumptions.monthly(assumptions.pipeline_capacity, n_months)
@@ -473,26 +602,24 @@ def solve_supply_plan(
         lowest = assumptions.min_nomination(_least_available(assumptions, n_months))
         nominations = [solver.NumVar(float(lowest[t]), float(capacity[t]), "") for t in months]
         # Billed volume: what is nominated, but never less than the minimum take.
-        paid = [solver.NumVar(take_or_pay, solver.infinity(), "") for _ in months]
-        available = [capacity[t] - _lost_to_overhauls(jobs, picks, t) for t in months]
+        paid = [solver.NumVar(take_or_pay, inf, "") for _ in months]
+        available = [
+            [(1.0, capacity[t]), *((-lost, pick) for lost, pick in _lost_to_overhauls(jobs, picks, t))]
+            for t in months
+        ]
         for t in months:
-            solver.Add(nominations[t] <= available[t])
-            solver.Add(paid[t] >= nominations[t])
+            _add_limit(solver, nominations[t], available[t])
+            _add_constraint(solver, [(1.0, paid[t]), (-1.0, nominations[t])], lower=0.0)
         peaking_active = [solver.BoolVar("") for _ in months]
-        tie_break = _overhaul_tie_break(jobs, picks)
     else:
         _require_feasible_commitments(fixed, assumptions, n_months)
         # Fixed commitments are constants, which leaves a plain linear program.
         nominations = [float(volume) for volume in fixed.nominations]
         paid = [max(volume, take_or_pay) for volume in nominations]
         peaking_active = [int(active) for active in fixed.peaking_active]
-        available = assumptions.pipeline_available(fixed.overhauls, n_months).tolist()
-        tie_break = 0
-
-    first_stage_cost = (
-        sum(prices[t] * paid[t] for t in months) * MMCF_PRICE_TO_MUSD
-        + assumptions.peaking_standby_fee_musd * sum(peaking_active)
-    )
+        available = [
+            [(1.0, volume)] for volume in assumptions.pipeline_available(fixed.overhauls, n_months).tolist()
+        ]
 
     groups = _group_by_capacity(assumptions.states(), n_months)
     blocks = []
@@ -512,16 +639,40 @@ def solve_supply_plan(
     _decide_alike_until_surge_is_known(solver, blocks, assumptions.surge_known_month)
     if service_floor is not None:
         for block in blocks:
-            for (variables, _), demand in zip(block, demand_scenarios, strict=True):
-                _require_service(solver, variables, demand, service_floor, service_floor_margin)
+            for recourse, demand in zip(block, demand_scenarios, strict=True):
+                _require_service(solver, recourse.variables, demand, service_floor, service_floor_margin)
 
     probabilities = [sum(state.probability for state in group) for group in groups]
-    expected_recourse = sum(
-        probability * sum(cost for _, cost in block) * (1 / len(block))
-        for probability, block in zip(probabilities, blocks, strict=True)
+    objective = solver.Objective()
+    objective.SetMinimization()
+    if fixed is None:
+        for t in months:
+            objective.SetCoefficient(paid[t], prices[t] * MMCF_PRICE_TO_MUSD)
+            objective.SetCoefficient(peaking_active[t], assumptions.peaking_standby_fee_musd)
+        for pick, charge in _overhaul_tie_break(jobs, picks):
+            objective.SetCoefficient(pick, charge)
+    else:
+        objective.SetOffset(
+            sum(prices[t] * paid[t] for t in months) * MMCF_PRICE_TO_MUSD
+            + assumptions.peaking_standby_fee_musd * sum(peaking_active)
+        )
+    _add_expected_recourse(objective, probabilities, blocks)
+    return _SupplyProgram(
+        solver, demand_scenarios, prices, assumptions, fixed, picks, nominations, peaking_active, groups, blocks
     )
-    solver.Minimize(first_stage_cost + expected_recourse + tie_break)
 
+
+def _set_demand(program: _SupplyProgram, demand: np.ndarray) -> None:
+    """Make a program for one demand scenario with free commitments and no service floor the one for `demand`."""
+    program.demand_scenarios = demand[np.newaxis]
+    for (recourse,) in program.blocks:
+        for t, volume in enumerate(demand.tolist()):
+            recourse.variables.unserved[t].SetUb(volume)
+            recourse.gas_balance_rows[t].SetBounds(volume, volume)
+
+
+def _solve_program(program: _SupplyProgram, relative_gap: float, service_floor: float | None) -> SolvedPlan:
+    solver = program.solver
     parameters = pywraplp.MPSolverParameters()
     parameters.SetDoubleParam(pywraplp.MPSolverParameters.RELATIVE_MIP_GAP, relative_gap)
     status = solver.Solve(parameters)
@@ -535,12 +686,20 @@ def solve_supply_plan(
     if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
         raise RuntimeError("The supply plan has no solution")
     proven_gap = _relative_gap(solver) if status == pywraplp.Solver.FEASIBLE else 0.0
+    return _read_plan(program, proven_gap)
 
+
+def _read_plan(program: _SupplyProgram, proven_gap: float) -> SolvedPlan:
+    """The commitments and outcomes in the solver's solution."""
+    demand_scenarios, prices, assumptions = program.demand_scenarios, program.prices, program.assumptions
+    fixed, groups, blocks = program.fixed, program.groups, program.blocks
+    take_or_pay = assumptions.take_or_pay_mmcf()
+    probabilities = [sum(state.probability for state in group) for group in groups]
     if fixed is None:
         chosen = Commitments(
-            nominations=np.array([x.solution_value() for x in nominations]),
-            peaking_active=np.array([y.solution_value() > 0.5 for y in peaking_active]),
-            overhauls=_chosen_overhauls(jobs, picks),
+            nominations=np.array([x.solution_value() for x in program.nominations]),
+            peaking_active=np.array([y.solution_value() > 0.5 for y in program.peaking_active]),
+            overhauls=_chosen_overhauls(assumptions.maintenance, program.picks),
         )
     else:
         chosen = fixed
@@ -550,8 +709,8 @@ def solve_supply_plan(
     )
     block_outcomes = [
         [
-            _read_outcome(variables, cost.solution_value() + first_stage, demand)
-            for (variables, cost), demand in zip(block, demand_scenarios, strict=True)
+            _read_outcome(recourse.variables, _solved_cost_musd(recourse.cost) + first_stage, demand)
+            for recourse, demand in zip(block, demand_scenarios, strict=True)
         ]
         for block in blocks
     ]
@@ -564,6 +723,19 @@ def solve_supply_plan(
         (state, block) for group, block in zip(groups, block_outcomes, strict=True) for state in group
     )
     return SolvedPlan(chosen, expected_cost, outcomes, proven_gap, surge_outcomes)
+
+
+def _add_expected_recourse(objective: pywraplp.Objective, probabilities: list[float], blocks: list[list]) -> None:
+    """Weigh each weather year's cost by the chance of its surge states, shared evenly over the years."""
+    for probability, block in zip(probabilities, blocks, strict=True):
+        musd_per_unit = (1 / len(block)) * probability * MMCF_PRICE_TO_MUSD
+        for recourse in block:
+            for variable, coefficient in recourse.cost:
+                objective.SetCoefficient(variable, musd_per_unit * coefficient)
+
+
+def _solved_cost_musd(cost: list) -> float:
+    return sum(coefficient * MMCF_PRICE_TO_MUSD * variable.solution_value() for variable, coefficient in cost)
 
 
 def _relative_gap(solver: pywraplp.Solver) -> float:
