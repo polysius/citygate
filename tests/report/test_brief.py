@@ -401,23 +401,22 @@ def plan_missing_r2_below_the_ceiling():
 def test_the_bottom_line_prices_r2_and_what_protection_is_worth_under_it(run, brief_context):
     sentence = cost_of_target_sentence(run, brief_context, plan_missing_r2_below_the_ceiling())
 
-    assert "Meeting R2 by contracting alone would cost $1.20M a year more" in sentence
+    assert "Meeting R2 through the plan's own commitments, within today's contracts, would cost $1.20M a year more" in (
+        sentence
+    )
     assert "protecting LNG-A meets it and saves $0.30M" in sentence
     assert "worth up to $1.00M a year to the plan under R2" in sentence
     assert "could bias it either way" in sentence
 
 
-def test_the_bottom_line_gives_r2_no_contract_price_when_only_protection_meets_it(run, brief_context):
+def test_the_bottom_line_adds_no_price_item_when_only_protection_meets_r2(run, brief_context):
+    # The R2 item already names the capacity limit and the protection; a second item would repeat it.
     plan = plan_missing_r2_below_the_ceiling()
     plan = dataclasses.replace(
         plan, service_target=make_service_target(plan.expected_cost_musd, unprotected_met=False)
     )
 
-    sentence = cost_of_target_sentence(run, brief_context, plan)
-
-    assert "No spend on contracting meets R2" in sentence
-    assert "With LNG-A protected the plan meets it and is expected to cost $0.20M a year more" in sentence
-    assert "worth up to" not in sentence
+    assert cost_of_target_sentence(run, brief_context, plan) == ""
 
 
 def test_the_bottom_line_states_no_price_for_a_target_the_plan_already_meets(run, brief_context):

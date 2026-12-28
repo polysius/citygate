@@ -380,7 +380,7 @@ def _protection_meets_target_alone(plan, asset_id: str) -> bool:
 
 
 def _worth_under_target(plan, scope: Scope, book: ClaimBook, site: pd.Series) -> str:
-    """The second half of the sentence when contracting alone can meet the target."""
+    """The second half of the sentence when the plan's own commitments can meet the target."""
     asset_id, worth = str(site["asset_id"]), float(site["protection_value_musd"])
     if worth < NO_VALUE_MUSD:
         return "; protecting one flooded site would not lower that cost."
@@ -399,40 +399,26 @@ def _worth_under_target(plan, scope: Scope, book: ClaimBook, site: pd.Series) ->
     return f"{start} worth up to {worth_cited} a year to the plan under R2."
 
 
-def _without_contracting(scope: Scope, book: ClaimBook, site: pd.Series) -> str:
-    """The sentence when no commitments meet the target unless a site is protected."""
-    asset_id, added = str(site["asset_id"]), float(site["added_cost_musd"])
-    added_cited = _cite_service_target_figure(
-        scope, book, "added_cost_musd", asset_id, added,
-        f"Change in expected cost a year from meeting R2 with {asset_id} protected",
-    )
-    direction = "more" if added >= 0 else "less"
-    return (
-        "No spend on contracting meets R2, so the target has no price in contracts alone. With "
-        f"{esc(asset_id)} protected the plan meets it and is expected to cost {added_cited} a year {direction} than "
-        "today's optimised plan."
-    )
-
-
 def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     """What meeting R2 costs and what protection is then worth; empty when the plan already meets it."""
     lowest = lowest_case_served(plan, OPTIMISED) if not plan.surge_outcomes.empty else None
     if plan.service_target.empty or lowest is None or lowest >= SERVICE_TARGET:
         return ""
     unprotected = plan.service_target.set_index("asset_id").loc[NO_SITE]
-    site = _best_site_under_target(plan.service_target)
     if unprotected["status"] != TARGET_MET:
-        if site is None:
-            return ""
-        sentence = _without_contracting(scope, book, site)
-    else:
-        added = float(unprotected["added_cost_musd"])
-        added_cited = _cite_service_target_figure(
-            scope, book, "added_cost_musd", NO_SITE, added,
-            "Extra expected cost a year of meeting R2 by contracting alone",
-        )
-        ending = "." if site is None else _worth_under_target(plan, scope, book, site)
-        sentence = f"Meeting R2 by contracting alone would cost {added_cited} a year more{ending}"
+        # The R2 item already says that capacity rules the target out and which protection would meet it.
+        return ""
+    site = _best_site_under_target(plan.service_target)
+    added = float(unprotected["added_cost_musd"])
+    added_cited = _cite_service_target_figure(
+        scope, book, "added_cost_musd", NO_SITE, added,
+        "Extra expected cost a year of meeting R2 through the plan's own commitments, within today's contracts",
+    )
+    ending = "." if site is None else _worth_under_target(plan, scope, book, site)
+    sentence = (
+        f"Meeting R2 through the plan's own commitments, within today's contracts, would cost {added_cited} a year "
+        f"more{ending}"
+    )
     rests_on = "The storm is certain in this run" if storm_is_certain(plan.surge_outcomes) else (
         "These figures rest on assumed surge probabilities"
     )

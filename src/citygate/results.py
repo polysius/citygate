@@ -991,7 +991,10 @@ def _protection_lead(top: pd.Series, storm_certain: bool) -> str:
 
 def _service_target_section(service_target: pd.DataFrame) -> str:
     """What it costs to meet R2 in every case, with nothing protected and with each protection."""
-    reasons = {CEILING_SHORT: "no, capacity rules it out", NO_PLAN_MEETS: "no, no one plan serves every case"}
+    reasons = {
+        CEILING_SHORT: "no, today's contracted capacity rules it out",
+        NO_PLAN_MEETS: "no, no one plan serves every case",
+    }
     rows = []
     for row in service_target.itertuples():
         site = "none" if row.asset_id == NO_SITE else row.asset_id
@@ -1013,7 +1016,8 @@ def _service_target_section(service_target: pd.DataFrame) -> str:
     worth_note = (
         "Protection's worth under R2 is what it takes off the cost of the unprotected row."
         if unprotected["status"] == TARGET_MET
-        else "With nothing protected no plan meets R2, so protection's worth under it has no dollar figure."
+        else "With nothing protected no plan within today's contracts meets R2, so protection's worth under it has no "
+        "dollar figure."
     )
     return "\n\n".join([
         "#### What meeting R2 costs",

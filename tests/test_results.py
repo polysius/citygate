@@ -793,7 +793,7 @@ def test_the_flood_section_states_what_meeting_r2_costs_with_and_without_protect
 def test_an_unprotected_plan_that_cannot_meet_r2_is_shown_without_a_cost():
     text = _flat(_render(_tables(art_service_target=_service_target(unprotected_met=False))))
 
-    assert "| none | no, capacity rules it out | | | | | | | |" in text
+    assert "| none | no, today's contracted capacity rules it out | | | | | | | |" in text
     assert "protection's worth under it has no dollar figure" in text
 
 
