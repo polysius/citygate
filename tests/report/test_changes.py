@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 from citygate.core.contracts import SupplyPlan
 from citygate.core.run import RunContext
 from citygate.report import BriefContext, render_brief
@@ -31,6 +33,8 @@ def changed_plan() -> SupplyPlan:
 
 def start_run(first: RunContext, run_id: str, plan: SupplyPlan, variables: dict) -> tuple[RunContext, object]:
     run = RunContext(first.settings, first.warehouse, run_id=run_id, graph_name=first.graph_name, variables=variables)
+    # The fixture's run is compared with only once it has finished ok, as a real earlier run would have.
+    first.finish("ok")
     run.start()
     artifacts = make_artifacts(plan=plan)
     save_all(run, artifacts)
@@ -49,7 +53,7 @@ def render(run: RunContext, artifacts, brief_context: BriefContext):
 
 def test_the_first_run_says_there_is_nothing_to_compare_with(run, artifacts, brief_context):
     text, _ = render(run, artifacts, brief_context)
-    assert text == "No earlier run of this graph in the warehouse has a plan to compare with."
+    assert text == "No earlier run of this graph in the warehouse finished ok with a plan to compare with."
 
 
 def test_the_section_shows_what_moved_and_every_figure_holds(run, artifacts, brief_context):
@@ -98,3 +102,47 @@ def test_the_previous_run_is_the_latest_earlier_one_of_this_graph_with_a_plan(ru
     previous = read_previous_run(run.warehouse, current.run_id, current.graph_name)
 
     assert previous is not None and previous.run_id == "run-1"
+
+
+@pytest.mark.parametrize("status", ["failed", "running"])
+def test_a_run_that_did_not_finish_ok_is_never_the_previous_run(run, artifacts, status):
+    unfinished, _ = start_run(run, "unfinished", changed_plan(), dict(VARIABLES))
+    unfinished.finish(status)
+    current, _ = start_run(run, "run-3", make_plan(), dict(VARIABLES))
+
+    previous = read_previous_run(run.warehouse, current.run_id, current.graph_name)
+
+    assert previous is not None and previous.run_id == "run-1"
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [
+        (
+            "DELETE FROM art_plan_strategy_outcomes WHERE run_id = 'run-1'",
+            "Expected cost, in sample not stored $121.00M not stored",
+        ),
+        (
+            "DELETE FROM art_plan_surge_outcomes WHERE run_id = 'run-1'",
+            "Lowest served fraction in any fitted weather year and surge not stored",
+        ),
+        (
+            "UPDATE art_supply_plan SET mean_demand_mmcf = NULL WHERE run_id = 'run-1'",
+            "Expected demand over the plan year, MMcf not stored 31,800 not stored",
+        ),
+        (
+            "UPDATE art_supply_plan SET citygate_price = NULL WHERE run_id = 'run-1'",
+            "Mean citygate price, $ per Mcf not stored",
+        ),
+    ],
+)
+def test_a_figure_a_run_did_not_store_is_said_so_and_not_cited(run, artifacts, brief_context, missing, expected):
+    run.warehouse.execute(missing)
+    second, built = start_run(run, "run-2", changed_plan(), dict(VARIABLES))
+
+    text, claims = render(second, built, brief_context)  # render also checks that every claim holds
+
+    assert expected in text
+    assert "nan" not in text.lower().split()
+    assert "$nan" not in text
+    assert not claims["expected_value"].astype(str).eq("nan").any()

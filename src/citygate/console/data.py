@@ -23,6 +23,7 @@ from citygate.decision.planning import OPTIMISED, sites_by_value
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.graph.model import Primitive
 from citygate.graph.values import parse_text
+from citygate.report.inputs import PlanChanges, compare_plans, read_previous_run, read_snapshot
 from citygate.report.sections_plan import SERVICE_TARGET, WEATHER_PLAN_LABELS
 
 RUNS_SQL = "SELECT run_id, graph, variables_json, started_at, finished_at, status FROM runs ORDER BY started_at DESC"
@@ -310,6 +311,18 @@ def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return found if found.empty else found.reindex(columns=PLAN_COLUMNS)
 
 
+def changes_since_previous(warehouse: Warehouse, run_id: str) -> PlanChanges | None:
+    """What moved since the latest earlier run of this graph with a plan, as the brief compares them.
+
+    None when there is no such run, or when this run wrote no plan.
+    """
+    run = find_run(warehouse, run_id)
+    if run is None or plan_by_month(warehouse, run_id).empty:
+        return None
+    previous = read_previous_run(warehouse, run_id, run["graph"])
+    return None if previous is None else compare_plans(previous, read_snapshot(warehouse, run_id))
+
+
 def capacity_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     return _read(warehouse, "art_capacity", CAPACITY_SQL, run_id)
 
@@ -468,6 +481,7 @@ class RunView:
     requested_weather_year_count: int
     trended_weather_years: bool
     lineage: Lineage
+    changes: PlanChanges | None  # None without an earlier run to compare with
 
 
 def load_run(warehouse: Warehouse, run_id: str) -> RunView:
@@ -493,4 +507,5 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         requested_weather_year_count=requested_weather_year_count(warehouse, run_id),
         trended_weather_years=requested_weather_trend(warehouse, run_id),
         lineage=load_lineage(warehouse, run_id),
+        changes=changes_since_previous(warehouse, run_id),
     )
