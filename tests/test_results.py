@@ -9,6 +9,7 @@ import pytest
 
 from citygate import results
 from citygate.core.warehouse import Warehouse
+from citygate.results import run as results_run
 
 MONTHS = [date(2026, month, 1) for month in range(9, 13)] + [date(2027, month, 1) for month in range(1, 9)]
 JANUARY, FEBRUARY = 4, 5
@@ -740,12 +741,12 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
             run=SimpleNamespace(run_id=run_id), result=SimpleNamespace(status="ok", error=None)
         )
 
-    monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
-    monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
-    monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
-    monkeypatch.setattr(results, "plan_inputs_of", lambda *args: None)
-    monkeypatch.setattr(results, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
-    monkeypatch.setattr(results, "_plan_backtest", lambda *args: _plan_backtest())
+    monkeypatch.setattr(results_run, "run_pipeline", fake_run_pipeline)
+    monkeypatch.setattr(results_run, "_scenario_backtest", lambda *args: _backtest())
+    monkeypatch.setattr(results_run, "value_models", lambda *args: _model_value())
+    monkeypatch.setattr(results_run, "plan_inputs_of", lambda *args: None)
+    monkeypatch.setattr(results_run, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
+    monkeypatch.setattr(results_run, "_plan_backtest", lambda *args: _plan_backtest())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)
@@ -764,7 +765,7 @@ def test_a_failed_run_writes_no_file(tmp_path, monkeypatch):
     real_dir = tmp_path / "source-real"
     real_dir.mkdir()
     failed = SimpleNamespace(run=SimpleNamespace(run_id="r"), result=SimpleNamespace(status="failed", error="gate"))
-    monkeypatch.setattr(results, "run_pipeline", lambda *args: failed)
+    monkeypatch.setattr(results_run, "run_pipeline", lambda *args: failed)
 
     with pytest.raises(results.ResultsError, match="gate"):
         results.write_results(tmp_path / "RESULTS.md", tmp_path / "data", real_dir)
