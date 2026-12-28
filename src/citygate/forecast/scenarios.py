@@ -16,6 +16,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+from citygate.core.memo import cache_by_content
 from citygate.forecast.models import GradientBoosting, HddRegression, WeatherDriven
 from citygate.forecast.series import SECTORS
 from citygate.world.sendout import HDD_BASE_F
@@ -158,6 +159,7 @@ def build_demand_scenarios(
     return DemandScenarios(tuple(years), demand["residential"], demand["commercial"], model_name, windows, trend)
 
 
+@cache_by_content  # what-ifs and the scenario backtest ask again for the same fits
 def fit_sector_models(
     by_sector: pd.DataFrame, hdd: pd.Series, plan_start: date, model_name: str
 ) -> dict[str, WeatherDriven]:

@@ -502,6 +502,9 @@ class SupplyPlan(Artifact):
     ``service_target`` re-solves the plan so that every weather year under every surge meets the service target,
     with nothing protected (``NO_SITE``) and with each protection (see planning.value_service_target).
 
+    ``break_even`` holds the smallest moves in capacity or demand that let one plan meet the service target (see
+    break_even.break_even_table). It is empty when the optimised plan meets the target.
+
     ``weather_information`` sets the optimised plan beside a plan for the mean weather and beside perfect
     foresight of the weather year, on the fitted years (see planning.value_weather_information). Its
     ``relative_gap`` says how far from optimal the solver may have left the fit behind each row.
@@ -531,6 +534,10 @@ class SupplyPlan(Artifact):
         "protection_value_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months", "overhaul_months",
         "relative_gap",
     )
+    BREAK_EVEN_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "input", "source", "direction", "ceiling_move", "plan_move", "cost_musd", "added_cost_musd", "relative_gap",
+        "status",
+    )
     WEATHER_INFORMATION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
         "overhaul_months", "relative_gap",
@@ -556,6 +563,7 @@ class SupplyPlan(Artifact):
     site_protection: pd.DataFrame = field(default_factory=pd.DataFrame)
     weather_information: pd.DataFrame = field(default_factory=pd.DataFrame)
     service_target: pd.DataFrame = field(default_factory=pd.DataFrame)
+    break_even: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def __post_init__(self) -> None:
         _require_columns(self.by_month, self.MONTH_COLUMNS, "SupplyPlan.by_month")
@@ -567,6 +575,8 @@ class SupplyPlan(Artifact):
             _require_columns(self.site_protection, self.PROTECTION_COLUMNS, "SupplyPlan.site_protection")
         if not self.service_target.empty:
             _require_columns(self.service_target, self.SERVICE_TARGET_COLUMNS, "SupplyPlan.service_target")
+        if not self.break_even.empty:
+            _require_columns(self.break_even, self.BREAK_EVEN_COLUMNS, "SupplyPlan.break_even")
         if not self.weather_information.empty:
             _require_columns(
                 self.weather_information, self.WEATHER_INFORMATION_COLUMNS, "SupplyPlan.weather_information"
@@ -592,6 +602,8 @@ class SupplyPlan(Artifact):
             tables["art_weather_information"] = self.weather_information
         if not self.service_target.empty:
             tables["art_service_target"] = self.service_target
+        if not self.break_even.empty:
+            tables["art_break_even"] = self.break_even
         return tables
 
 

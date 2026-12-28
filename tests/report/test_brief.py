@@ -19,6 +19,7 @@ from citygate.report.nodes import ARTIFACT_PINS, register
 from tests.report.builders import (
     MONTHS,
     make_artifacts,
+    make_break_even,
     make_capacity,
     make_findings,
     make_forecast,
@@ -217,7 +218,7 @@ def test_each_appendix_entry_says_whether_its_query_computes_or_reads(rendered):
     [
         (120.5, 0.985, "take the optimised plan"),
         (130.0, 0.985, "no cost reason to take it"),
-        (120.5, 0.90, "does worse than the rule of thumb on"),
+        (120.5, 0.90, "whether that saving is worth the lower service"),
     ],
 )
 def test_the_bottom_line_recommends_only_what_the_figures_support(
@@ -228,6 +229,95 @@ def test_the_bottom_line_recommends_only_what_the_figures_support(
     first = soup.find(id="bottom-line").find_next("div", class_="card").find("p")
 
     assert recommendation in reading_text(first)
+
+
+def set_held_out_service(plan, strategy: str, *, expected: float, worst_year: float) -> None:
+    """Give a strategy's held-out years a chosen mean and lowest served fraction."""
+    name = f"{strategy}_out_of_sample"
+    plan.strategies.loc[plan.strategies["strategy"] == name, "served_fraction"] = expected
+    years = plan.strategy_outcomes.index[plan.strategy_outcomes["strategy"] == name]
+    others = (len(years) * expected - worst_year) / (len(years) - 1)
+    plan.strategy_outcomes.loc[years, "served_fraction"] = [others] * (len(years) - 1) + [worst_year]
+
+
+def recommendation_of(run, brief_context, plan) -> str:
+    """The bottom line's verdict, after checking that every claim of the brief returns its value."""
+    built = make_artifacts(plan=plan)
+    save_all(run, built)
+    html, claims = render_brief(built, brief_context)
+    assert_claims_hold(run.warehouse, claims)
+    return reading_text(parse(html).find(id="bottom-line").find_next("div", class_="card").select_one("p.analysis"))
+
+
+def plan_with_held_out(
+    *, optimised_cost: float = 118.5, optimised: tuple[float, float] = (0.99, 0.98),
+    rule: tuple[float, float] = (0.98, 0.97),
+):
+    """Held-out costs are ``optimised_cost + 2`` against 125.5; service is (expected, worst year)."""
+    plan = make_plan(optimised_cost=optimised_cost)
+    set_held_out_service(plan, "optimised", expected=optimised[0], worst_year=optimised[1])
+    set_held_out_service(plan, "rule_of_thumb", expected=rule[0], worst_year=rule[1])
+    return plan
+
+
+@pytest.mark.parametrize("optimised", [(0.99, 0.98), (0.9797, 0.9697)])
+def test_a_material_held_out_saving_with_no_less_service_is_recommended(run, brief_context, optimised):
+    text = recommendation_of(run, brief_context, plan_with_held_out(optimised=optimised))
+
+    assert "take the optimised plan" in text
+    assert "$5.00M less" in text
+    assert "It still misses requirement" in text
+
+
+def test_a_cheaper_plan_that_serves_less_within_the_same_verdicts_is_not_recommended(run, brief_context):
+    plan = plan_with_held_out(optimised_cost=123.4, optimised=(0.974, 0.952), rule=(0.979, 0.979))
+    text = recommendation_of(run, brief_context, plan)
+
+    assert "take the optimised plan" not in text
+    assert "$0.10M less" in text
+    assert "expected to serve 97.4% of demand against the rule of thumb's 97.9%" in text
+    assert "worst held-out weather year serves 95.2% against the rule of thumb's 97.9%" in text
+    assert "The saving is also under 0.5%" in text
+
+
+def test_a_worse_worst_year_alone_stops_the_recommendation(run, brief_context):
+    plan = plan_with_held_out(optimised=(0.979, 0.960), rule=(0.979, 0.975))
+    text = recommendation_of(run, brief_context, plan)
+
+    assert "take the optimised plan" not in text
+    assert "worst held-out weather year serves 96.0% against the rule of thumb's 97.5%" in text
+    assert "expected to serve" not in text
+
+
+def test_a_worse_worst_case_under_a_storm_stops_the_recommendation(run, brief_context):
+    plan = plan_with_held_out()
+    stormy_coldest_case(plan, 0.90, bound=0.99)
+    text = recommendation_of(run, brief_context, plan)
+
+    assert "take the optimised plan" not in text
+    assert "worst case in the years it was fitted to serves 90.0% against" in text
+
+
+def test_a_gap_that_one_decimal_would_hide_is_printed_with_two(run, brief_context):
+    plan = plan_with_held_out(optimised=(0.99, 0.97256), rule=(0.98, 0.97344))
+
+    assert "serves 97.26% against the rule of thumb's 97.34%" in recommendation_of(run, brief_context, plan)
+
+
+def test_a_saving_under_the_threshold_is_not_recommended(run, brief_context):
+    # Held out, 125.0 against 125.5 is a saving of 0.4%.
+    text = recommendation_of(run, brief_context, plan_with_held_out(optimised_cost=123.0))
+
+    assert "take the optimised plan" not in text
+    assert "$0.50M less, which is under 0.5% of the rule of thumb's cost" in text
+
+
+def test_an_in_sample_saving_is_not_recommended(run, brief_context):
+    plan = make_plan(optimised_cost=125.99, served=0.985, held_out=False)
+    text = recommendation_of(run, brief_context, plan)
+
+    assert "take the optimised plan" not in text
+    assert "cannot cost more than the rule of thumb by construction" in text
 
 
 def test_each_source_marker_shows_the_number_of_its_appendix_entry(rendered):
@@ -509,6 +599,34 @@ def test_the_bottom_line_states_no_price_for_a_target_the_plan_already_meets(run
     plan.surge_outcomes["served_fraction"] = 0.99
 
     assert cost_of_target_sentence(run, brief_context, plan) == ""
+
+
+def test_the_bottom_line_says_how_small_a_move_would_let_one_plan_meet_r2(run, brief_context):
+    plan = dataclasses.replace(plan_missing_r2_below_the_ceiling(), break_even=make_break_even())
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert sentence.endswith(
+        "One plan would meet R2 with 0.3% more pipeline capacity or 0.2% less demand; the capacities are assumptions "
+        "of the twin, not data, so the verdict turns on how accurate they are."
+    )
+    assert "peaking" not in sentence
+
+
+@pytest.mark.parametrize("moves", [[], ["Storage capacity"]])
+def test_the_bottom_line_names_no_move_when_none_was_found(run, brief_context, moves):
+    table = make_break_even()
+    plan = dataclasses.replace(
+        plan_missing_r2_below_the_ceiling(), break_even=table[table["input"].isin(moves)]
+    )
+
+    assert "One plan would meet R2" not in bottom_line_r2(run, brief_context, plan)
+
+
+def test_the_bottom_line_names_no_move_when_a_plan_meets_r2_on_todays_inputs(run, brief_context):
+    plan = dataclasses.replace(plan_missing_r2_below_the_ceiling(), break_even=make_break_even().assign(plan_move=0.0))
+
+    assert "One plan would meet R2" not in bottom_line_r2(run, brief_context, plan)
 
 
 def plan_missing_r2_at_the_ceiling(*, protected_lowest: dict[str, float] | None = None):

@@ -22,6 +22,7 @@ def _run_plan(ctx) -> None:
         capacity=ctx.input("capacity"),
         gas_monthly=gas_monthly,
         time_limit_seconds=PLAN_TIME_LIMIT_SECONDS,
+        search_break_even=True,
     )
     ctx.set("plan", plan)
 

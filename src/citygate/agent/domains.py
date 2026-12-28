@@ -142,6 +142,14 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
             "surge probabilities and leave out repair costs and safety. relative_gap is how far the row's cost may "
             "sit above the optimum, as a share, and is NULL unless met."
         ),
+        "art_break_even": (
+            "How close the service target (at least 0.98 of demand in every weather year under every surge) is, "
+            "written only when the optimised plan misses it: one row per input moved alone. direction is 'up' or "
+            "'down'; plan_move is the smallest share of today's value by which the input has to move for one plan to "
+            "meet the target, NULL when none was found; ceiling_move is the move at which each case could be served "
+            "on its own. source is 'real' or 'synthetic' data. cost_musd is the expected cost of that plan, "
+            "added_cost_musd that less the optimised plan's, and status says how the search ended."
+        ),
         "art_weather_information": (
             "What planning against every weather year is worth, on the years the plan was fitted to: plan is "
             "'optimised', 'mean_weather' (planned for the years' mean demand in each month, then costed on every "

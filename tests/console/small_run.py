@@ -289,7 +289,26 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
         tables["art_site_protection"] = _site_protection(keys | {"artifact_id": ids["plan"]})
         tables["art_weather_information"] = _weather_information(keys | {"artifact_id": ids["plan"]})
         tables["art_service_target"] = _service_target(keys | {"artifact_id": ids["plan"]})
+        tables["art_break_even"] = _break_even(keys | {"artifact_id": ids["plan"]})
     return tables
+
+
+def _break_even(keys: dict[str, str]) -> pd.DataFrame:
+    """Stored out of order: demand needs the least move, and no storage move was found."""
+    return pd.DataFrame(
+        {
+            **keys,
+            "input": ["Storage capacity", "Pipeline capacity", "Demand level"],
+            "source": ["synthetic", "synthetic", "real"],
+            "direction": ["up", "up", "down"],
+            "ceiling_move": [None, 0.003, 0.002],
+            "plan_move": [None, 0.003, 0.002],
+            "cost_musd": [None, 20.3, 19.5],
+            "added_cost_musd": [None, 0.3, -0.5],
+            "relative_gap": [None, 0.0, 0.0],
+            "status": ["beyond 50%", "found", "found"],
+        }
+    )
 
 
 def _site_protection(keys: dict[str, str]) -> pd.DataFrame:

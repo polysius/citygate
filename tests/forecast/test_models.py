@@ -13,7 +13,6 @@ from citygate.forecast.models import (
     GradientBoosting,
     HddRegression,
     SeasonalNaive,
-    predict_path,
 )
 from citygate.forecast.series import known_weather, normal_hdd_by_day_of_year, sendout_by_sector
 from citygate.forecast.train import MODEL_FACTORIES
@@ -34,7 +33,7 @@ def test_every_model_the_gate_considers_speaks_the_forecaster_protocol():
 
 def test_seasonal_naive_repeats_the_latest_same_weekday(recent):
     history, hdd = recent
-    forecast = predict_path(SeasonalNaive(), history, hdd, ORIGIN, 10)
+    forecast = SeasonalNaive().predict_path(history, hdd, ORIGIN, 10)
     for step, value in enumerate(forecast, start=1):
         target = ORIGIN + pd.Timedelta(days=step)
         latest_same_weekday = target - pd.Timedelta(days=7 * -(-step // 7))
@@ -53,6 +52,19 @@ def test_a_forecast_ignores_send_out_after_its_origin(recent, model):
     honest = model.predict_batch(history, hdd, origins, 7)
     tampered = model.predict_batch(after_origin, hdd, origins, 7)
     assert honest == pytest.approx(tampered)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [SeasonalNaive(), HddRegression((5,)), GradientBoosting(use_history=False, windows=(5,)), GradientBoosting()],
+    ids=lambda m: m.name,
+)
+def test_a_path_is_bit_for_bit_the_same_as_forecasting_one_day_at_a_time(recent, model):
+    history, hdd = recent
+    model.fit(history, hdd.reindex(history.index))
+    single = pd.DatetimeIndex([ORIGIN])
+    day_by_day = [model.predict_batch(history, hdd, single, step)[0] for step in range(1, 32)]
+    np.testing.assert_array_equal(model.predict_path(history, hdd, ORIGIN, 31), day_by_day)
 
 
 def test_the_hdd_regression_raises_demand_on_a_colder_day(recent):

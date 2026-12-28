@@ -315,3 +315,20 @@ async def test_the_learn_tab_runs_an_academy_session_when_the_academy_exists(sma
         await pilot.pause()
         log = "\n".join(line.text for line in app.query_one("#learn-log", RichLog).lines)
         assert "> 1" in log  # the answer reached the session and was echoed
+
+
+@pilot_test
+async def test_plan_tab_says_how_small_a_move_would_let_one_plan_meet_the_service_target(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert (
+            "One plan would meet R2 with any one of these alone: 0.2% less demand or 0.3% more pipeline capacity; the "
+            "capacities and limits are assumptions of the twin, not data."
+        ) in _text(app, "#service-target-note")
+
+
+@pilot_test
+async def test_plan_tab_names_no_move_for_a_run_that_stored_none(small_settings):
+    app = CitygateConsole(small_settings, run_id=OLD)
+    async with app.run_test(size=SIZE):
+        assert "One plan would meet R2" not in _text(app, "#service-target-note")

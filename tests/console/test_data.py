@@ -186,3 +186,10 @@ def test_the_weather_year_count_is_the_years_replayed_not_the_years_asked_for(sm
         # A run that stored no scenarios still has the number it was given.
         assert data.weather_year_count(warehouse, OLD) == 30
 
+
+def test_the_break_even_moves_list_the_least_move_first(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        assert data.break_even(warehouse, NEW)["input"].tolist() == [
+            "Demand level", "Pipeline capacity", "Storage capacity",
+        ]
+        assert data.break_even(warehouse, OLD).empty

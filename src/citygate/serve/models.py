@@ -74,6 +74,20 @@ class ServiceTarget(BaseModel):
     overhaul_months: list[str] | None  # "asset_id YYYY-MM"
 
 
+class BreakEven(BaseModel):
+    """The smallest move in one assumption that lets one plan meet the service target, moved alone."""
+
+    input: str
+    source: str  # "real" or "synthetic" data
+    direction: str  # "up" or "down"
+    ceiling_move: float | None  # share of today's value; each weather year and surge served on its own
+    plan_move: float | None  # share of today's value; one plan serves every case. None when none was found
+    cost_musd: float | None  # expected cost of that plan
+    added_cost_musd: float | None  # that cost less today's optimised plan's
+    relative_gap: float | None
+    status: str
+
+
 class WeatherInformation(BaseModel):
     """One way of planning for the weather, costed on the weather years the optimised plan was fitted to."""
 
@@ -161,6 +175,7 @@ class PlanResponse(BaseModel):
     surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
     site_protection: list[SiteProtection]  # most valuable first; empty for a run that did not value it
     service_target: list[ServiceTarget]  # nothing protected first; empty for a run that did not price the target
+    break_even: list[BreakEven]  # least move first; empty when the optimised plan meets the target, and for old runs
     # The optimised plan, the plan for an average winter and perfect foresight; empty for a run without them.
     weather_information: list[WeatherInformation]
     trended_weather_years: bool  # whether the run moved its weather years along the warming trend

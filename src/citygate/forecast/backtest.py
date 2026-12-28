@@ -42,7 +42,7 @@ import pandas as pd
 
 from citygate.forecast.conformal import conformal_halfwidths
 from citygate.forecast.metrics import interval_coverage, mase, mase_scale
-from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster, predict_path
+from citygate.forecast.models import SEASONAL_PERIOD_DAYS, Forecaster
 from citygate.forecast.series import known_weather, sendout_known_through
 from citygate.forecast.splits import Fold, generate_folds
 
@@ -128,7 +128,7 @@ def _score_months(
         outlook = known_weather(hdd[:eve], days[-1])
         rows.append({
             "model": model.name, "month": days[0], "actual": float(sendout[days].sum()),
-            "point": float(predict_path(model, sendout, outlook, eve, len(days)).sum()),
+            "point": float(model.predict_path(sendout, outlook, eve, len(days)).sum()),
         })
     return pd.DataFrame(rows)
 
