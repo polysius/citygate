@@ -29,7 +29,10 @@ def add_run(
     nominations = [1000.0 + 10 * i for i in range(12)]
     nominations[peak] = 5000.0
     tables = {
-        "art_supply_plan": pd.DataFrame({"month": MONTHS, "nomination_mmcf": nominations}),
+        "art_supply_plan": pd.DataFrame({
+            "month": MONTHS, "nomination_mmcf": nominations,
+            "expected_storage_withdrawn_mmcf": [value / 2 for value in nominations],
+        }),
         "art_plan_strategies": pd.DataFrame({
             "strategy": ["optimised", "rule of thumb", "storage heavy"],
             "expected_cost_musd": [100.0, 130.0, 120.0] if strategy == "optimised" else [130.0, 100.0, 120.0],
@@ -102,6 +105,7 @@ def world() -> Warehouse:
 def test_each_generator_answers_from_the_latest_run(world):
     expected = {
         "peak_nomination_month": "June 2027",
+        "peak_storage_draw_month": "June 2027",
         "cheapest_strategy": "optimised",
         "most_derated_asset": "LNG-A",
         "derate_reason": "flood",
@@ -139,6 +143,20 @@ def test_changing_the_plan_changes_the_answer(world):
     world.execute("UPDATE art_supply_plan SET nomination_mmcf = 9000 WHERE run_id = ? AND month = ?", [NEW, MONTHS[8]])
     after = right_answer(GENERATORS["peak_nomination_month"](world))
     assert (before, after) == ("June 2027", "September 2027")
+
+
+def test_the_storage_draw_question_sets_the_draw_beside_that_months_nomination(world):
+    question = GENERATORS["peak_storage_draw_month"](world)
+    assert "draw 2,500 MMcf from storage, against a nomination of 5,000 MMcf" in question.explain
+
+
+def test_a_storage_draw_that_is_tied_zero_or_not_stored_makes_no_question(world):
+    world.execute("UPDATE art_supply_plan SET expected_storage_withdrawn_mmcf = 2500.2 WHERE month = ?", [MONTHS[7]])
+    assert GENERATORS["peak_storage_draw_month"](world) is None
+    world.execute("UPDATE art_supply_plan SET expected_storage_withdrawn_mmcf = 0")
+    assert GENERATORS["peak_storage_draw_month"](world) is None
+    world.execute("ALTER TABLE art_supply_plan DROP COLUMN expected_storage_withdrawn_mmcf")
+    assert GENERATORS["peak_storage_draw_month"](world) is None
 
 
 def test_a_run_started_later_takes_over(world):

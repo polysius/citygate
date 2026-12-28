@@ -102,6 +102,11 @@ def add_run(
         "peaking_cap_mmcf": [300.0] * 12,
         "storage_cap_mmcf": [2000.0] * 12,
         "citygate_price": [4.0] * 12,
+        "expected_storage_withdrawn_mmcf": [100.0] * 12,
+        "expected_storage_injected_mmcf": [50.0] * 12,
+        "expected_peaking_mmcf": [10.0] * 12,
+        # The month with the most unserved gas differs between the runs.
+        "expected_unserved_mmcf": [20.0 if i == peak_month else 0.0 for i in range(12)],
     })
     derates = pd.DataFrame(
         [{"asset_id": a, "resource": r, "month": MONTHS[0], "lost_fraction": f, "reason": why}
@@ -194,6 +199,17 @@ def add_run(
         "ceiling_served_fraction": [1.0 if old else 0.97, 0.99],
         "expected_cost_musd": [101.0 if old else None, 99.6],
     })
+    break_even = pd.DataFrame({
+        "input": ["Pipeline capacity", "Demand level"],
+        "source": ["synthetic", "real"],
+        "direction": ["up", "down"],
+        "ceiling_move": [0.05 if old else 0.003, 0.002],
+        "plan_move": [0.05 if old else 0.003, 0.002],
+        "cost_musd": [101.0, 99.0],
+        "added_cost_musd": [1.0, -1.0],
+        "relative_gap": [0.0, 0.0],
+        "status": ["found", "found"],
+    })
     frames = {
         "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
         "art_recommendations": recommendations,
@@ -201,7 +217,7 @@ def add_run(
         "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
         "art_plan_surge_outcomes": surge_outcomes, "art_forecast_backtest": backtest,
         "art_site_protection": site_protection, "art_weather_information": weather_information,
-        "art_service_target": service_target,
+        "art_service_target": service_target, "art_break_even": break_even,
     }
     for table, frame in frames.items():
         stamped = frame.copy()
