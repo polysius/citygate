@@ -9,6 +9,10 @@ import pytest
 
 from citygate import results
 from citygate.core.warehouse import Warehouse
+from citygate.decision.break_even import BEYOND_LARGEST, FOUND
+from citygate.decision.break_even import COLUMNS as BREAK_EVEN_COLUMNS
+from citygate.results import run as results_run
+from citygate.results.break_even import break_even_section
 
 MONTHS = [date(2026, month, 1) for month in range(9, 13)] + [date(2027, month, 1) for month in range(1, 9)]
 JANUARY, FEBRUARY = 4, 5
@@ -188,6 +192,18 @@ def _sensitivity(price_down=0.98, overhauls=()):
     ])
 
 
+def _break_even():
+    """Pipeline capacity breaks even first; storage was not searched far enough to find a plan."""
+    return pd.DataFrame(
+        [
+            ("Peaking capacity", "synthetic", "up", 0.066, 0.066, 99.0, -1.0, 0.0, FOUND),
+            ("Pipeline capacity", "synthetic", "up", 0.003, 0.004, 101.25, 1.25, 0.0, FOUND),
+            ("Storage capacity", "synthetic", "up", np.nan, np.nan, np.nan, np.nan, np.nan, BEYOND_LARGEST),
+        ],
+        columns=list(BREAK_EVEN_COLUMNS),
+    )
+
+
 def _tables(**replaced):
     tables = {
         "art_plan_strategies": _strategies(),
@@ -236,6 +252,7 @@ def _tables(**replaced):
         "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
         "eval_model_value": _model_value(),
         "eval_sensitivity": _sensitivity(price_down=0.9796),
+        "eval_break_even": _break_even(),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
             "ndcg_at_10": [0.100, 0.125], "coverage": [0.15, 0.32],
@@ -740,12 +757,13 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
             run=SimpleNamespace(run_id=run_id), result=SimpleNamespace(status="ok", error=None)
         )
 
-    monkeypatch.setattr(results, "run_pipeline", fake_run_pipeline)
-    monkeypatch.setattr(results, "_scenario_backtest", lambda *args: _backtest())
-    monkeypatch.setattr(results, "value_models", lambda *args: _model_value())
-    monkeypatch.setattr(results, "plan_inputs_of", lambda *args: None)
-    monkeypatch.setattr(results, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
-    monkeypatch.setattr(results, "_plan_backtest", lambda *args: _plan_backtest())
+    monkeypatch.setattr(results_run, "run_pipeline", fake_run_pipeline)
+    monkeypatch.setattr(results_run, "_scenario_backtest", lambda *args: _backtest())
+    monkeypatch.setattr(results_run, "value_models", lambda *args: _model_value())
+    monkeypatch.setattr(results_run, "plan_inputs_of", lambda *args: None)
+    monkeypatch.setattr(results_run, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
+    monkeypatch.setattr(results_run, "break_even_table", lambda *args, **kwargs: _break_even())
+    monkeypatch.setattr(results_run, "_plan_backtest", lambda *args: _plan_backtest())
     out = tmp_path / "RESULTS.md"
 
     results.write_results(out, tmp_path / "data", real_dir)
@@ -764,7 +782,7 @@ def test_a_failed_run_writes_no_file(tmp_path, monkeypatch):
     real_dir = tmp_path / "source-real"
     real_dir.mkdir()
     failed = SimpleNamespace(run=SimpleNamespace(run_id="r"), result=SimpleNamespace(status="failed", error="gate"))
-    monkeypatch.setattr(results, "run_pipeline", lambda *args: failed)
+    monkeypatch.setattr(results_run, "run_pipeline", lambda *args: failed)
 
     with pytest.raises(results.ResultsError, match="gate"):
         results.write_results(tmp_path / "RESULTS.md", tmp_path / "data", real_dir)
@@ -795,6 +813,18 @@ def test_an_unprotected_plan_that_cannot_meet_r2_is_shown_without_a_cost():
 
     assert "| none | no, today's contracted capacity rules it out | | | | | | | |" in text
     assert "protection's worth under it has no dollar figure" in text
+
+
+def test_a_study_the_solver_could_not_decide_is_not_worded_as_a_miss():
+    undecided = _service_target(unprotected_met=False).assign(
+        status=lambda frame: frame["status"].where(frame["asset_id"] != "no site", "solver could not tell")
+    )
+
+    text = _flat(_render(_tables(art_service_target=undecided)))
+
+    assert "| none | not known, the solver ran out of time | | | | | | | |" in text
+    assert "the solver could not tell whether a plan meets R2" in text
+    assert "no plan within today's contracts meets R2" not in text
 
 
 def test_a_protection_that_leaves_the_worst_case_short_of_the_target_says_so():
@@ -911,3 +941,30 @@ def test_the_sensitivity_section_names_the_moves_that_reach_the_service_target()
         "The unmoved plan misses the 98% worst-case target (R2). Each of these moves alone makes it meet the target: "
         "-10% citygate price level and +10% peaking capacity." in text
     )
+
+
+def test_the_break_even_section_leads_with_the_smallest_move_and_says_the_capacities_are_assumed():
+    section = break_even_section(_break_even(), baseline_cost_musd=100.0)
+
+    heading, paragraph, markdown = section.split("\n\n")
+    assert heading == "### How far today's assumptions are from R2"
+    assert "is 0.4% more pipeline capacity. That plan costs $101.2M, $1.2M above the $100.0M" in paragraph
+    assert "assumptions, not data" in paragraph
+    assert "without knowing the year" in paragraph
+    lines = markdown.splitlines()
+    assert lines[2] == "| Pipeline capacity | synthetic | +0.3% | +0.4% | 101.2 | +$1.2M | found |"
+    assert lines[3].startswith("| Peaking capacity |")
+    assert lines[4] == "| Storage capacity | synthetic | | | | | beyond 50% |"
+
+
+def test_the_break_even_section_says_so_when_no_move_gave_a_plan():
+    table = _break_even().iloc[[2]].assign(input="Demand level", source="real", direction="down")
+
+    assert "No single move searched, up to 50%, gave a plan" in break_even_section(table, baseline_cost_musd=100.0)
+
+
+def test_the_page_puts_the_break_even_margins_under_what_moves_the_plan():
+    text = _render(_tables())
+
+    assert text.index("## What moves the plan") < text.index("### How far today's assumptions are from R2")
+    assert text.index("### How far today's assumptions are from R2") < text.index("## Maintenance schedule")

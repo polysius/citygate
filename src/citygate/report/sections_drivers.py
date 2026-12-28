@@ -1,4 +1,4 @@
-"""Sections 5, 6, 8 and 9: what changed the plan, the forecast, last year's variance and model quality."""
+"""What changed the plan, the forecast, last year's revenue variance and model quality."""
 
 from __future__ import annotations
 
@@ -7,7 +7,17 @@ import pandas as pd
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.forecast.train import MODEL_FACTORIES
 from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
-from citygate.report.fmt import analysis, month_label, musd, percent, plain, signed_percent, table, tag
+from citygate.report.fmt import (
+    analysis,
+    month_label,
+    musd,
+    percent,
+    plain,
+    signed_percent,
+    table,
+    tag,
+    unbroken,
+)
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.vision.embedders import HandcraftedEmbedder
 
@@ -17,7 +27,7 @@ SYNTHETIC_NOTE = (
 )
 
 
-# --- 5. What changed the plan --------------------------------------------------------------------------
+# --- What changed the plan --------------------------------------------------------------------------
 
 
 def _asset_evidence(asset_id: str, arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> list[str]:
@@ -62,6 +72,9 @@ def _asset_evidence(asset_id: str, arts: BriefArtifacts, ctx: BriefContext, book
     return items
 
 
+NO_EVIDENCE = "none found"
+
+
 def _derate_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> list[list[str]]:
     scope = Scope(ctx.run_id, arts.capacity)
     detail = arts.capacity.detail
@@ -95,9 +108,10 @@ def _derate_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> li
         )
         evidence = _asset_evidence(asset_id, arts, ctx, book)
         items = "".join(f"<li>{item}</li>" for item in evidence)
-        evidence_html = f"<ul>{items}</ul>" if evidence else "none found"
+        evidence_html = f"<ul>{items}</ul>" if evidence else NO_EVIDENCE
+        reason_words = reason.replace(":", ": ").replace("_", " ") or "not stated"
         rows.append([
-            esc(asset_id), esc(resource), esc(reason or "not stated"), worst_cited, months_cited, evidence_html,
+            unbroken(asset_id), esc(resource), esc(reason_words), worst_cited, months_cited, evidence_html,
         ])
     return rows
 
@@ -110,7 +124,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
         value = float(reduction)
         stamp = pd.Timestamp(month).strftime("%Y-%m-%d")
         rows.append([esc(month_label(month)), book.cite_artifact(
-            scope, plain(value),
+            scope, f"{value:,.2f}",
             text=f"Residential demand removed by programs in {month_label(month)}, MMcf: {value:.2f}",
             value=value, recomputes=True,
             sql=scope.select(
@@ -119,7 +133,7 @@ def _demand_reduction_rows(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
         )])
     total = float(adjustment.residential_reduction_mmcf.sum())
     total_cited = book.cite_artifact(
-        scope, plain(total), text=f"Residential demand removed by programs over the plan year, MMcf: {total:.2f}",
+        scope, f"{total:,.2f}", text=f"Residential demand removed by programs over the plan year, MMcf: {total:.2f}",
         value=total, recomputes=True, sql=scope.select("coalesce(sum(reduction_mmcf), 0)", "art_demand_adjustment"),
     )
     return rows, total_cited
@@ -137,30 +151,38 @@ def what_changed(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> st
     derate_rows = _derate_rows(arts, ctx, book)
     if derate_rows:
         derates_html = table(
-            ["Asset", "Resource", "Reason", "Largest loss", "Months", "Evidence behind it"], derate_rows,
+            "Capacity lost by asset",
+            ["Asset", "Resource", "Reason", "Largest loss", "Months affected", "Evidence behind it"], derate_rows,
             numeric=frozenset({3, 4}),
         )
-        sentence = "Each derate is explained by the health, inspection or flood rows listed beside it."
-    else:
-        derates_html = "<p>No asset was derated in any month.</p>"
         sentence = (
-            "With no derates, capacity did not change the plan." if arts.plan.maintenance.empty
-            else "With no derates, only the overhauls below take capacity from the plan."
+            "Some capacity losses have no health, inspection or flood rows behind them."
+            if any(row[-1] == NO_EVIDENCE for row in derate_rows)
+            else "Each capacity loss has health, inspection or flood rows beside it that explain it."
+        )
+    else:
+        derates_html = "<p>No asset lost capacity in any month.</p>"
+        sentence = (
+            "With no losses, capacity did not change the plan." if arts.plan.maintenance.empty
+            else "With no losses, only the movable overhauls take capacity from the plan."
         )
     reduction_rows, total_cited = _demand_reduction_rows(arts, ctx, book)
-    reduction_table = table(["Month", "Residential demand removed (MMcf)"], reduction_rows, numeric=frozenset({1}))
+    reduction_table = table(
+        "Demand removed by month", ["Month", "Residential demand removed (MMcf)"], reduction_rows,
+        numeric=frozenset({1}),
+    )
     return f"""<h2 id="changes">What changed the plan</h2>
-<h4>Capacity derates</h4>
-<p>The run found {count_cited} asset and month rows with capacity lost. Overhauls whose month the plan could
+<h3>Capacity lost to asset problems</h3>
+<p>The run found {count_cited} cases of an asset losing capacity in a month. Overhauls whose month the plan could
 choose are not counted here: see <a href="#maintenance">Turbine maintenance</a>.</p>
 {derates_html}
 {analysis(sentence)}
-<h4>Demand removed by efficiency programs</h4>
+<h3>Demand removed by efficiency programs</h3>
 <p>The recommended programs are expected to remove {total_cited} MMcf of residential demand over the plan year.</p>
 {reduction_table}"""
 
 
-# --- 6. Forecast -----------------------------------------------------------------------------------------
+# --- Forecast -----------------------------------------------------------------------------------------
 
 DRIFT_SMALL, DRIFT_LARGE = 0.1, 0.25  # the usual population stability index bands
 
@@ -330,7 +352,7 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
                 beats = tag("unknown")
             else:
                 gap = float(naive_value["mase"].mean() - champion_value["mase"].mean())
-                beats = tag("Y" if gap > 0 else "P" if gap == 0 else "N")
+                beats = tag("Y", "Yes") if gap > 0 else tag("P", "Tie") if gap == 0 else tag("N", "No")
         coverage = _backtest_cell(book, scope, backtest, forecast.champion, horizon, "coverage_80", as_percent=True)
         row = [str(horizon), champion_mase, naive_mase, beats, coverage]
         if KNOWN_WEATHER_MASE in backtest:
@@ -342,7 +364,8 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     if KNOWN_WEATHER_MASE in backtest:
         headers.append("Champion MASE given actual weather (diagnostic)")
     backtest_html = (
-        table(headers, rows, numeric=frozenset({0, 1, 2, 4, 5}), centered=frozenset({3}))
+        table("Backtest of the champion model", headers, rows, numeric=frozenset({0, 1, 2, 4, 5}),
+              centered=frozenset({3}))
         if rows else "<p>The backtest holds no rows for the champion.</p>"
     )
     psi = float(forecast.drift_psi)
@@ -357,21 +380,23 @@ def forecast_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
     band = "small" if psi < DRIFT_SMALL else "moderate" if psi < DRIFT_LARGE else "large"
     return f"""<h2 id="forecast">Forecast</h2>
 <p>The champion model is {champion_cited}, chosen by backtest: a more complex model takes over only when it cuts
-the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its intervals are honest. MASE is the error divided by the
-error, on the training data, of repeating the value of one week before. A value below the naive row means the model
-beats repeating the latest known week. Each forecast sees send-out only through the last month end on or before the
+the mean error by {percent(MIN_RELATIVE_IMPROVEMENT)} and its 80% intervals contain at least
+{percent(MIN_INTERVAL_COVERAGE)} of actual values. MASE is the error divided by the
+error, on the training data, of repeating the value of one week before. Lower is better. A champion value below the
+seasonal naive value means the model beats repeating the latest known week.
+Each forecast sees send-out only through the last month end on or before the
 day it is made, and weather known up to that day. A score given the actual weather of the target days is a diagnostic
 and plays no part in choosing the champion.</p>
 {backtest_html}
 {_month_ahead(book, scope, backtest, forecast.champion, naive)}
-<p>Drift of the latest complete heating season's heating degree days against earlier heating seasons, as a
-population stability index: {psi_cited}.</p>
+<p>Drift of the latest complete heating season's heating degree days (a measure of how cold it was) against
+earlier heating seasons, as a population stability index (higher means a bigger shift): {psi_cited}.</p>
 {analysis(f"The drift is {band} by the usual bands for this index.")}
-<h4>Spread of the demand scenarios</h4>
+<h3>Spread of the demand scenarios</h3>
 {_scenario_spread(arts, ctx, book)}"""
 
 
-# --- 8. Last year's revenue variance ---------------------------------------------------------------------
+# --- Last year's revenue variance ---------------------------------------------------------------------
 
 EFFECTS = (
     ("weather_effect_musd", "Weather"),
@@ -400,7 +425,9 @@ def variance_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -
         scope, str(len(frame)), text=f"Months in the revenue variance report: {len(frame)}", value=len(frame),
         recomputes=True, sql=scope.select("count(*)", "art_revenue_variance"),
     )
-    effects_table = table(["Effect", "Revenue versus forecast"], rows, numeric=frozenset({1}))
+    effects_table = table(
+        "Revenue variance by cause", ["Effect", "Revenue versus forecast"], rows, numeric=frozenset({1}),
+    )
     drivers = {c: abs(v) for c, v in totals.items() if c != "total_variance_musd"}
     biggest = max(drivers, key=lambda c: drivers[c]) if frame.shape[0] else None
     sentence = (
@@ -414,11 +441,12 @@ and price. Positive means revenue came in above forecast.</p>
 {analysis(sentence)}"""
 
 
-# --- 9. Model quality ------------------------------------------------------------------------------------
+# --- Model quality ------------------------------------------------------------------------------------
 
 
 def _metric_table(
     book: ClaimBook, scope: Scope, frame: pd.DataFrame, key: str, sql_table: str, metrics: tuple[tuple[str, str], ...],
+    *, caption: str,
 ) -> str:
     rows = []
     for _, row in frame.iterrows():
@@ -431,10 +459,15 @@ def _metric_table(
                 sql=scope.select(f"avg({column})", sql_table, f"{key} = {sql_literal(name)}"),
             ))
         rows.append(cells)
-    return table(["Model", *(title for _, title in metrics)], rows, numeric=frozenset(range(1, len(metrics) + 1)))
+    return table(
+        caption, ["Model", *(title for _, title in metrics)], rows,
+        numeric=frozenset(range(1, len(metrics) + 1)),
+    )
 
 
-def _versus_baseline(frame: pd.DataFrame, key: str, baseline_word: str, column: str, noun: str) -> str:
+def _versus_baseline(
+    frame: pd.DataFrame, key: str, baseline_word: str, column: str, noun: str, measure: str,
+) -> str:
     names = frame[key].astype(str)
     is_baseline = names.str.lower().str.contains(baseline_word)
     if not is_baseline.any() or is_baseline.all():
@@ -443,7 +476,7 @@ def _versus_baseline(frame: pd.DataFrame, key: str, baseline_word: str, column: 
     challengers = frame[~is_baseline]
     best = challengers.loc[challengers[column].idxmax()]
     verdict = "above" if float(best[column]) > baseline else "not above"
-    return f"The best {noun} ({best[key]}) is {verdict} the {baseline_word} baseline on this measure."
+    return f"The best {noun} ({best[key]}) is {verdict} the {baseline_word} baseline on {measure}."
 
 
 def _default_embedder_versus_baselines(metrics: pd.DataFrame) -> str:
@@ -464,19 +497,27 @@ def quality_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) ->
     recommender_table = _metric_table(
         book, Scope(ctx.run_id, recommender), recommender.metrics, "model", "art_recsys_metrics",
         (("recall_at_10", "Recall@10"), ("ndcg_at_10", "NDCG@10"), ("mrr", "MRR"), ("coverage", "Coverage")),
+        caption="Scores of the program recommenders",
     )
     search = arts.findings
     search_table = _metric_table(
         book, Scope(ctx.run_id, search), search.metrics, "embedder", "art_inspection_metrics",
         (("recall_at_1", "Recall@1"), ("mean_ap", "Mean AP")),
+        caption="Scores of the inspection search embedders",
     )
-    recommender_line = _versus_baseline(recommender.metrics, "model", "popular", "recall_at_10", "ranker")
+    recommender_line = _versus_baseline(
+        recommender.metrics, "model", "popular", "recall_at_10", "ranker", "Recall@10",
+    )
     search_line = _default_embedder_versus_baselines(search.metrics)
     return f"""<h2 id="quality">Model quality</h2>
 <div class="note"><p>{esc(SYNTHETIC_NOTE)}</p></div>
-<h4>Program recommender against popularity</h4>
+<p>All scores run from 0 to 1 and higher is better. Recall@k measures how often the right answers appear in the
+first k results. NDCG@10, MRR and mean AP also reward putting right answers near the top. Coverage is the share of
+all offers that appear in at least one customer's top 10.</p>
+<h3>Program recommender against popularity</h3>
 {recommender_table}
 {analysis(recommender_line)}
-<h4>Inspection search against simpler embedders</h4>
+<h3>Inspection search against simpler embedders</h3>
+<p>An embedder turns a photo into numbers so that similar photos can be found.</p>
 {search_table}
 {analysis(search_line)}"""

@@ -1,4 +1,4 @@
-"""Sections 2, 3, 4 and 7: the decision, its assumptions, the requirement matrix and the candidate cards."""
+"""The decision: bottom line, requirements check, the two plans side by side and the contract terms."""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ REQUIREMENTS: tuple[tuple[str, str], ...] = (
 class Cell:
     verdict: str  # Y, P, N or unknown
     detail: str  # html, with its citation
+    note: str = ""  # html explaining the verdict; both strategies can share it
 
 
 def strategy_row(plan, name: str) -> pd.Series:
@@ -363,7 +364,7 @@ def _cite_service_target_figure(
     )
 
 
-def _best_site_under_target(service_target: pd.DataFrame) -> pd.Series | None:
+def best_site_under_target(service_target: pd.DataFrame) -> pd.Series | None:
     """The single flooded site whose protected plan meets the target most cheaply, if any does."""
     sites = service_target[
         ~service_target["asset_id"].isin([NO_SITE, EVERY_SITE]) & (service_target["status"] == TARGET_MET)
@@ -408,7 +409,7 @@ def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     if unprotected["status"] != TARGET_MET:
         # The R2 item already says that capacity rules the target out and which protection would meet it.
         return ""
-    site = _best_site_under_target(plan.service_target)
+    site = best_site_under_target(plan.service_target)
     added = float(unprotected["added_cost_musd"])
     added_cited = _cite_service_target_figure(
         scope, book, "added_cost_musd", NO_SITE, added,
@@ -460,6 +461,46 @@ def _average_winter_item(plan, scope: Scope, book: ClaimBook) -> str:
     )
 
 
+VERDICT_RANK = {"Y": 2, "P": 1, "N": 0}
+
+
+def _recommendation(arts: BriefArtifacts, ctx: BriefContext, saving: float) -> str:
+    """Which of the two plans the figures favour, and what that choice does not solve."""
+    if saving <= 0:
+        return (
+            "The optimised plan is not expected to cost less than the rule of thumb on these scenarios, so these "
+            "figures give no cost reason to take it."
+        )
+    # A throwaway book: only the verdicts are wanted here, and the matrix cites them in its own place.
+    cells = evaluate_strategies(arts, ctx, ClaimBook())
+    pairs = zip(REQUIREMENTS, cells[OPTIMISED], cells[RULE_OF_THUMB], strict=True)
+    unchecked, worse = [], []
+    for (code, _), optimised, rule in pairs:
+        if "unknown" in (optimised.verdict, rule.verdict):
+            unchecked.append(code)
+        elif VERDICT_RANK[optimised.verdict] < VERDICT_RANK[rule.verdict]:
+            worse.append(code)
+    if worse:
+        return (
+            f"The optimised plan is expected to cost less but does worse than the rule of thumb on {joined(worse)}, "
+            "so the choice turns on that."
+        )
+    if unchecked:
+        return (
+            f"The optimised plan is expected to cost less, but {joined(unchecked)} could not be compared, so these "
+            "figures do not settle the choice."
+        )
+    sentence = (
+        "Of the two plans compared, take the optimised plan. It is expected to cost less, and its verdict is no "
+        "worse than the rule of thumb's on any requirement."
+    )
+    missed = [code for (code, _), cell in zip(REQUIREMENTS, cells[OPTIMISED], strict=True) if cell.verdict != "Y"]
+    if missed:
+        noun = "requirement" if len(missed) == 1 else "requirements"
+        sentence += f" It still misses {noun} {joined(missed)}, set out below."
+    return sentence
+
+
 def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     plan = arts.plan
     scope = Scope(ctx.run_id, plan)
@@ -467,55 +508,53 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
     main = _compare(plan, held_out=held_out)
     cited = _cite_comparison(plan, scope, book, main, "out of sample" if held_out else "in sample")
     opening = "On weather years held out from the fit," if held_out else "In sample,"
-    context_item = ""
+
+    # The list items are built in page order so claim numbers read top to bottom.
+    items = [f"<li>The optimised plan is expected to serve {cited.served} of demand.</li>"]
+    items.append(f"<li>{_peaking_sentence(plan, scope, book)}</li>")
+    items.append(_service_target_item(plan, scope, book))
+    items.append(_cost_of_target_item(plan, scope, book))
     if held_out:
         fitted = _compare(plan, held_out=False)
         within = _cite_comparison(plan, scope, book, fitted, "in sample")
-        context_item = (
+        items.append(
             "<li>In sample, on the weather years the commitments were fitted to, which flatters the optimised "
             f"plan: it costs {within.optimised}, {within.saving_with_percent} {_direction(fitted)} than the rule "
             f"of thumb at {within.rule}, and serves {within.served} of demand.</li>"
         )
+    items.append(_average_winter_item(plan, scope, book))
+    item_list = "\n".join(item for item in items if item)
 
+    return f"""<h2 id="bottom-line">Bottom line</h2>
+<div class="card">
+{analysis(_recommendation(arts, ctx, main.saving))}
+<p><strong>{opening} the optimised plan is expected to cost {cited.optimised}, {cited.saving_with_percent}
+{_direction(main)} than the rule of thumb at {cited.rule}.</strong></p>
+<ul>
+{item_list}
+</ul>
+</div>"""
+
+
+def _peaking_sentence(plan, scope: Scope, book: ClaimBook) -> str:
     months = _peaking_months(plan)
     count_cited = book.cite_artifact(
         scope, str(len(months)), text=f"Months that rely on peaking gas: {len(months)}", value=len(months),
         sql=scope.select("count(*)", "art_supply_plan", _peaking_filter()), recomputes=True,
     )
-    if months:
-        listed = ", ".join(month_label(f"{m}-01") for m in months)
-        named_cited = book.cite_artifact(
-            scope, listed, text=f"Months that rely on peaking gas: {', '.join(months)}", value=", ".join(months),
-            sql=scope.select(
-                "string_agg(substr(CAST(month AS VARCHAR), 1, 7), ', ' ORDER BY month)",
-                "art_supply_plan", _peaking_filter(),
-            ),
-            recomputes=True,
-        )
-        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas: {named_cited}."
-    else:
-        peaking_html = f"{count_cited} of {len(plan.by_month)} months rely on peaking gas."
-
-    verdict_sentence = (
-        "The optimised plan is expected to cost less than the rule of thumb, so the standby fee for peaking "
-        "gas is covered across the weather scenarios."
-        if main.saving > 0
-        else "The optimised plan is not expected to cost less than the rule of thumb on these scenarios."
+    count = f"The optimised plan relies on peaking gas in {count_cited} of {len(plan.by_month)} months"
+    if not months:
+        return f"{count}."
+    listed = ", ".join(month_label(f"{m}-01") for m in months)
+    named_cited = book.cite_artifact(
+        scope, listed, text=f"Months that rely on peaking gas: {', '.join(months)}", value=", ".join(months),
+        sql=scope.select(
+            "string_agg(substr(CAST(month AS VARCHAR), 1, 7), ', ' ORDER BY month)",
+            "art_supply_plan", _peaking_filter(),
+        ),
+        recomputes=True,
     )
-    return f"""<h2 id="bottom-line">Bottom line</h2>
-<div class="card">
-<p><strong>{opening} the optimised plan is expected to cost {cited.optimised}, {cited.saving_with_percent}
-{_direction(main)} than the rule of thumb at {cited.rule}.</strong></p>
-<ul>
-<li>Expected served fraction of demand under the optimised plan: {cited.served}.</li>
-{_service_target_item(plan, scope, book)}
-{_cost_of_target_item(plan, scope, book)}
-{context_item}
-{_average_winter_item(plan, scope, book)}
-<li>{peaking_html}</li>
-</ul>
-{analysis(verdict_sentence)}
-</div>"""
+    return f"{count}: {named_cited}."
 
 
 def _variable_item(name: str, value: object, ctx: BriefContext, book: ClaimBook) -> str:
@@ -539,6 +578,20 @@ def _variable_item(name: str, value: object, ctx: BriefContext, book: ClaimBook)
     return f"<li>{label}{cited}</li>"
 
 
+TERM_LABELS = {
+    "pipeline_capacity_mmcf": "Pipeline capacity, MMcf",
+    "storage_capacity_mmcf": "Storage capacity, MMcf",
+    "peaking_capacity_mmcf": "Peaking capacity, MMcf",
+    "pipeline_min_take_fraction": "Pipeline minimum take, as a fraction of capacity",
+    "storage_injection_fee_per_mcf": "Storage injection fee, $ per Mcf",
+    "storage_withdrawal_fee_per_mcf": "Storage withdrawal fee, $ per Mcf",
+    "peaking_price_multiple": "Peaking gas price, as a multiple",
+    "peaking_standby_fee_musd": "Peaking standby fee, $M",
+    "unserved_penalty_per_mcf": "Penalty for gas not served, $ per Mcf",
+    "surplus_resale_fraction": "Resale of surplus gas, as a fraction",
+}
+
+
 def assumptions(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     terms = arts.terms
     scope = Scope(ctx.run_id, terms)
@@ -559,26 +612,21 @@ def assumptions(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
             )
             section = f", {citation.section}" if citation.section else ""
             filed = f"{esc(citation.doc_id)}, page {citation.page}{esc(section)}"
-        rows.append([esc(name.replace("_", " ")), cited, filed])
-    terms_table = table(["Term", "Filed value", "Filed in"], rows, numeric=frozenset({1}))
+        rows.append([esc(TERM_LABELS.get(name, name.replace("_", " "))), cited, filed])
+    terms_table = table("Filed contract terms", ["Term", "Filed value", "Filed in"], rows, numeric=frozenset({1}))
 
     if ctx.variables:
         items = "\n".join(_variable_item(n, v, ctx, book) for n, v in sorted(ctx.variables.items()))
         variables_html = f"<ul>\n{items}\n</ul>"
     else:
-        variables_html = "<p>No variables were set for this run, so every node used its default.</p>"
+        variables_html = "<p>No settings were changed for this run, so every step used its default.</p>"
 
-    requirements = "\n".join(f"<li><strong>{code}</strong>: {esc(title)}.</li>" for code, title in REQUIREMENTS)
-    return f"""<h2 id="assumptions">Assumptions and requirements</h2>
-<h4>Filed contract terms</h4>
+    return f"""<h2 id="assumptions">Contract terms and settings</h2>
+<h3>Filed contract terms</h3>
 <p>Each value is cited to the page of the filed gas supply plan it was read from.</p>
 {terms_table}
-<h4>Variables of this run</h4>
-{variables_html}
-<h4>Requirements the strategies are held to</h4>
-<ul>
-{requirements}
-</ul>"""
+<h3>Settings of this run</h3>
+{variables_html}"""
 
 
 def _service_verdict(served: float) -> str:
@@ -619,10 +667,10 @@ def _worst_case_cell(plan, scope: Scope, book: ClaimBook, strategy: str) -> Cell
         if plan.surge_outcomes.empty:
             return Cell("unknown", "no weather year outcomes are stored for this strategy")
         return Cell("unknown", "the run did not store this strategy's service under each storm surge")
-    detail = worst.cited
+    note = ""
     if worst.verdict != "Y" and not plan.surge_outcomes.empty:
-        detail += _capacity_limit_note(plan, scope, book, worst.served)
-    return Cell(worst.verdict, detail)
+        note = _capacity_limit_note(plan, scope, book, worst.served)
+    return Cell(worst.verdict, worst.cited, note)
 
 
 def _cite_ceiling(bound: BoundSummary, scope: Scope, book: ClaimBook) -> str:
@@ -652,7 +700,7 @@ def _capacity_limit_note(plan, scope: Scope, book: ClaimBook, lowest: float) -> 
     ceiling = _cite_ceiling(bound, scope, book)
     shortfall = _cite_shortfall(bound, scope, book)
     return (
-        f"<br>This is a capacity limit, not a planning choice: no commitment could serve more than {ceiling} "
+        f"This is a capacity limit, not a planning choice: no commitment could serve more than {ceiling} "
         f"there. Reaching {SERVICE_TARGET:.0%} needs {shortfall} more gas in the months that run short"
         f"{_limits_clause(bound, scope, book)}."
     )
@@ -719,22 +767,35 @@ def evaluate_strategies(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook
 def requirement_matrix(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     cells = evaluate_strategies(arts, ctx, book)
     rows = []
+    shared_notes = []
     for index, (code, title) in enumerate(REQUIREMENTS):
+        compared = [cells[name][index] for name in (OPTIMISED, RULE_OF_THUMB)]
+        notes = [cell.note for cell in compared]
+        # A note both strategies earn is said once, under the table.
+        shared = bool(notes[0]) and notes[0] == notes[1]
+        if shared:
+            shared_notes.append(f"<p><strong>{code}, both plans.</strong> {notes[0]}</p>")
         row = [f"<strong>{code}</strong> {esc(title)}"]
-        for name in (OPTIMISED, RULE_OF_THUMB):
-            cell = cells[name][index]
-            row.append(f"{tag(cell.verdict)}<br>{cell.detail}")
+        for cell in compared:
+            own_note = f"<br>{cell.note}" if cell.note and not shared else ""
+            row.append(f"{tag(cell.verdict)}<br>{cell.detail}{own_note}")
         rows.append(row)
     basis = (
         "R1 and R3 are judged on weather years held out from the fit." if has_held_out(arts.plan)
         else "Every requirement is judged in sample: the run stored no held-out weather years."
     )
-    matrix = table(["Requirement", *STRATEGY_TITLES.values()], rows, centered=frozenset({1, 2}))
-    return f"""<h2 id="matrix">Requirement matrix</h2>
-<p>{tag("Y")} means the requirement is met, {tag("P")} means within three points of the service target,
+    matrix = table(
+        "Each requirement for each plan", ["Requirement", *STRATEGY_TITLES.values()], rows,
+        centered=frozenset({1, 2}),
+    )
+    return "\n".join([
+        f"""<h2 id="matrix">Requirements check</h2>
+<p>{tag("Y")} means the requirement is met, {tag("P")} means short of the service target by three points or less,
 {tag("N")} means it is not met and {tag("unknown")} means the run did not store what is needed to check it.
 {basis}</p>
-{matrix}"""
+{matrix}""",
+        *shared_notes,
+    ])
 
 
 
@@ -781,7 +842,7 @@ def _card_figures(plan, scope: Scope, book: ClaimBook, strategy: str) -> list[st
             text=f"Expected served fraction of the {title} {sample}: {served:.4f}",
         )
         figures.append(f"Expected cost, {sample}: {cost_cited}")
-        figures.append(f"Expected served fraction, {sample}: {served_cited}")
+        figures.append(f"Share of demand served, {sample}: {served_cited}")
     return figures
 
 
@@ -819,4 +880,4 @@ def candidates(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
 <div class="meta">{meta_html}</div>
 <div class="verdict"><strong>Verdict:</strong> {esc(summary)}</div>
 </div>""")
-    return '<h2 id="candidates">Candidates</h2>\n' + "\n".join(cards)
+    return '<h2 id="candidates">The two plans</h2>\n' + "\n".join(cards)

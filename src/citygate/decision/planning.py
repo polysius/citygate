@@ -56,6 +56,7 @@ from citygate.decision.optimisation import (
     Outcome,
     ServiceFloorError,
     SolvedPlan,
+    SolveStoppedError,
     SupplyAssumptions,
     SurgeSupply,
     perfect_hindsight_outcome,
@@ -70,6 +71,7 @@ SERVICE_TARGET = 0.98
 TARGET_MET = "met"
 CEILING_SHORT = "ceiling_short"  # some case cannot be served that far, whatever is committed
 NO_PLAN_MEETS = "infeasible"  # each case could be on its own, but no one set of commitments serves them all
+UNDECIDED = "solver could not tell"  # the time limit ran out with neither a plan nor a proof
 
 PRICE_YEARS = 3
 OPTIMISED = "optimised"
@@ -516,7 +518,9 @@ def value_service_target(
         ],
         columns=list(SupplyPlan.SERVICE_TARGET_COLUMNS),
     )
-    numbers = ["ceiling_served_fraction", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf"]
+    numbers = [
+        "ceiling_served_fraction", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "relative_gap",
+    ]
     table[numbers] = table[numbers].astype(float)
     table["added_cost_musd"] = table["expected_cost_musd"] - expected_cost_musd
     unprotected_cost = table.loc[table["asset_id"] == NO_SITE, "expected_cost_musd"].iloc[0]
@@ -533,23 +537,57 @@ def _plan_meeting_target(
     assumptions: SupplyAssumptions,
     time_limit_seconds: float | None,
 ) -> dict:
-    """The row for one capacity. The ceiling is checked first, so a hopeless target is not solved for."""
+    """The row for one capacity. The ceiling is checked first, so a hopeless target is not solved for.
+
+    TARGET_MET and CEILING_SHORT follow the strict verdict used everywhere else, ``served >= SERVICE_TARGET``.
+    The ceiling comes from its own solve, so one a hair below the target may be solver noise: it is only
+    ruled out unsolved when it is short by more than that.
+    """
     ceiling = lowest_ceiling_served_fraction(demand, assumptions)
     if ceiling < SERVICE_TARGET - AT_BOUND_TOLERANCE:
         return {"status": CEILING_SHORT, "ceiling_served_fraction": ceiling}
     try:
-        plan = solve_supply_plan(
-            demand, prices, assumptions, time_limit_seconds=time_limit_seconds, service_floor=SERVICE_TARGET
-        )
-    except ServiceFloorError:
-        return {"status": NO_PLAN_MEETS, "ceiling_served_fraction": ceiling}
+        plan = _find_plan_meeting_target(demand, prices, assumptions, time_limit_seconds)
+    except SolveStoppedError:
+        return {"status": UNDECIDED, "ceiling_served_fraction": ceiling}
+    if plan is None:
+        status = CEILING_SHORT if ceiling < SERVICE_TARGET else NO_PLAN_MEETS
+        return {"status": status, "ceiling_served_fraction": ceiling}
     return {
         "status": TARGET_MET,
         "ceiling_served_fraction": ceiling,
         "expected_cost_musd": plan.expected_cost_musd,
         "lowest_served_fraction": lowest_served_fraction(plan),
         **_commitment_summary(months, plan.commitments),
+        "relative_gap": plan.relative_gap,
     }
+
+
+def _find_plan_meeting_target(
+    demand: np.ndarray, prices: np.ndarray, assumptions: SupplyAssumptions, time_limit_seconds: float | None
+) -> SolvedPlan | None:
+    """A plan whose worst case passes the strict verdict, or None when no attempt finds one.
+
+    The floor with its margin comes first. It rejects a case that can reach the target but not the margin
+    above it, so two more attempts follow. The plan with no floor is the one the optimised and protected
+    figures report, so if it meets the target the study agrees with them. A floor with no margin finds the
+    plans that must pay to reach exactly the target.
+    """
+    attempts = (
+        {"service_floor": SERVICE_TARGET},
+        {},
+        {"service_floor": SERVICE_TARGET, "service_floor_margin": 0.0},
+    )
+    for attempt in attempts:
+        try:
+            plan = solve_supply_plan(
+                demand, prices, assumptions, time_limit_seconds=time_limit_seconds, **attempt
+            )
+        except ServiceFloorError:
+            continue
+        if lowest_served_fraction(plan) >= SERVICE_TARGET:
+            return plan
+    return None
 
 
 def value_weather_information(
@@ -577,25 +615,44 @@ def value_weather_information(
     The optimised plan was chosen on these years, which favours it against the mean-weather plan.
     ``lowest_served_fraction`` and the commitments are blank for ``PERFECT_WEATHER``, which commits differently
     in every year.
+
+    ``relative_gap`` is the solver's gap of the fit that chose the row's commitments, zero when it proved them
+    optimal to within ``DEFAULT_RELATIVE_GAP``. On ``OPTIMISED`` it is the share of its cost that may sit above
+    the true optimum: the value of the stochastic solution may be understated, and the value of perfect information
+    overstated, by up to that share of the optimised plan's cost. On ``MEAN_WEATHER`` it is the gap of the fit to
+    the mean demand, which does not bound how far the cost on every year would move with a better fit. It is blank
+    for ``PERFECT_WEATHER``, whose one-year solves run with no time limit.
     """
-    mean_fit = solve_supply_plan(
-        demand.mean(axis=0, keepdims=True), prices, assumptions, time_limit_seconds=time_limit_seconds
-    )
-    mean_on_every_year = solve_supply_plan(demand, prices, assumptions, fixed=mean_fit.commitments)
+    mean_fit, mean_on_every_year = plan_for_mean_weather(demand, prices, assumptions, time_limit_seconds)
     # One year is a tiny program, so these solves need no time limit.
     foresight_costs = [perfect_hindsight_outcome(year, prices, assumptions).total_cost_musd for year in demand]
     rows = [
-        _weather_information_row(OPTIMISED, months, optimised),
-        _weather_information_row(MEAN_WEATHER, months, mean_on_every_year),
+        _weather_information_row(OPTIMISED, months, optimised, optimised.relative_gap),
+        # Costing fixed commitments is exact, so the gap that matters is the one of the fit that chose them.
+        _weather_information_row(MEAN_WEATHER, months, mean_on_every_year, mean_fit.relative_gap),
         {"plan": PERFECT_WEATHER, "expected_cost_musd": float(np.mean(foresight_costs))},
     ]
     return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
 
 
-def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan) -> dict:
+def plan_for_mean_weather(
+    demand: np.ndarray,
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    time_limit_seconds: float | None = None,
+) -> tuple[SolvedPlan, SolvedPlan]:
+    """The fit to the years' mean demand in each month, and its commitments costed on every year."""
+    mean_fit = solve_supply_plan(
+        demand.mean(axis=0, keepdims=True), prices, assumptions, time_limit_seconds=time_limit_seconds
+    )
+    return mean_fit, solve_supply_plan(demand, prices, assumptions, fixed=mean_fit.commitments)
+
+
+def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan, relative_gap: float) -> dict:
     return {
         "plan": name,
         "expected_cost_musd": plan.expected_cost_musd,
+        "relative_gap": relative_gap,
         "lowest_served_fraction": lowest_served_fraction(plan),
         **_commitment_summary(months, plan.commitments),
     }

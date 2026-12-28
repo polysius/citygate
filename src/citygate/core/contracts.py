@@ -502,7 +502,8 @@ class SupplyPlan(Artifact):
     with nothing protected (``NO_SITE``) and with each protection (see planning.value_service_target).
 
     ``weather_information`` sets the optimised plan beside a plan for the mean weather and beside perfect
-    foresight of the weather year, on the fitted years (see planning.value_weather_information).
+    foresight of the weather year, on the fitted years (see planning.value_weather_information). Its
+    ``relative_gap`` says how far from optimal the solver may have left the fit behind each row.
     """
 
     KIND: ClassVar[str] = "SupplyPlan"
@@ -525,10 +526,11 @@ class SupplyPlan(Artifact):
     SERVICE_TARGET_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "status", "ceiling_served_fraction", "expected_cost_musd", "added_cost_musd",
         "protection_value_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months", "overhaul_months",
+        "relative_gap",
     )
     WEATHER_INFORMATION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",
-        "overhaul_months",
+        "overhaul_months", "relative_gap",
     )
     MAINTENANCE_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "earliest_month", "latest_month", "rule_month", "chosen_month", "share",

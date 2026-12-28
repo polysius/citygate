@@ -18,16 +18,18 @@ from citygate.agent.answer import Answer
 from citygate.agent.guardrails import RateLimiter
 from citygate.ask import build_agent
 from citygate.console import charts, data, theme
-from citygate.core.contracts import EVERY_SITE
+from citygate.core.contracts import EVERY_SITE, NO_SITE
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
+from citygate.decision.planning import CEILING_SHORT, NO_PLAN_MEETS, TARGET_MET
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.report.sections_flood import storm_is_certain
 from citygate.report.sections_plan import (
     SERVICE_TARGET,
     WEATHER_PLAN_LABELS,
     at_limit_clause,
+    best_site_under_target,
     limits_in_words,
     service,
 )
@@ -110,6 +112,70 @@ def _protection_note(site_protection: pd.DataFrame, surge_states: pd.DataFrame) 
     )
 
 
+TARGET_STATUS_LABELS = {
+    TARGET_MET: "yes",
+    CEILING_SHORT: "no, contracted capacity rules it out",
+    NO_PLAN_MEETS: "no, no one plan serves every case",
+}
+
+
+def _cost_change(added_cost_musd: float) -> str:
+    """A change in expected cost a year from the optimised plan's, in words."""
+    if round(added_cost_musd, 2) == 0:
+        return "the same as the optimised plan"
+    direction = "more" if added_cost_musd > 0 else "less"
+    return f"${abs(added_cost_musd):,.2f}M a year {direction} than the optimised plan"
+
+
+def _protection_that_meets_target(study: pd.DataFrame) -> str:
+    """Which protection lets a plan meet the target when nothing protected does not, and at what cost."""
+    if study["asset_id"].isin([NO_SITE, EVERY_SITE]).all():
+        return "no supply site floods under these surges, so there is none to protect"
+    cost_note = "not counting the cost of the protection"
+    site = best_site_under_target(study)
+    if site is not None:
+        return (
+            f"protecting {site['asset_id']} meets it, and that plan is expected to cost "
+            f"{_cost_change(site['added_cost_musd'])}, {cost_note}"
+        )
+    every_site = study[(study["asset_id"] == EVERY_SITE) & (study["status"] == TARGET_MET)]
+    if every_site.empty:
+        # A status other than these says nothing either way, so it must not read as a miss.
+        settled = study["status"].isin(TARGET_STATUS_LABELS).all()
+        return "no protection studied meets it" if settled else "no protection studied is shown to meet it"
+    return (
+        "protecting every flooded site at once meets it, and that plan is expected to cost "
+        f"{_cost_change(every_site['added_cost_musd'].iloc[0])}, {cost_note}"
+    )
+
+
+def _service_target_note(study: pd.DataFrame) -> str:
+    """Whether R2 can be met within today's contracts and, if not, which protection meets it."""
+    if study.empty:
+        return "This run did not price the service target."
+    requirement = f"R2 (at least {SERVICE_TARGET:.0%} served in every fitted weather year and storm surge)"
+    unprotected = study.set_index("asset_id").loc[NO_SITE]
+    if unprotected["status"] == TARGET_MET:
+        sentence = (
+            f"{requirement} can be met within today's contracts with nothing protected, and the cheapest plan that "
+            f"does is expected to cost {_cost_change(unprotected['added_cost_musd'])}."
+        )
+    else:
+        status = unprotected["status"]
+        reasons = {
+            CEILING_SHORT: f"Today's contracted capacity rules out {requirement} with nothing protected",
+            NO_PLAN_MEETS: (
+                f"No one plan within today's contracts meets {requirement} in every case with nothing protected"
+            ),
+        }
+        reason = reasons.get(status, (
+            f"This run does not show whether {requirement} can be met within today's contracts with nothing "
+            f"protected (status: {status})"
+        ))
+        sentence = f"{reason}; {_protection_that_meets_target(study)}."
+    return f"{sentence} The caveats of the protection table apply to these costs."
+
+
 class CitygateConsole(App):
     CSS = f"""
     Screen {{ background: {theme.BACKGROUND}; color: {theme.FOREGROUND}; }}
@@ -172,6 +238,9 @@ class CitygateConsole(App):
                 yield Static("Protecting sites from flood", classes="heading")
                 yield DataTable(id="site-protection", cursor_type="row")
                 yield Static(id="protection-note", classes="muted")
+                yield Static("Meeting the service target", classes="heading")
+                yield DataTable(id="service-target", cursor_type="row")
+                yield Static(id="service-target-note", classes="muted")
                 yield Static("Monthly nomination against capacity", classes="heading")
                 yield Static(id="plan-bars")
                 yield Static("Capacity derates by asset and reason", classes="heading")
@@ -240,6 +309,7 @@ class CitygateConsole(App):
         self._show_weather_information(view)
         self._show_flood_risk(view)
         self._show_site_protection(view)
+        self._show_service_target(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
         fill_table(
             self.query_one("#derates", DataTable),
@@ -350,6 +420,27 @@ class CitygateConsole(App):
             else [],
         )
         self.query_one("#protection-note", Static).update(_protection_note(protection, view.surge_states))
+
+    def _show_service_target(self, view: data.RunView) -> None:
+        fill_table(
+            self.query_one("#service-target", DataTable),
+            (
+                "site protected", "R2 met within today's contracts", "most any commitment could serve",
+                "expected cost ($M)", "change from optimised plan ($M)", "lowest single case served",
+            ),
+            [
+                (
+                    "none" if r.asset_id == NO_SITE else r.asset_id,
+                    TARGET_STATUS_LABELS.get(r.status, r.status),  # an unknown status shows as stored
+                    _service(r.ceiling_served_fraction),
+                    _number(r.expected_cost_musd, ",.2f"),
+                    _number(r.added_cost_musd, "+,.2f"),
+                    _service(r.lowest_served_fraction),
+                )
+                for r in view.service_target.itertuples()
+            ],
+        )
+        self.query_one("#service-target-note", Static).update(_service_target_note(view.service_target))
 
     def _show_flood_risk(self, view: data.RunView) -> None:
         fill_table(

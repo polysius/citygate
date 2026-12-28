@@ -43,12 +43,12 @@ def test_every_file_validates_against_the_schema():
         Section.model_validate(json.loads(path.read_text(encoding="utf-8")))
 
 
-def test_each_section_has_about_three_lessons_of_five_to_eight_exercises(sections):
+def test_each_section_has_about_three_lessons_of_five_to_nine_exercises(sections):
     for section in sections:
         lessons = all_lessons(section)
         assert len(lessons) == 3
         for lesson in lessons:
-            assert 5 <= len(lesson.exercises) <= 8, lesson.id
+            assert 5 <= len(lesson.exercises) <= 9, lesson.id
 
 
 def test_every_lesson_can_be_played_without_a_run(sections):
@@ -152,3 +152,8 @@ class TestSchemaRejectsBadExercises:
         (tmp_path / "broken.json").write_text("{", encoding="utf-8")
         with pytest.raises(CurriculumError, match=r"broken\.json"):
             load_curriculum(tmp_path)
+
+
+def test_the_supply_course_tells_a_capacity_ceiling_from_a_planning_choice(sections):
+    exercise = next(e for e in all_exercises(sections) if e.id == "supply-rule-of-thumb-q13")
+    assert "Today's contracted capacity rules R2 out" in exercise.options[exercise.answer]

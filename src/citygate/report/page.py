@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from citygate.report.evidence import ClaimBook, esc, method_summary, render_appendix
-from citygate.report.fmt import month_label
+from citygate.report.fmt import day_label, month_label
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_drivers import (
     forecast_section,
@@ -20,17 +20,34 @@ from citygate.report.theme import CSS
 
 CONTENTS = (
     ("bottom-line", "Bottom line"),
-    ("assumptions", "Assumptions and requirements"),
-    ("matrix", "Requirement matrix"),
-    ("changes", "What changed the plan"),
-    ("maintenance", "Turbine maintenance"),
+    ("reading", "How to read this brief"),
+    ("matrix", "Requirements check"),
+    ("candidates", "The two plans"),
     ("flood", "Flood risk"),
+    ("maintenance", "Turbine maintenance"),
+    ("changes", "What changed the plan"),
     ("forecast", "Forecast"),
-    ("candidates", "Candidates"),
+    ("assumptions", "Contract terms and settings"),
     ("variance", "Last year's revenue variance"),
     ("quality", "Model quality"),
     ("evidence", "Evidence appendix"),
     ("method", "Method"),
+)
+
+# Words the brief cannot avoid, in the order a reader meets them.
+TERMS = (
+    ("Optimised plan", "The gas purchases and contracts chosen to keep expected cost lowest."),
+    ("Rule of thumb", "The usual plan it is compared with: buy the forecast plus a reserve, contract peaking "
+     "gas for December to February, and keep overhauls on their usual dates."),
+    ("Weather year", "One scenario of demand for the plan year, built on the weather of a past year."),
+    ("In sample, out of sample", "In sample means the plan was chosen and costed on the same weather years. Out "
+     "of sample, or held out, means it was costed on weather years it was not chosen on."),
+    ("Peaking gas", "Extra supply contracted for the coldest months, for a standby fee."),
+    ("Storm surge", "Sea water a storm pushes onto land, given by its height in metres."),
+    ("MMcf, Mcf", "A million cubic feet and a thousand cubic feet of gas."),
+    ("$M", "Millions of dollars."),
+    ("Twin", "The computer model of the utility that produced this brief."),
+    ("Artifact", "A result that one step of the run stored."),
 )
 
 # What each source is, for the method footer. A source not listed here is shown by name alone.
@@ -51,22 +68,24 @@ PROVENANCE_MEANING = {
 def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str, pd.DataFrame]:
     """The brief as a self-contained HTML page, and the claims in it with their sources."""
     book = ClaimBook()
-    # Sections are built in page order so claim ids read top to bottom.
-    body = [
-        bottom_line(artifacts, context, book),
-        assumptions(artifacts, context, book),
+    # Sections are built in page order so claim numbers read top to bottom.
+    decision = bottom_line(artifacts, context, book)
+    sections = [
         requirement_matrix(artifacts, context, book),
-        what_changed(artifacts, context, book),
-        maintenance_section(artifacts, context, book),
-        flood_section(artifacts, context, book),
-        forecast_section(artifacts, context, book),
         candidates(artifacts, context, book),
+        flood_section(artifacts, context, book),
+        maintenance_section(artifacts, context, book),
+        what_changed(artifacts, context, book),
+        forecast_section(artifacts, context, book),
+        assumptions(artifacts, context, book),
         variance_section(artifacts, context, book),
         quality_section(artifacts, context, book),
         render_appendix(book.claims),
         _method_footer(context),
     ]
-    page = _page(artifacts, context, "\n\n".join(body), method_summary(book.claims))
+    # The guide counts the claims, so it is written once every section has made its own.
+    body = [decision, _reading_guide(method_summary(book.claims)), *sections]
+    page = _page(artifacts, context, "\n\n".join(body))
     return page, book.frame()
 
 
@@ -75,10 +94,23 @@ def _plan_year(artifacts: BriefArtifacts) -> str:
     return f"{month_label(months[0])} to {month_label(months[-1])}"
 
 
-def _page(artifacts: BriefArtifacts, context: BriefContext, body: str, checked: str) -> str:
-    plan_year = _plan_year(artifacts)
-    title = f"Gas supply decision brief, {plan_year}"
-    contents = "".join(f'<a href="#{anchor}">{esc(name)}</a><br>' for anchor, name in CONTENTS)
+def _reading_guide(checked: str) -> str:
+    terms = "\n".join(f"<dt>{esc(term)}</dt><dd>{esc(meaning)}</dd>" for term, meaning in TERMS)
+    return f"""<h2 id="reading">How to read this brief</h2>
+<div class="note">
+<p>A number in brackets after a figure links to its entry in the evidence appendix. The entry names the
+artifact or filed document page the figure rests on and gives a SQL query over the run's warehouse.
+{checked} Each entry says which kind it is. Sentences that start with "My analysis:" are interpretation,
+not cited fact.</p>
+<dl>
+{terms}
+</dl>
+</div>"""
+
+
+def _page(artifacts: BriefArtifacts, context: BriefContext, body: str) -> str:
+    title = f"Gas supply decision brief, {_plan_year(artifacts)}"
+    contents = "".join(f'<li><a href="#{anchor}">{esc(name)}</a></li>' for anchor, name in CONTENTS)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -91,17 +123,12 @@ def _page(artifacts: BriefArtifacts, context: BriefContext, body: str, checked: 
 <body>
 <main>
 
+<header>
 <h1>{esc(title)}</h1>
-<p class="lede">Plan year {esc(plan_year)}. Run <code>{esc(context.run_id)}</code> of graph
-{esc(context.graph_name)}, as of {esc(context.as_of.isoformat())}.</p>
-
-<div class="note">
-<p><strong>How to read this brief.</strong> Every figure links to its entry in the evidence appendix. The entry
-names the artifact or filed document page it rests on and gives a SQL query over the run's warehouse.
-{checked} Each entry says which kind it is. Sentences that start with "My analysis:" are interpretation,
-not cited fact.</p>
-<p class="toc">{contents}</p>
-</div>
+<p class="lede">As of {esc(day_label(context.as_of))}. Run <code>{esc(context.run_id)}</code> of the
+{esc(context.graph_name)} graph.</p>
+</header>
+<nav aria-label="Contents"><ul class="toc">{contents}</ul></nav>
 
 {body}
 

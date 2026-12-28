@@ -8,7 +8,10 @@ import pytest
 
 from citygate import model_value as mv
 from citygate.assets.capacity import OVERHAUL_DAYS
+from citygate.assets.health import assess_health
 from citygate.core.contracts import AssetHealth, FloodImpact, InspectionFindings, SupplyTerms, plan_months
+from citygate.core.warehouse import Warehouse
+from tests.assets.fleets import run_to_failure_fleet
 
 MONTHS = plan_months(date(2026, 9, 1))
 JANUARY = 4
@@ -124,3 +127,24 @@ def test_an_overdue_overhaul_stays_under_way_from_the_first_day():
     assert mv.cost_on_truth(decision, plan, healthy).expected_cost_musd > (
         mv.cost_on_truth(decision, mv.commit_plan(decision, healthy), healthy).expected_cost_musd
     )
+
+
+def test_the_linear_view_differs_from_the_run_only_in_remaining_life(tmp_path):
+    """It fits the detector again, which must raise the run's own alerts or the added cost would mix two changes."""
+    history = run_to_failure_fleet(12, life_range=(150, 250))
+    # Turbines still running: cut off at various ages, the oldest close to failure.
+    units = run_to_failure_fleet(6, seed=1, life_range=(150, 250)).groupby("unit_id")
+    current = pd.concat(
+        [unit.iloc[: len(unit) - left] for (_, unit), left in zip(units, (2, 20, 60, 90, 110, 120), strict=True)]
+    ).assign(fleet="current")
+    frame, metrics = assess_health(history, current, seed=7)
+    run_health = AssetHealth(as_of=date(2026, 8, 31), frame=frame, metrics=metrics)
+
+    with Warehouse(tmp_path / "warehouse.duckdb") as warehouse:
+        warehouse.replace("fct_sensor_readings", pd.concat([history, current]).assign(source="synthetic"))
+        linear = mv._linear_health(warehouse, 7, run_health)
+
+    assert run_health.frame["is_alert"].any() and not run_health.frame["is_alert"].all()
+    same = ["asset_id", "anomaly_score", "is_alert"]
+    pd.testing.assert_frame_equal(linear.frame[same], run_health.frame[same])
+    assert not np.allclose(linear.frame["predicted_rul_cycles"], run_health.frame["predicted_rul_cycles"])
