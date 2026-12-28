@@ -21,9 +21,11 @@ from citygate.console import charts, data, theme
 from citygate.core.contracts import EVERY_SITE, NO_SITE
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.break_even import move_words
 from citygate.decision.capacity_bound import BoundSummary
 from citygate.decision.planning import CEILING_SHORT, NO_PLAN_MEETS, TARGET_MET
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
+from citygate.report.fmt import joined
 from citygate.report.sections_flood import storm_is_certain
 from citygate.report.sections_plan import (
     SERVICE_TARGET,
@@ -174,6 +176,18 @@ def _service_target_note(study: pd.DataFrame) -> str:
         ))
         sentence = f"{reason}; {_protection_that_meets_target(study)}."
     return f"{sentence} The caveats of the protection table apply to these costs."
+
+
+def _break_even_note(moves: pd.DataFrame) -> str:
+    """How small a move in one assumption would let one plan meet R2; empty when no move is known."""
+    if moves.empty:
+        return ""
+    # A move of zero means a plan meets R2 on today's inputs, which the service target note says.
+    named = [f"{r.plan_move:.1%} {move_words(r.input, r.direction)}" for r in moves.itertuples() if r.plan_move > 0]
+    if not named:
+        return ""
+    lead = "One plan would meet R2 with" if len(named) == 1 else "One plan would meet R2 with any one of these alone:"
+    return f"{lead} {joined(named, last='or')}; the capacities and limits are assumptions of the twin, not data."
 
 
 class CitygateConsole(App):
@@ -440,7 +454,8 @@ class CitygateConsole(App):
                 for r in view.service_target.itertuples()
             ],
         )
-        self.query_one("#service-target-note", Static).update(_service_target_note(view.service_target))
+        notes = (_service_target_note(view.service_target), _break_even_note(view.break_even))
+        self.query_one("#service-target-note", Static).update("\n".join(note for note in notes if note))
 
     def _show_flood_risk(self, view: data.RunView) -> None:
         fill_table(

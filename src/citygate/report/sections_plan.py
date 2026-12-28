@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from citygate.core.contracts import EVERY_SITE, NO_SITE
+from citygate.decision.break_even import DEMAND_LEVEL, move_words
 from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import (
     MEAN_WEATHER,
@@ -22,6 +23,7 @@ from citygate.decision.planning import (
     UNDECIDED,
     sites_by_value,
 )
+from citygate.decision.sensitivity import SYNTHETIC
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, joined, month_key, month_label, musd, plain, served_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
@@ -322,6 +324,42 @@ def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> s
     )
 
 
+BREAK_EVEN_TABLE = "art_break_even"
+
+
+def _break_even_sentence(plan, scope: Scope, book: ClaimBook) -> str:
+    """How small a move in one assumption would let one plan meet R2; empty when none is known.
+
+    It names the smallest move in a synthetic capacity or limit, and the move in demand.
+    """
+    if plan.break_even.empty:
+        return ""
+    # A move of zero means a plan meets R2 on today's inputs, which the price item states.
+    moves = plan.break_even[plan.break_even["plan_move"] > 0]
+    capacities = moves[moves["source"] == SYNTHETIC].sort_values("plan_move", kind="stable").head(1)
+    named = [_cite_move(scope, book, row) for row in capacities.itertuples()]
+    named += [_cite_move(scope, book, row) for row in moves[moves["input"] == DEMAND_LEVEL].itertuples()]
+    if not named:
+        return ""
+    sentence = f" One plan would meet R2 with {' or '.join(named)}"
+    if capacities.empty:
+        return f"{sentence}."
+    return (
+        f"{sentence}; the capacities are assumptions of the twin, not data, so the verdict turns on how accurate "
+        "they are."
+    )
+
+
+def _cite_move(scope: Scope, book: ClaimBook, row) -> str:
+    words = move_words(row.input, row.direction)
+    cited = book.cite_artifact(
+        scope, f"{row.plan_move:.1%}", value=float(row.plan_move),
+        text=f"A move of one input that lets one plan meet R2: {row.plan_move:.1%} {words}",
+        sql=scope.select("max(plan_move)", BREAK_EVEN_TABLE, f"input = {sql_literal(row.input)}"),
+    )
+    return f"{cited} {words}"
+
+
 def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     """Whether the optimised plan meets R2 and, if not, why and what would fix it."""
     worst = _cite_worst_case(plan, scope, book, OPTIMISED)
@@ -331,7 +369,12 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     requirement = f"R2 (at least {SERVICE_TARGET:.0%} of demand served in every {cases} it was fitted to)"
     if worst.verdict == "Y":
         return f"<li>The plan meets {requirement}: the worst case serves {worst.cited}.</li>"
+    reasons = _why_service_target_is_missed(plan, scope, book, worst, requirement)
+    return f"<li>{reasons}{_break_even_sentence(plan, scope, book)}</li>"
 
+
+def _why_service_target_is_missed(plan, scope: Scope, book: ClaimBook, worst, requirement: str) -> str:
+    """The miss, what stands behind it and whether protecting a site would fix it."""
     missed = f"The plan misses {requirement}: the worst case serves {worst.cited}"
     bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
     if _falls_short_of_its_ceiling(bound, worst.served):
@@ -340,12 +383,12 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         ceiling = _cite_ceiling(bound, scope, book)
         if bound.lowest_served_fraction < SERVICE_TARGET:
             return (
-                f"<li>{missed}. No commitment could serve more than {ceiling} in the worst case, so capacity rules "
-                "out the target there, and the plan falls short even of that ceiling.</li>"
+                f"{missed}. No commitment could serve more than {ceiling} in the worst case, so capacity rules "
+                "out the target there, and the plan falls short even of that ceiling."
             )
         return (
-            f"<li>{missed}. Commitments chosen for each case alone, knowing it, could serve up to {ceiling} in "
-            "the worst case, so capacity alone does not explain the miss.</li>"
+            f"{missed}. Commitments chosen for each case alone, knowing it, could serve up to {ceiling} in "
+            "the worst case, so capacity alone does not explain the miss."
         )
 
     at_ceiling = bound is not None and bound.lowest_served_fraction < SERVICE_TARGET
@@ -354,13 +397,13 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         limit = ""
         if at_ceiling:
             limit = f", and no commitment could serve more than {_cite_ceiling(bound, scope, book)} there"
-        return f"<li>{missed}{limit}.{protection}</li>"
+        return f"{missed}{limit}.{protection}"
     if not at_ceiling:
-        return f"<li>{missed}.</li>"
+        return f"{missed}."
     return (
-        f"<li>{missed}. This is a capacity limit: no commitment could serve more than "
+        f"{missed}. This is a capacity limit: no commitment could serve more than "
         f"{_cite_ceiling(bound, scope, book)} there, and reaching {SERVICE_TARGET:.0%} needs "
-        f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short.</li>"
+        f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short."
     )
 
 
@@ -530,39 +573,126 @@ def _average_winter_item(plan, scope: Scope, book: ClaimBook) -> str:
     )
 
 
-VERDICT_RANK = {"Y": 2, "P": 1, "N": 0}
+# Half a percent of the rule of thumb's cost: a judgement that a smaller gap is too slight to choose a plan on.
+MATERIAL_SAVING_SHARE = 0.005
+# 0.05 points of demand, so that noise from the solver does not count as serving less.
+SERVED_TOLERANCE = 0.0005
 
 
-def _recommendation(arts: BriefArtifacts, ctx: BriefContext, saving: float) -> str:
-    """Which of the two plans the figures favour, and what that choice does not solve."""
-    if saving <= 0:
+@dataclass(frozen=True)
+class ServiceCheck:
+    """Where the optimised plan serves less than the rule of thumb, with the figures cited below the verdict."""
+
+    item: str  # html list item citing every figure the shortfalls restate
+    shortfalls: tuple[str, ...]  # plain clauses, one for each measure on which the optimised plan serves less
+    complete: bool  # False when the run did not store a worst case for both plans
+
+
+def _served_less(optimised: float, rule: float) -> bool:
+    return rule - optimised > SERVED_TOLERANCE
+
+
+def _served_pair(optimised: float, rule: float) -> tuple[str, str]:
+    """Both fractions as printed, with a second decimal when one would hide the gap between them."""
+    shown = service(optimised), service(rule)
+    if shown[0] == shown[1] and _served_less(optimised, rule):
+        return f"{optimised * 100:.2f}%", f"{rule * 100:.2f}%"
+    return shown
+
+
+def _check_service(plan, scope: Scope, book: ClaimBook) -> ServiceCheck:
+    """Compare expected and worst-case service of the two plans, on the held-out years the cost is judged on."""
+    names = (HELD_OUT_NAMES[OPTIMISED], HELD_OUT_NAMES[RULE_OF_THUMB])
+    shortfalls = []
+
+    expected = [float(strategy_row(plan, name)["served_fraction"]) for name in names]
+    shown = _served_pair(*expected)
+    expected_cited = [
+        cite_strategy_figure(
+            book, scope, figure, strategy=name, column="served_fraction", value=value,
+            text=f"Expected served fraction of {name} on held-out weather years: {value:.4f}",
+        )
+        for name, figure, value in zip(names, shown, expected, strict=True)
+    ]
+    if _served_less(*expected):
+        shortfalls.append(f"it is expected to serve {shown[0]} of demand against the rule of thumb's {shown[1]}")
+
+    worst_year = [float(strategy_years(plan, name)["served_fraction"].min()) for name in names]
+    shown = _served_pair(*worst_year)
+    year_cited = [
+        book.cite_artifact(
+            scope, figure, value=value, recomputes=True,
+            text=f"Served fraction of {name} in its worst held-out year, averaged over surge states: {value:.4f}",
+            sql=scope.select("min(served_fraction)", STRATEGY_OUTCOMES_TABLE, _of_strategy(name)),
+        )
+        for name, figure, value in zip(names, shown, worst_year, strict=True)
+    ]
+    if _served_less(*worst_year):
+        shortfalls.append(f"its worst held-out weather year serves {shown[0]} against the rule of thumb's {shown[1]}")
+
+    item = (
+        f"<li>The optimised plan is expected to serve {expected_cited[0]} of demand and the rule of thumb "
+        f"{expected_cited[1]}. In the worst held-out weather year, averaged over surge states, the optimised plan "
+        f"serves {year_cited[0]} and the rule of thumb {year_cited[1]}."
+    )
+
+    # Held-out years keep no figure per storm surge, so the single worst case comes from the fitted years.
+    # A throwaway book first: the card cites these two only when they show a shortfall.
+    fitted = [_cite_worst_case(plan, scope, ClaimBook(), name) for name in (OPTIMISED, RULE_OF_THUMB)]
+    complete = None not in fitted
+    if complete and _served_less(fitted[0].served, fitted[1].served):
+        shown = _served_pair(fitted[0].served, fitted[1].served)
+        shortfalls.append(
+            f"its worst case in the years it was fitted to serves {shown[0]} against the rule of thumb's {shown[1]}"
+        )
+        cited = [_cite_worst_case(plan, scope, book, name).cited for name in (OPTIMISED, RULE_OF_THUMB)]
+        item += (
+            f" In the worst case of the years they were fitted to, the optimised plan serves {cited[0]} and the "
+            f"rule of thumb {cited[1]}."
+        )
+
+    return ServiceCheck(f"{item}</li>", tuple(shortfalls), complete)
+
+
+def _recommendation(
+    arts: BriefArtifacts, ctx: BriefContext, comparison: Comparison, check: ServiceCheck | None,
+) -> str:
+    """Which of the two plans the figures favour, and what that choice does not solve.
+
+    ``check`` is None when the run stored no held-out weather years.
+    """
+    if check is None:
+        return (
+            "The run stored no held-out weather years. In sample the optimised plan cannot cost more than the rule "
+            "of thumb by construction, because the rule's commitments are among its choices, so these figures do "
+            "not test the saving and support no recommendation."
+        )
+    if comparison.saving <= 0:
         return (
             "The optimised plan is not expected to cost less than the rule of thumb on these scenarios, so these "
             "figures give no cost reason to take it."
         )
+    cheaper = f"The optimised plan is expected to cost {musd(comparison.saving)} less"
+    material = comparison.saving >= MATERIAL_SAVING_SHARE * comparison.baseline_cost
+    threshold = f"{MATERIAL_SAVING_SHARE:.1%} of the rule of thumb's cost"
+    if check.shortfalls:
+        too_small = "" if material else f" The saving is also under {threshold}."
+        return (
+            f"{cheaper}, but {'; '.join(check.shortfalls)}, so the choice turns on whether that saving is worth "
+            f"the lower service.{too_small}"
+        )
+    if not check.complete:
+        return f"{cheaper}, but the two worst cases could not be compared, so these figures do not settle the choice."
+    if not material:
+        return f"{cheaper}, which is under {threshold} and too small to choose a plan on."
+
+    sentence = (
+        f"Of the two plans compared, take the optimised plan. It is expected to cost {musd(comparison.saving)} "
+        f"less, which is at least {threshold}. Its expected service, its worst held-out year and its worst fitted "
+        f"case are each no more than {SERVED_TOLERANCE * 100:g} points below the rule of thumb's."
+    )
     # A throwaway book: only the verdicts are wanted here, and the matrix cites them in its own place.
     cells = evaluate_strategies(arts, ctx, ClaimBook())
-    pairs = zip(REQUIREMENTS, cells[OPTIMISED], cells[RULE_OF_THUMB], strict=True)
-    unchecked, worse = [], []
-    for (code, _), optimised, rule in pairs:
-        if "unknown" in (optimised.verdict, rule.verdict):
-            unchecked.append(code)
-        elif VERDICT_RANK[optimised.verdict] < VERDICT_RANK[rule.verdict]:
-            worse.append(code)
-    if worse:
-        return (
-            f"The optimised plan is expected to cost less but does worse than the rule of thumb on {joined(worse)}, "
-            "so the choice turns on that."
-        )
-    if unchecked:
-        return (
-            f"The optimised plan is expected to cost less, but {joined(unchecked)} could not be compared, so these "
-            "figures do not settle the choice."
-        )
-    sentence = (
-        "Of the two plans compared, take the optimised plan. It is expected to cost less, and its verdict is no "
-        "worse than the rule of thumb's on any requirement."
-    )
     missed = [code for (code, _), cell in zip(REQUIREMENTS, cells[OPTIMISED], strict=True) if cell.verdict != "Y"]
     if missed:
         noun = "requirement" if len(missed) == 1 else "requirements"
@@ -579,7 +709,8 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
     opening = "On weather years held out from the fit," if held_out else "In sample,"
 
     # The list items are built in page order so claim numbers read top to bottom.
-    items = [f"<li>The optimised plan is expected to serve {cited.served} of demand.</li>"]
+    check = _check_service(plan, scope, book) if held_out else None
+    items = [check.item if check else f"<li>The optimised plan is expected to serve {cited.served} of demand.</li>"]
     items.append(f"<li>{_peaking_sentence(plan, scope, book)}</li>")
     items.append(_service_target_item(plan, scope, book))
     items.append(_cost_of_target_item(plan, scope, book))
@@ -596,7 +727,7 @@ def bottom_line(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str
 
     return f"""<h2 id="bottom-line">Bottom line</h2>
 <div class="card">
-{analysis(_recommendation(arts, ctx, main.saving))}
+{analysis(_recommendation(arts, ctx, main, check))}
 <p><strong>{opening} the optimised plan is expected to cost {cited.optimised}, {cited.saving_with_percent}
 {_direction(main)} than the rule of thumb at {cited.rule}.</strong></p>
 <ul>

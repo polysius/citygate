@@ -26,6 +26,8 @@ The optimised plan is also re-solved with each flooded site protected (see value
 again so that every case meets the service target (see value_service_target), and set
 beside a plan made for the mean weather and beside plans that know each weather year in advance (see
 value_weather_information).
+When it misses the service target, the smallest moves in capacity or demand that would let one plan meet it are
+searched for (see break_even.py).
 """
 
 from dataclasses import dataclass, replace
@@ -45,27 +47,30 @@ from citygate.core.contracts import (
     SupplyPlan,
     SupplyTerms,
 )
+from citygate.decision.assumptions import (
+    SERVICE_TARGET,
+    assumptions_from_terms,
+    find_plan_meeting_target,
+    lowest_served_fraction,
+)
+from citygate.decision.break_even import break_even_table
 from citygate.decision.capacity_bound import (
     AT_BOUND_TOLERANCE,
     capacity_bound,
     lowest_ceiling_served_fraction,
 )
-from citygate.decision.maintenance import OverhaulJob, maintenance_schedule, overhaul_jobs
+from citygate.decision.maintenance import OverhaulJob, maintenance_schedule
 from citygate.decision.optimisation import (
     Commitments,
     Outcome,
-    ServiceFloorError,
     SolvedPlan,
     SolveStoppedError,
     SupplyAssumptions,
-    SurgeSupply,
     perfect_hindsight_outcome,
     rule_of_thumb_commitments,
     solve_supply_plan,
 )
-
-# R2: the share of demand to serve in every weather year the plan is fitted to, under every storm surge.
-SERVICE_TARGET = 0.98
+from citygate.decision.sensitivity import PlanInputs
 
 # What value_service_target found for one capacity.
 TARGET_MET = "met"
@@ -90,11 +95,6 @@ HOLDOUT_FOLDS = 10
 # Nominations closer than this are solver noise, not a commitment that flood risk moved.
 FLOOD_MOVE_TOLERANCE_MMCF = 0.5
 
-# The filing states fees, the peaking price multiple, the standby fee, the penalty and the resale
-# fraction. It does not state these operating limits, so they keep forecast-to-decision's defaults.
-_OPERATING_LIMITS = SupplyAssumptions(0.0, 0.0, 0.0)
-
-
 def citygate_prices_for_plan(gas_monthly: pd.DataFrame, months: tuple[date, ...]) -> np.ndarray:
     """The citygate price ($/Mcf) for each plan month.
 
@@ -117,41 +117,6 @@ def citygate_prices_for_plan(gas_monthly: pd.DataFrame, months: tuple[date, ...]
 def adjusted_demand(scenarios: ScenarioSet, adjustment: DemandAdjustment) -> np.ndarray:
     """Scenario demand (scenarios x 12) less the efficiency programs' residential reduction, never below zero."""
     return np.maximum(scenarios.total_mmcf - adjustment.residential_reduction_mmcf, 0.0)
-
-
-def assumptions_from_terms(terms: SupplyTerms, capacity: Capacity) -> SupplyAssumptions:
-    """The filed contract sizes, the share of them available each month, and the filed prices and fees."""
-    surge_states = tuple(
-        SurgeSupply(
-            state.surge_m,
-            state.probability,
-            pipeline_capacity=terms["pipeline_capacity_mmcf"] * state.capacity.pipeline,
-            storage_capacity=terms["storage_capacity_mmcf"] * state.capacity.storage,
-            peaking_capacity=terms["peaking_capacity_mmcf"] * state.capacity.peaking,
-        )
-        for state in capacity.surge_states
-    )
-    surge_known_month = capacity.months.index(capacity.risk_month) if capacity.surge_states else None
-    return SupplyAssumptions(
-        surge_states=surge_states,
-        surge_known_month=surge_known_month,
-        maintenance=overhaul_jobs(capacity, terms["pipeline_capacity_mmcf"]),
-        pipeline_capacity=terms["pipeline_capacity_mmcf"] * capacity.pipeline,
-        storage_capacity=terms["storage_capacity_mmcf"] * capacity.storage,
-        peaking_capacity=terms["peaking_capacity_mmcf"] * capacity.peaking,
-        contracted_pipeline_capacity=terms["pipeline_capacity_mmcf"],
-        contracted_storage_capacity=terms["storage_capacity_mmcf"],
-        pipeline_min_take_fraction=terms["pipeline_min_take_fraction"],
-        storage_start_fraction=_OPERATING_LIMITS.storage_start_fraction,
-        storage_injection_limit_fraction=_OPERATING_LIMITS.storage_injection_limit_fraction,
-        storage_withdrawal_limit_fraction=_OPERATING_LIMITS.storage_withdrawal_limit_fraction,
-        storage_injection_fee=terms["storage_injection_fee_per_mcf"],
-        storage_withdrawal_fee=terms["storage_withdrawal_fee_per_mcf"],
-        peaking_price_multiple=terms["peaking_price_multiple"],
-        peaking_standby_fee_musd=terms["peaking_standby_fee_musd"],
-        unserved_penalty=terms["unserved_penalty_per_mcf"],
-        surplus_resale_fraction=terms["surplus_resale_fraction"],
-    )
 
 
 def rule_of_thumb_for(
@@ -388,14 +353,6 @@ def strategy_outcome_table(weather_years: tuple[int, ...], compared: dict[str, l
     ])
 
 
-def lowest_served_fraction(plan: SolvedPlan) -> float:
-    """The single worst case: the lowest served fraction in any weather year under any surge state.
-
-    Only surge states with a chance are solved (SupplyAssumptions.states), so every case here can happen.
-    """
-    return min(o.served_fraction for _, outcomes in plan.surge_outcomes for o in outcomes)
-
-
 def surge_outcome_table(
     weather_years: tuple[int, ...], demand: np.ndarray, assumptions: SupplyAssumptions, plan: SolvedPlan
 ) -> pd.DataFrame:
@@ -547,7 +504,7 @@ def _plan_meeting_target(
     if ceiling < SERVICE_TARGET - AT_BOUND_TOLERANCE:
         return {"status": CEILING_SHORT, "ceiling_served_fraction": ceiling}
     try:
-        plan = _find_plan_meeting_target(demand, prices, assumptions, time_limit_seconds)
+        plan = find_plan_meeting_target(demand, prices, assumptions, time_limit_seconds)
     except SolveStoppedError:
         return {"status": UNDECIDED, "ceiling_served_fraction": ceiling}
     if plan is None:
@@ -561,33 +518,6 @@ def _plan_meeting_target(
         **_commitment_summary(months, plan.commitments),
         "relative_gap": plan.relative_gap,
     }
-
-
-def _find_plan_meeting_target(
-    demand: np.ndarray, prices: np.ndarray, assumptions: SupplyAssumptions, time_limit_seconds: float | None
-) -> SolvedPlan | None:
-    """A plan whose worst case passes the strict verdict, or None when no attempt finds one.
-
-    The floor with its margin comes first. It rejects a case that can reach the target but not the margin
-    above it, so two more attempts follow. The plan with no floor is the one the optimised and protected
-    figures report, so if it meets the target the study agrees with them. A floor with no margin finds the
-    plans that must pay to reach exactly the target.
-    """
-    attempts = (
-        {"service_floor": SERVICE_TARGET},
-        {},
-        {"service_floor": SERVICE_TARGET, "service_floor_margin": 0.0},
-    )
-    for attempt in attempts:
-        try:
-            plan = solve_supply_plan(
-                demand, prices, assumptions, time_limit_seconds=time_limit_seconds, **attempt
-            )
-        except ServiceFloorError:
-            continue
-        if lowest_served_fraction(plan) >= SERVICE_TARGET:
-            return plan
-    return None
 
 
 def value_weather_information(
@@ -677,8 +607,14 @@ def plan_supply(
     capacity: Capacity,
     gas_monthly: pd.DataFrame,
     time_limit_seconds: float | None = None,
+    search_break_even: bool = False,
 ) -> SupplyPlan:
-    """The expected-cost supply plan and overhaul schedule, compared with the other strategies in and out of sample."""
+    """The expected-cost supply plan and overhaul schedule, compared with the other strategies in and out of sample.
+
+    ``search_break_even`` also searches, when the plan misses the service target, for the smallest moves in
+    capacity or demand that would let one plan meet it. The search re-solves the plan many times, so only
+    the pipeline's plan node asks for it.
+    """
     demand = adjusted_demand(scenarios, adjustment)
     prices = citygate_prices_for_plan(gas_monthly, scenarios.months)
     assumptions = assumptions_from_terms(terms, capacity)
@@ -707,8 +643,20 @@ def plan_supply(
     service_target = value_service_target(
         demand, scenarios.months, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds
     )
+    break_even = pd.DataFrame()
+    if search_break_even and lowest_served_fraction(fitted[OPTIMISED]) < SERVICE_TARGET:
+        inputs = PlanInputs(
+            months=scenarios.months,
+            demand_before_programs=scenarios.total_mmcf,
+            program_reduction=adjustment.residential_reduction_mmcf,
+            prices=prices,
+            terms=terms,
+            capacity=capacity,
+        )
+        break_even = break_even_table(inputs, time_limit_seconds, plan.expected_cost_musd)
     return replace(
         plan,
+        break_even=break_even,
         site_protection=site_protection,
         weather_information=weather_information,
         service_target=service_target,

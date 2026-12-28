@@ -342,3 +342,21 @@ def test_inspect_without_a_library_is_a_404(empty_client):
     Image.new("RGB", (20, 20)).save(buffer, "PNG")
     response = empty_client.post("/inspect/search", files={"file": ("p.png", buffer.getvalue())})
     assert response.status_code == 404
+
+
+def test_plan_lists_how_far_each_assumption_has_to_move_to_meet_the_service_target(client):
+    moves = client.get("/plan").json()["break_even"]
+    assert [row["input"] for row in moves] == ["Demand level", "Pipeline capacity", "Storage capacity"]
+    assert moves[1] == {
+        "input": "Pipeline capacity",
+        "source": "synthetic",
+        "direction": "up",
+        "ceiling_move": 0.003,
+        "plan_move": 0.003,
+        "cost_musd": 20.3,
+        "added_cost_musd": 0.3,
+        "relative_gap": 0.0,
+        "status": "found",
+    }
+    assert moves[2]["plan_move"] is None
+    assert client.get("/plan", params={"run_id": OLD}).json()["break_even"] == []

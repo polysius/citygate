@@ -160,6 +160,7 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
                 models.ServiceTarget(**_with_listed_commitments(row))
                 for row in records(data.service_target(scope.warehouse, scope.run_id))
             ],
+            break_even=[models.BreakEven(**row) for row in records(data.break_even(scope.warehouse, scope.run_id))],
             weather_information=[
                 models.WeatherInformation(**_with_listed_commitments(row))
                 for row in records(data.weather_information(scope.warehouse, scope.run_id))

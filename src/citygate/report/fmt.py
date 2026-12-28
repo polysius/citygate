@@ -14,11 +14,11 @@ VERDICT_WORDS = {"Y": "Met", "P": "Near miss", "N": "Missed", "unknown": "Unknow
 STACKED_FROM_COLUMNS = 3
 
 
-def joined(words: Sequence[str]) -> str:
+def joined(words: Sequence[str], last: str = "and") -> str:
     """Words listed as a sentence lists them: "a", "a and b", "a, b and c"."""
     if len(words) < 2:
         return "".join(words)
-    return ", ".join(words[:-1]) + " and " + words[-1]
+    return f"{', '.join(words[:-1])} {last} {words[-1]}"
 
 
 def musd(value: float) -> str:
