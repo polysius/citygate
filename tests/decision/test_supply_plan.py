@@ -24,6 +24,7 @@ from citygate.core.contracts import (
     SurgeCapacity,
     plan_months,
 )
+from citygate.core.memo import cache_by_content
 from citygate.decision.nodes import register
 from citygate.decision.optimisation import Commitments, solve_supply_plan
 from citygate.decision.planning import (
@@ -100,9 +101,14 @@ def plan_with(gas_monthly, *, scenarios=None, adj=None, filed=None, cap=None) ->
 # --- The plan on realistic inputs ----------------------------------------------------------------
 
 
+# Many tests read the plan made from the default inputs, and solving it takes seconds. The cache solves it once
+# and hands every test its own copy. The time-budget test calls ``plan_with`` itself, so it times a real solve.
+_cached_plan_with = cache_by_content(plan_with)
+
+
 @pytest.fixture
 def baseline(gas_monthly) -> SupplyPlan:
-    return plan_with(gas_monthly)
+    return _cached_plan_with(gas_monthly)
 
 
 def test_every_supply_plan_column_is_filled_for_every_month_and_scenario(baseline):
@@ -360,11 +366,9 @@ def test_protecting_the_flooded_site_saves_the_whole_flood_premium_and_lifts_the
     assert "art_site_protection" in plan.tables()
 
 
-def test_a_run_that_weighs_no_surge_states_no_protection(gas_monthly):
-    plan = plan_with(gas_monthly)
-
-    assert plan.site_protection.empty
-    assert "art_site_protection" not in plan.tables()
+def test_a_run_that_weighs_no_surge_states_no_protection(baseline):
+    assert baseline.site_protection.empty
+    assert "art_site_protection" not in baseline.tables()
 
 
 # --- Planning for an average winter, and knowing the winter in advance ------------------------------
