@@ -208,10 +208,7 @@ class ShallowWater:
         fz = np.clip(z - 0.5, 0.0, h - 1)
         i = np.minimum(fx.astype(int), w - 1)
         j = np.minimum(fz.astype(int), h - 2)
-        tx, tz = fx - i, fz - j
-        low = self.flow_u[j, i] * (1 - tx) + self.flow_u[j, i + 1] * tx
-        high = self.flow_u[j + 1, i] * (1 - tx) + self.flow_u[j + 1, i + 1] * tx
-        return low * (1 - tz) + high * tz
+        return _blend_four(self.flow_u, j, i, fx - i, fz - j)
 
     def _sample_v(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:
         w, h = self.settings.width, self.settings.height
@@ -219,10 +216,7 @@ class ShallowWater:
         fz = np.clip(z, 0.0, h)
         i = np.minimum(fx.astype(int), w - 2)
         j = np.minimum(fz.astype(int), h - 1)
-        tx, tz = fx - i, fz - j
-        low = self.flow_v[j, i] * (1 - tx) + self.flow_v[j, i + 1] * tx
-        high = self.flow_v[j + 1, i] * (1 - tx) + self.flow_v[j + 1, i + 1] * tx
-        return low * (1 - tz) + high * tz
+        return _blend_four(self.flow_v, j, i, fx - i, fz - j)
 
     def _advect(self, dt: float) -> None:
         """The speed at a side now is the speed at the place its water came from a step ago.
@@ -230,18 +224,23 @@ class ShallowWater:
         A side that was still stays still, so advection never starts a flow where the slope did not.
         """
         cells_per_metre = 1.0 / self.settings.cell_size
-        rows, cols = np.indices(self.flow_u[:, 1:-1].shape)
-        x, z = cols + 1.0, rows + 0.5  # grid position of each interior x-facing side
-        u = self.flow_u[:, 1:-1]
-        v = self._sample_v(x, z)
-        new_u = np.where(u == 0.0, 0.0, self._sample_u(x - u * dt * cells_per_metre, z - v * dt * cells_per_metre))
 
-        rows, cols = np.indices(self.flow_v[1:-1, :].shape)
+        # Only the moving sides are sampled, because most of the grid is dry ground.
+        old_u = self.flow_u[:, 1:-1]
+        rows, cols = np.nonzero(old_u)
+        x, z = cols + 1.0, rows + 0.5  # grid position of each moving interior x-facing side
+        u, v = old_u[rows, cols], self._sample_v(x, z)
+        new_u = np.zeros_like(old_u)
+        new_u[rows, cols] = self._sample_u(x - u * dt * cells_per_metre, z - v * dt * cells_per_metre)
+
+        old_v = self.flow_v[1:-1, :]
+        rows, cols = np.nonzero(old_v)
         x, z = cols + 0.5, rows + 1.0
-        u = self._sample_u(x, z)
-        v = self.flow_v[1:-1, :]
-        new_v = np.where(v == 0.0, 0.0, self._sample_v(x - u * dt * cells_per_metre, z - v * dt * cells_per_metre))
+        u, v = self._sample_u(x, z), old_v[rows, cols]
+        new_v = np.zeros_like(old_v)
+        new_v[rows, cols] = self._sample_v(x - u * dt * cells_per_metre, z - v * dt * cells_per_metre)
 
+        # Both are written only now, so that each was sampled from the flows as they were.
         self.flow_u[:, 1:-1] = new_u
         self.flow_v[1:-1, :] = new_v
 
@@ -287,3 +286,13 @@ class ShallowWater:
         )
         face_depth = np.maximum(upstream_level - np.maximum(self.bed[first], self.bed[second]), 0.0)
         return face_depth * flow * per_cell
+
+
+def _blend_four(values: np.ndarray, j: np.ndarray, i: np.ndarray, tx: np.ndarray, tz: np.ndarray) -> np.ndarray:
+    """Bilinear blend of ``values`` between rows ``j``, ``j + 1`` and columns ``i``, ``i + 1``."""
+    # Flat indices with ``take`` read the four corners faster than pairs of index arrays.
+    stride = values.shape[1]
+    corner = j * stride + i
+    low = values.take(corner) * (1 - tx) + values.take(corner + 1) * tx
+    high = values.take(corner + stride) * (1 - tx) + values.take(corner + stride + 1) * tx
+    return low * (1 - tz) + high * tz

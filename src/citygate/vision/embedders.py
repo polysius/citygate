@@ -57,6 +57,13 @@ def flat_field(rgb: np.ndarray) -> np.ndarray:
     return rgb / (gain / gain.mean())[..., None]
 
 
+def _colour_counts(pixels: np.ndarray, bins: tuple[int, int, int]) -> np.ndarray:
+    """Count 8-bit three-channel pixels, shape (n, 3), in equal bins per channel; flattened."""
+    first, second, third = (pixels[:, channel].astype(np.int64) * count // 256 for channel, count in enumerate(bins))
+    cell = (first * bins[1] + second) * bins[2] + third
+    return np.bincount(cell, minlength=bins[0] * bins[1] * bins[2])
+
+
 def deviation_colour_histogram(flat: np.ndarray) -> np.ndarray:
     """HSV histogram of the pixels that differ from the surface colour, plus the share that does not.
 
@@ -65,46 +72,52 @@ def deviation_colour_histogram(flat: np.ndarray) -> np.ndarray:
     """
     surface = np.median(flat.reshape(-1, 3), axis=0)
     deviating = np.linalg.norm(flat - surface, axis=2) > DEVIATION_THRESHOLD
-    counts = np.zeros((HUE_BINS, SATURATION_BINS, VALUE_BINS))
+    bins = (HUE_BINS, SATURATION_BINS, VALUE_BINS)
+    counts = np.zeros(HUE_BINS * SATURATION_BINS * VALUE_BINS)
     if deviating.any():
         photo = Image.fromarray(np.clip(flat, 0, 255).astype(np.uint8)).convert("HSV")
-        counts, _ = np.histogramdd(
-            np.asarray(photo, dtype=np.float64)[deviating],
-            bins=(HUE_BINS, SATURATION_BINS, VALUE_BINS), range=((0, 256),) * 3,
-        )
-    return np.append(counts.ravel() / deviating.size, 1 - deviating.mean())
+        counts = _colour_counts(np.asarray(photo)[deviating], bins)
+    return np.append(counts / deviating.size, 1 - deviating.mean())
 
 
-def gradient_orientation_histogram(gray: np.ndarray) -> np.ndarray:
+def smoothed_gradients(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(gy, gx)`` of a lightly blurred photo: what both gradient histograms read."""
+    gy, gx = np.gradient(gaussian_filter(gray, 0.8))
+    return gy, gx
+
+
+def _joint_counts(row_bin: np.ndarray, column_bin: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """How many pixels fall in each (row bin, column bin) pair, flattened row by row."""
+    rows, columns = shape
+    return np.bincount((row_bin * columns + column_bin).ravel(), minlength=rows * columns)
+
+
+def gradient_orientation_histogram(gy: np.ndarray, gx: np.ndarray) -> np.ndarray:
     """HOG-like: counts of gradient direction by gradient strength, over the whole photo.
 
     Brushed grain, thin cracks, round pits and blotch edges leave different mixes of direction
     and strength. The histogram is global because a defect can sit anywhere in the photo.
     """
-    gy, gx = np.gradient(gaussian_filter(gray, 0.8))
     strength_bin = np.digitize(np.hypot(gx, gy), GRADIENT_STRENGTH_EDGES)
     orientation = np.mod(np.arctan2(gy, gx), np.pi)  # a line and its reverse look the same
     orientation_bin = np.minimum((orientation / np.pi * ORIENTATION_BINS).astype(int), ORIENTATION_BINS - 1)
-    counts = np.zeros((len(GRADIENT_STRENGTH_EDGES) + 1, ORIENTATION_BINS))
-    np.add.at(counts, (strength_bin.ravel(), orientation_bin.ravel()), 1)
-    return counts.ravel() / gray.size
+    counts = _joint_counts(strength_bin, orientation_bin, (len(GRADIENT_STRENGTH_EDGES) + 1, ORIENTATION_BINS))
+    return counts / gx.size
 
 
-def line_coherence_histogram(gray: np.ndarray) -> np.ndarray:
+def line_coherence_histogram(gy: np.ndarray, gx: np.ndarray) -> np.ndarray:
     """Counts of how consistently gradients point one way nearby, by local gradient energy.
 
     A thin crack keeps one direction along its length (coherence near 1); round pits and
     plain surface do not. Orientation histograms alone confuse the two.
     """
-    gy, gx = np.gradient(gaussian_filter(gray, 0.8))
     jxx, jyy, jxy = (gaussian_filter(a, COHERENCE_SIGMA) for a in (gx * gx, gy * gy, gx * gy))
     energy = jxx + jyy
     coherence = np.sqrt((jxx - jyy) ** 2 + 4 * jxy**2) / (energy + 1e-9)
     energy_bin = np.digitize(energy, COHERENCE_STRENGTH_EDGES)
     coherence_bin = np.minimum((coherence * COHERENCE_BINS).astype(int), COHERENCE_BINS - 1)
-    counts = np.zeros((len(COHERENCE_STRENGTH_EDGES) + 1, COHERENCE_BINS))
-    np.add.at(counts, (energy_bin.ravel(), coherence_bin.ravel()), 1)
-    return counts.ravel() / gray.size
+    counts = _joint_counts(energy_bin, coherence_bin, (len(COHERENCE_STRENGTH_EDGES) + 1, COHERENCE_BINS))
+    return counts / gx.size
 
 
 def _uniform_pattern_table() -> np.ndarray:
@@ -160,10 +173,11 @@ class HandcraftedEmbedder:
         rgb = preprocess(image, _PLAIN_PIXELS).transpose(1, 2, 0).astype(np.float64) * 255.0
         flat = flat_field(rgb)
         gray = flat.mean(axis=2)
+        gy, gx = smoothed_gradients(gray / 255.0)
         blocks = (
             _unit_block(deviation_colour_histogram(flat)),
-            _unit_block(gradient_orientation_histogram(gray / 255.0)),
-            _unit_block(line_coherence_histogram(gray / 255.0)),
+            _unit_block(gradient_orientation_histogram(gy, gx)),
+            _unit_block(line_coherence_histogram(gy, gx)),
             _unit_block(local_binary_pattern_histogram(gray)),
             THUMBNAIL_WEIGHT * l2_normalize(grayscale_thumbnail(gray)[None, :])[0],
         )
@@ -199,8 +213,7 @@ class ColourHistogramEmbedder:
 
     def _encode(self, image: Image.Image) -> np.ndarray:
         pixels = np.asarray(image.convert("RGB")).reshape(-1, 3)
-        counts, _ = np.histogramdd(pixels, bins=(self.BINS_PER_CHANNEL,) * 3, range=((0, 256),) * 3)
-        return _unit_block(counts.ravel())
+        return _unit_block(_colour_counts(pixels, (self.BINS_PER_CHANNEL,) * 3).astype(np.float64))
 
 
 class ClipEmbedder:
