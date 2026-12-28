@@ -15,6 +15,7 @@
             "The utility buys gas three ways. Pipeline supply is the base load and comes with take-or-pay: it pays for a minimum volume whether or not it takes the gas. Storage lets it buy in cheap months and draw down in winter. Peaking supply, such as liquefied gas from a coastal plant, is costly and held for the coldest spells.",
             "Demand is strongly seasonal, so the plan is mostly a question of winter. Each month needs a nomination: the volume the utility tells the pipeline it will take.",
             "An outage derates a resource, meaning it loses part of its capacity for a month. Take-or-pay is billed on the contracted pipeline capacity, so the bill does not shrink with a derate. In a month when less than the minimum take can be delivered, the utility receives what it can and still pays for the minimum.",
+            "The plan lists each month's nomination beside the flows it expects: gas drawn from storage, gas injected, peaking gas and demand left unserved. The nomination is fixed before the weather is known. The plan adjusts the flows to the weather, so each expected flow is an average over the fitted weather years and storm-surge states. A nomination can exceed demand: the minimum take is paid for whether used or not, and the surplus is stored or resold.",
             "In SQL, month(month) turns a date into its month number, avg() takes an average, GROUP BY gives one row per group, and ORDER BY ... DESC LIMIT 1 returns the largest row. fct_gas_monthly has the columns month, residential_mmcf, commercial_mmcf, residential_price, commercial_price, citygate_price and source."
           ],
           "exercises": [
@@ -147,6 +148,17 @@
               ],
               "type": "sql",
               "gold_sql": "SELECT month, citygate_price FROM fct_gas_monthly WHERE citygate_price IS NOT NULL ORDER BY citygate_price DESC, month LIMIT 1"
+            },
+            {
+              "id": "supply-contracts-q9",
+              "prompt": "In which month does the latest plan expect to draw most from storage?",
+              "explain": "The answer is read from the latest run's plan table.",
+              "concepts": [
+                "storage",
+                "nomination"
+              ],
+              "type": "live",
+              "generator": "peak_storage_draw_month"
             }
           ]
         },
@@ -161,7 +173,8 @@
             "The flood risk premium is the expected cost with flood risk less the expected cost of planning as if no storm could happen. It is the most that removing the risk could save in a plan year, under these assumptions.",
             "A plan can price a risk without changing any decision. On seed 7 the premium is about $0.4M, yet nominations, peaking months and overhaul months stay the same, even when a 3 m surge is certain. Only the coastal plant LNG-A floods, and peaking is still worth contracting with less of it available. That is a finding about the decision, not a failure of the model.",
             "The twin also asks what protecting each flooded site is worth. It solves the plan again with that site unable to flood, and the expected cost this saves is the most a year of protection is worth to the plan, under the assumed surge probabilities. Unserved gas costs the filed penalty only, and repair costs and safety are left out, so on those counts it understates what protection is worth. The plan also sees each weather year's demand in advance, which could bias it either way. On seed 7, protecting LNG-A saves about $0.40M a year and lifts the worst case from 97.96 to 98.82 percent.",
-            "To test whether all these scenarios earn their keep, the twin also plans for an average winter, the weather years' mean demand in each month, and then costs that plan on every year. What the optimised plan saves against it is the value of the stochastic solution. The twin also costs each year as if its weather were known in advance. What that would save against the optimised plan bounds what knowing the weather better is worth, but only within the model: it takes these years and their demand as the possible ones, and the plan already sees each year's demand when it adjusts storage and peaking."
+            "To test whether all these scenarios earn their keep, the twin also plans for an average winter, the weather years' mean demand in each month, and then costs that plan on every year. What the optimised plan saves against it is the value of the stochastic solution. The twin also costs each year as if its weather were known in advance. What that would save against the optimised plan bounds what knowing the weather better is worth, but only within the model: it takes these years and their demand as the possible ones, and the plan already sees each year's demand when it adjusts storage and peaking.",
+            "R2 is the service target: at least 98 percent of demand served in every fitted weather year under every storm surge. When the optimised plan misses it, the break-even table moves one input at a time and records the smallest move found at which one plan meets R2. A small move means the verdict is close: it can flip if that input is off by that much. The twin's contract capacities are assumptions, not data."
           ],
           "exercises": [
             {
@@ -275,6 +288,23 @@
               ],
               "type": "live",
               "generator": "average_winter_cost"
+            },
+            {
+              "id": "supply-scenarios-q15",
+              "prompt": "A run misses R2. Its break-even table shows that one plan would meet it with 0.3 percent more pipeline capacity, or with 0.2 percent less demand, each moved alone, and that no smaller move would do. The twin assumes its capacities. What does this show?",
+              "explain": "The gap is a fraction of a percent, and the capacity it is measured from is an assumption that could be off by more than that. So whether R2 passes rests on how accurate the assumptions are, not on the optimiser: the table says no smaller move would do, so a better search would not close the gap. The table does not say that a larger contract can be had, or that adding capacity is the best remedy.",
+              "concepts": [
+                "capacity-ceiling",
+                "worst-case"
+              ],
+              "type": "choice",
+              "options": [
+                "Buying 0.3 percent more pipeline capacity is the best way to meet R2",
+                "A better optimiser would meet R2 with today's inputs",
+                "Pipeline capacity and demand must both move by those amounts to meet R2",
+                "The verdict turns on a fraction of a percent, so it is only as reliable as the assumed inputs"
+              ],
+              "answer": 3
             }
           ]
         }
@@ -291,6 +321,7 @@
             "A rule of thumb is a plan anyone could write: nominate the forecast demand plus a 5 percent reserve, contract peaking from December to February and do each turbine overhaul on its usual date. The optimised plan is reported beside it, with expected cost and the share of demand served, so the value of the optimiser is a number and not a claim.",
             "Peaking supply is either contracted in a month or it is not, and an overhaul is done in one month or another. These choices are integer decisions, which is why the plan is a mixed-integer program: some variables are continuous volumes and some are whole-number switches.",
             "The optimised plan is fitted to the same weather years it is costed on, so in sample it cannot lose to a fixed plan. The fair test is out of sample: the weather years are dealt into up to 10 folds, each strategy is planned without one fold and costed on it, and every year is held out once.",
+            "The decision brief recommends the optimised plan over the rule of thumb only when four things hold: the saving is measured on held-out weather years, it is at least 0.5 percent of the rule's cost, and neither expected nor worst-case service is more than 0.05 points below the rule's.",
             "The plan also chooses the month of each turbine overhaul inside its allowed window. A third strategy, optimised_fixed_maintenance, optimises everything else but keeps the usual dates. The usual date is one of the choices open to the full optimiser, so in sample the full plan costs no more, and the gap between the two is what moving overhauls is worth. Out of sample that is not guaranteed.",
             "The decision brief holds each strategy to requirements. R2 asks for at least 98 percent service in every weather year the plan was fitted to, under every storm surge. It is judged on the single worst case, not on an average: one bad year under one surge fails it, however good the other cases are. A worst case just under 98 percent is printed with extra decimals, so that rounding does not show a miss as 98 percent. The optimiser minimises expected cost, so nothing forces every case to be served.",
             "Is a failing worst case a poor choice, or could no plan have done better? For each weather year and surge, the twin solves the supply plan's own program again with the surge certain and every price and fee set to zero, so serving gas is the only aim. It may also choose the commitments knowing the year and the surge, which no real plan can, so this capacity ceiling is never too low. A worst case at the lowest ceiling is a capacity limit. One below it is the price of a planning choice.",
@@ -406,19 +437,19 @@
               "generator": "worst_case_cause"
             },
             {
-              "id": "supply-rule-of-thumb-q7",
-              "prompt": "The optimised plan beats the rule of thumb on the weather years it was fitted to. Why is that weak evidence?",
-              "explain": "The comparison is rigged by construction. Costing each strategy on years it did not see is the fair test.",
+              "id": "supply-rule-of-thumb-q14",
+              "prompt": "Why does the decision brief recommend the optimised plan only if its saving shows on held-out weather years?",
+              "explain": "In sample, the optimiser picks the cheapest plan for exactly the years it is costed on, and the rule of thumb's commitments are among its choices. So it cannot cost more there, whether or not it is the better plan for a new winter. A held-out year was not used to make the plan, so there the saving can fail to appear.",
               "concepts": [
                 "out-of-sample",
                 "rule-of-thumb"
               ],
               "type": "choice",
               "options": [
-                "The rule of thumb uses other prices there",
-                "The optimiser chose the cheapest plan for exactly those years, so it cannot lose there",
-                "In-sample costs are not measured in dollars",
-                "The rule of thumb serves no demand"
+                "Held-out years are colder, so they test the worst case",
+                "In sample the optimised plan cannot cost more by construction, so a saving there tests nothing",
+                "The rule of thumb cannot be costed on the years the plan was fitted to",
+                "A saving on held-out years guarantees the same saving next winter"
               ],
               "answer": 1
             },

@@ -117,6 +117,31 @@ def peak_nomination_month(warehouse: Warehouse) -> ChoiceExercise | None:
     )
 
 
+@generator("peak_storage_draw_month")
+def peak_storage_draw_month(warehouse: Warehouse) -> ChoiceExercise | None:
+    plan = latest_run_rows(warehouse, "art_supply_plan")
+    # Runs made before the plan stored expected flows lack the column, or hold nulls.
+    if plan is None or "expected_storage_withdrawn_mmcf" not in plan:
+        return None
+    # Rounded as shown, so months that differ only by solver noise count as a tie.
+    draws = plan.assign(drawn=plan["expected_storage_withdrawn_mmcf"].round()).dropna(subset=["drawn"])
+    ranked = draws.sort_values(["drawn", "month"], ascending=[False, True])
+    # A plan that draws nothing has no month to ask about.
+    if not _single_leader(ranked["drawn"]) or ranked.iloc[0]["drawn"] <= 0:
+        return None
+    labels = [_month_label(m) for m in ranked["month"]]
+    top = ranked.iloc[0]
+    return _question(
+        "peak_storage_draw_month",
+        "In the latest supply plan, in which month does it expect to draw most from storage?",
+        labels[0], labels[1:],
+        f"In {labels[0]} the plan expects to draw {top['drawn']:,.0f} MMcf from storage, against a nomination of "
+        f"{top['nomination_mmcf']:,.0f} MMcf that month. The nomination is fixed before the weather is known. The "
+        "draw is an average over the fitted weather years and storm-surge states, so one winter can need more or "
+        "less.",
+    )
+
+
 OUT_OF_SAMPLE_SUFFIX = "_out_of_sample"  # how the supply plan names its held-out scores
 COST_DECIMALS = 1  # of $M, as shown in the explanation
 

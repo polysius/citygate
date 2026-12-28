@@ -144,11 +144,14 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         ),
         "art_break_even": (
             "How close the service target (at least 0.98 of demand in every weather year under every surge) is, "
-            "written only when the optimised plan misses it: one row per input moved alone. direction is 'up' or "
-            "'down'; plan_move is the smallest share of today's value by which the input has to move for one plan to "
-            "meet the target, NULL when none was found; ceiling_move is the move at which each case could be served "
-            "on its own. source is 'real' or 'synthetic' data. cost_musd is the expected cost of that plan, "
-            "added_cost_musd that less the optimised plan's, and status says how the search ended."
+            "written only when the optimised plan misses it: one row per input moved alone. input is 'Pipeline "
+            "capacity', 'Storage capacity', 'Peaking capacity', 'Storage withdrawal limit' or 'Demand level'. "
+            "direction is 'up' for more of that input or 'down' for less; plan_move is the smallest move found, as "
+            "a share of today's value (0.01 is 1 percent), at which one plan meets the target, NULL when none was "
+            "found; ceiling_move is the move at which each case could be served on its own. source is 'real' or "
+            "'synthetic' data. cost_musd is the expected cost of that plan, added_cost_musd that less the optimised "
+            "plan's, relative_gap how far that cost may sit above its optimum, as a share, and status says how the "
+            "search ended."
         ),
         "art_weather_information": (
             "What planning against every weather year is worth, on the years the plan was fitted to: plan is "

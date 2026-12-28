@@ -66,6 +66,8 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
     assert gold("q35") == (("LNG-A", 0.50),)  # not the every-site row; in the older run LNG-B is worth more
     assert gold("q36") == ((2.5,),)  # the latest run's mean-weather plan less its optimised one, not the older run's
     assert gold("q37") == (("ceiling_short", 97.0),)  # the unprotected row; the older run's plan meets the target
+    assert gold("q38") == ((MONTHS[5], 20.0),)  # the latest run's month with unserved gas
+    assert gold("q39") == ((0.3,),)  # the latest run's pipeline row, as a percent
 
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
@@ -87,7 +89,7 @@ def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):
     report = evaluate(Agent(real_gold, llm), real_gold, QUESTIONS, llm.mode)
 
     assert report["summary"]["questions"] == 16
-    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 38)}
+    assert set(report["skipped"]) == {f"q{i}" for i in range(17, 40)}
     assert report["summary"]["execution_accuracy"] == 1.0
 
 

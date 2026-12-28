@@ -266,3 +266,19 @@
     SELECT status, round(100 * ceiling_served_fraction, 2) AS ceiling_served_percent FROM art_service_target
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
       AND asset_id = 'no site'
+
+- id: q38
+  difficulty: medium
+  question: Which month of the plan has the largest expected unserved gas, and how much is it in MMcf?
+  gold_sql: >
+    SELECT month, expected_unserved_mmcf FROM art_supply_plan
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+    ORDER BY expected_unserved_mmcf DESC, month ASC LIMIT 1
+
+- id: q39
+  difficulty: hard
+  question: By what percent, at the smallest, would pipeline capacity have to rise for one plan to meet the service target?
+  gold_sql: >
+    SELECT round(100 * plan_move, 1) AS increase_percent FROM art_break_even
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+      AND input = 'Pipeline capacity'
