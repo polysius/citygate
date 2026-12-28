@@ -87,6 +87,58 @@ async def test_plan_tab_shows_what_protecting_each_flooded_site_is_worth(small_s
 
 
 @pilot_test
+async def test_plan_tab_says_which_protection_meets_the_target_capacity_rules_out(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        ruled_out = "no, contracted capacity rules it out"
+        assert _cells(app, "#service-target") == [
+            ["none", ruled_out, "97.0%", "", "", ""],
+            ["LNG-A", "yes", "98.8%", "19.60", "-0.40", "98.8%"],
+            ["LNG-B", ruled_out, "97.9996%", "", "", ""],
+            ["every site", "yes", "99.0%", "19.00", "-1.00", "99.0%"],
+        ]
+        note = _text(app, "#service-target-note")
+        assert "Today's contracted capacity rules out R2" in note
+        assert (
+            "protecting LNG-A meets it, and that plan is expected to cost $0.40M a year less than the optimised "
+            "plan, not counting the cost of the protection."
+        ) in note
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            "UPDATE art_service_target SET status = 'met', added_cost_musd = 0.3 WHERE asset_id = 'no site'",
+            "can be met within today's contracts with nothing protected, and the cheapest plan that does is expected "
+            "to cost $0.30M a year more than the optimised plan.",
+        ),
+        (
+            "UPDATE art_service_target SET status = 'infeasible' WHERE asset_id IN ('no site', 'LNG-A')",
+            "protecting every flooded site at once meets it",
+        ),
+        ("UPDATE art_service_target SET status = 'ceiling_short'", "no protection studied meets it"),
+        ("DELETE FROM art_service_target WHERE asset_id LIKE 'LNG%'", "there is none to protect"),
+        (
+            "UPDATE art_service_target SET status = 'solver could not tell' WHERE asset_id = 'no site'",
+            "does not show whether R2",
+        ),
+        (
+            "UPDATE art_service_target SET status = 'solver could not tell' WHERE asset_id <> 'no site'",
+            "no protection studied is shown to meet it",
+        ),
+    ],
+)
+@pilot_test
+async def test_plan_tab_words_each_outcome_of_the_service_target(small_settings, change, expected):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute(change)
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert expected in _text(app, "#service-target-note")
+
+
+@pilot_test
 async def test_plan_tab_adds_the_30_year_figures_only_for_a_run_on_another_window(small_settings):
     app = CitygateConsole(small_settings)
     async with app.run_test(size=SIZE):
@@ -148,6 +200,8 @@ async def test_a_run_from_before_these_findings_shows_them_as_missing(small_sett
         assert _cells(app, "#month-ahead") == []
         assert _cells(app, "#site-protection") == []
         assert "did not value site protection" in _text(app, "#protection-note")
+        assert _cells(app, "#service-target") == []
+        assert "did not price the service target" in _text(app, "#service-target-note")
 
 
 @pilot_test

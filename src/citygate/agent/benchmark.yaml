@@ -258,3 +258,11 @@
       - max(expected_cost_musd) FILTER (WHERE plan = 'optimised') AS extra_cost_musd
     FROM art_weather_information
     WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+
+- id: q37
+  difficulty: hard
+  question: Can today's contracted capacity meet the service target with no site protected, and what percent of demand could it serve at most in the worst case?
+  gold_sql: >
+    SELECT status, round(100 * ceiling_served_fraction, 2) AS ceiling_served_percent FROM art_service_target
+    WHERE run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)
+      AND asset_id = 'no site'

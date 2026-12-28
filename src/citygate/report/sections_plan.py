@@ -363,7 +363,7 @@ def _cite_service_target_figure(
     )
 
 
-def _best_site_under_target(service_target: pd.DataFrame) -> pd.Series | None:
+def best_site_under_target(service_target: pd.DataFrame) -> pd.Series | None:
     """The single flooded site whose protected plan meets the target most cheaply, if any does."""
     sites = service_target[
         ~service_target["asset_id"].isin([NO_SITE, EVERY_SITE]) & (service_target["status"] == TARGET_MET)
@@ -408,7 +408,7 @@ def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     if unprotected["status"] != TARGET_MET:
         # The R2 item already says that capacity rules the target out and which protection would meet it.
         return ""
-    site = _best_site_under_target(plan.service_target)
+    site = best_site_under_target(plan.service_target)
     added = float(unprotected["added_cost_musd"])
     added_cited = _cite_service_target_figure(
         scope, book, "added_cost_musd", NO_SITE, added,

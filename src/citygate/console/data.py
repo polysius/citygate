@@ -16,7 +16,7 @@ from typing import Any
 import pandas as pd
 
 from citygate.ask import latest_run_id
-from citygate.core.contracts import EVERY_SITE, SupplyPlan
+from citygate.core.contracts import EVERY_SITE, NO_SITE, SupplyPlan
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary, summarise_capacity_bound
 from citygate.decision.planning import OPTIMISED, sites_by_value
@@ -38,6 +38,8 @@ STRATEGY_COLUMNS = [
 PROTECTION_SQL = """
 SELECT asset_id, resource, protected_cost_musd, value_musd, lowest_served_fraction
 FROM art_site_protection WHERE run_id = ?"""
+
+SERVICE_TARGET_SQL = "SELECT * FROM art_service_target WHERE run_id = ?"
 
 WEATHER_INFORMATION_SQL = "SELECT * FROM art_weather_information WHERE run_id = ?"
 
@@ -220,6 +222,21 @@ def site_protection(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     if found.empty:
         return found
     return pd.concat([sites_by_value(found), found[found["asset_id"] == EVERY_SITE]], ignore_index=True)
+
+
+def service_target(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """What meeting the service target costs: nothing protected, then each site, cheapest first, then every site.
+
+    Empty for a run that did not price the target. Columns beyond the known ones are kept.
+    """
+    found = _read(warehouse, "art_service_target", SERVICE_TARGET_SQL, run_id)
+    if found.empty:
+        return found
+    place = found["asset_id"].map({NO_SITE: 0, EVERY_SITE: 2}).fillna(1)
+    ordered = found.assign(place=place).sort_values(["place", "expected_cost_musd", "asset_id"])
+    known = list(SupplyPlan.SERVICE_TARGET_COLUMNS)
+    extra = [column for column in found.columns if column not in (*known, "run_id", "artifact_id")]
+    return ordered.reindex(columns=known + extra).reset_index(drop=True)
 
 
 def weather_information(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -425,6 +442,7 @@ class RunView:
     surge_states: pd.DataFrame
     capacity_ceiling: BoundSummary | None
     site_protection: pd.DataFrame
+    service_target: pd.DataFrame
     weather_information: pd.DataFrame
     weather_year_count: int  # the years the scenarios replayed
     requested_weather_year_count: int
@@ -448,6 +466,7 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         surge_states=surge_states(warehouse, run_id),
         capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
         site_protection=site_protection(warehouse, run_id),
+        service_target=service_target(warehouse, run_id),
         weather_information=weather_information(warehouse, run_id),
         weather_year_count=weather_year_count(warehouse, run_id),
         requested_weather_year_count=requested_weather_year_count(warehouse, run_id),

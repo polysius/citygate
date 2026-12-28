@@ -281,9 +281,10 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
             }
         ),
     }
-    if run_id == NEW:  # run-old predates these two tables
+    if run_id == NEW:  # run-old predates these three tables
         tables["art_site_protection"] = _site_protection(keys | {"artifact_id": ids["plan"]})
         tables["art_weather_information"] = _weather_information(keys | {"artifact_id": ids["plan"]})
+        tables["art_service_target"] = _service_target(keys | {"artifact_id": ids["plan"]})
     return tables
 
 
@@ -297,6 +298,25 @@ def _site_protection(keys: dict[str, str]) -> pd.DataFrame:
             "protected_cost_musd": [19.0, 19.9, 19.6],
             "value_musd": [1.0, 0.1, 0.4],
             "lowest_served_fraction": [0.99, 0.979996, 0.9882],
+        }
+    )
+
+
+def _service_target(keys: dict[str, str]) -> pd.DataFrame:
+    """Capacity rules the target out with nothing protected; protecting LNG-A meets it. Stored out of order."""
+    return pd.DataFrame(
+        {
+            **keys,
+            "asset_id": ["every site", "LNG-B", "LNG-A", "no site"],
+            "status": ["met", "ceiling_short", "met", "ceiling_short"],
+            "ceiling_served_fraction": [0.99, 0.979996, 0.9882, 0.97],
+            "expected_cost_musd": [19.0, None, 19.6, None],
+            "added_cost_musd": [-1.0, None, -0.4, None],
+            "protection_value_musd": [None, None, None, None],
+            "lowest_served_fraction": [0.99, None, 0.9882, None],
+            "nominated_mmcf": [1200.0, None, 1250.0, None],
+            "peaking_months": ["", None, "2027-02", None],
+            "overhaul_months": ["CS-B 2027-02", None, "CS-B 2027-02", None],
         }
     )
 

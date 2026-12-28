@@ -294,7 +294,8 @@
             "The plan also chooses the month of each turbine overhaul inside its allowed window. A third strategy, optimised_fixed_maintenance, optimises everything else but keeps the usual dates. The usual date is one of the choices open to the full optimiser, so in sample the full plan costs no more, and the gap between the two is what moving overhauls is worth. Out of sample that is not guaranteed.",
             "The decision brief holds each strategy to requirements. R2 asks for at least 98 percent service in every weather year the plan was fitted to, under every storm surge. It is judged on the single worst case, not on an average: one bad year under one surge fails it, however good the other cases are. A worst case just under 98 percent is printed with extra decimals, so that rounding does not show a miss as 98 percent. The optimiser minimises expected cost, so nothing forces every case to be served.",
             "Is a failing worst case a poor choice, or could no plan have done better? For each weather year and surge, the twin solves the supply plan's own program again with the surge certain and every price and fee set to zero, so serving gas is the only aim. It may also choose the commitments knowing the year and the surge, which no real plan can, so this capacity ceiling is never too low. A worst case at the lowest ceiling is a capacity limit. One below it is the price of a planning choice.",
-            "The ceiling also names the resources at their limit: those of which a little more would serve more gas. That does not show that any one of them alone could close the whole shortfall, because storage, for one, also runs out of gas. On seed 7 the worst case, weather year 2003 under a 2 m or 3 m surge, sits at the ceiling for both the optimised plan and the rule of thumb. Another seed, other data or other code could change that. The ceilings are stored in art_plan_surge_outcomes, in the columns that start with capacity_bound."
+            "The ceiling also names the resources at their limit: those of which a little more would serve more gas. That does not show that any one of them alone could close the whole shortfall, because storage, for one, also runs out of gas. On seed 7 the worst case, weather year 2003 under a 2 m or 3 m surge, sits at the ceiling for both the optimised plan and the rule of thumb. Another seed, other data or other code could change that. The ceilings are stored in art_plan_surge_outcomes, in the columns that start with capacity_bound.",
+            "The twin also asks what meeting R2 would cost. It solves the plan again with 98 percent required in every case, with nothing protected and with each flooded site protected. When a capacity ceiling is below 98 percent, today's contracted capacity rules R2 out and there is no cost to state. That is not the same as a plan choosing to miss it, and it does not mean R2 can never be met: larger contracts can meet it. The results are stored in art_service_target."
           ],
           "exercises": [
             {
@@ -329,6 +330,23 @@
                 "A plan that knew the weather in advance would serve all demand",
                 "No commitment could serve more there, so 98 percent needs more capacity or gas",
                 "The optimiser stopped before finding the best plan"
+              ],
+              "answer": 2
+            },
+            {
+              "id": "supply-rule-of-thumb-q13",
+              "prompt": "With nothing protected, the most any commitment within today's contracts could serve in the worst case is 97.96 percent. What does that show about R2?",
+              "explain": "A ceiling below 98 percent means no choice of commitments within today's contracts passes. It says nothing against more capacity, such as larger contracts.",
+              "concepts": [
+                "capacity-ceiling",
+                "worst-case"
+              ],
+              "type": "choice",
+              "options": [
+                "No plan can meet R2, whatever is contracted or protected",
+                "The plan chose to miss R2 to save money, and a different choice within today's contracts would meet it",
+                "Today's contracted capacity rules R2 out, so meeting it needs more capacity than today's",
+                "R2 passes, because 97.96 percent rounds to 98 percent"
               ],
               "answer": 2
             },
