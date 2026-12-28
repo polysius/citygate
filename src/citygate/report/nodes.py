@@ -7,7 +7,7 @@ from pathlib import Path
 
 from citygate.core.contracts import Brief
 from citygate.graph.model import NodeContext, NodeDescription, NodeKind, NodeRegistry, exec_in, exec_out, pin
-from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.report.inputs import BriefArtifacts, BriefContext, read_previous_run
 from citygate.report.page import render_brief
 
 ARTIFACT_PINS: tuple[tuple[str, str], ...] = (
@@ -37,6 +37,7 @@ def _run(ctx: NodeContext) -> None:
     run = ctx.run
     context = BriefContext(
         run_id=run.run_id, graph_name=run.graph_name, as_of=artifacts.health.as_of, variables=dict(run.variables),
+        previous_run=read_previous_run(run.warehouse, run.run_id, run.graph_name),
     )
     page, claims = render_brief(artifacts, context)
     path = brief_path(run.settings.out_dir, run.run_id)

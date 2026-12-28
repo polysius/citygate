@@ -56,6 +56,18 @@ class Scope:
         return self.rows(f"{expression} AS value", table, *conditions)
 
 
+def run_select(run_id: str, expression: str, table: str, *conditions: str) -> str:
+    """Like ``Scope.select`` for a run known only by its id, such as an earlier one."""
+    where = "\n  AND ".join((f"run_id = {sql_literal(run_id)}", *conditions))
+    return f"SELECT {expression} AS value\nFROM {table}\nWHERE {where}"
+
+
+def change_select(previous_run_id: str, run_id: str, expression: str, table: str, *conditions: str) -> str:
+    """A query for how much a figure moved between two runs: the later run's figure less the earlier one's."""
+    later, earlier = (run_select(r, expression, table, *conditions) for r in (run_id, previous_run_id))
+    return f"SELECT (\n{later}\n) - (\n{earlier}\n) AS value"
+
+
 @dataclass(frozen=True)
 class Claim:
     claim_id: str
