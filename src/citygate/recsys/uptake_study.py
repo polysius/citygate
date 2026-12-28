@@ -97,10 +97,8 @@ def _relative_gap(study: StudySummary) -> float:
     return (study.mean_estimate - study.mean_truth) / study.mean_truth
 
 
-def uptake_check_sentences(
-    study: StudySummary = RECORDED_STUDY, unseen: StudySummary | None = RECORDED_UNSEEN_STUDY,
-) -> str:
-    """The markdown RESULTS.md prints about how far the uptake estimate is from the truth over many worlds."""
+def uptake_check_sentences(study: StudySummary) -> str:
+    """How far the uptake estimate is from the truth over the worlds of ``study``."""
     gap = study.mean_estimate - study.mean_truth
     relative = abs(gap) / study.mean_truth
     side = "below" if gap < 0 else "above"
@@ -115,28 +113,33 @@ def uptake_check_sentences(
             "though they cannot rule out a small lean."
         )
     return (
-        "The holdout gives the extra enrolments per click over every offer customers were shown. The offers "
-        "the program picks are clicked more often than those, so the estimate also lets a click on them lead to "
-        "an enrolment more often, by an amount learned from which clicked offers enrolled.\n\n"
-        f"One world says little, so the comparison was repeated on {study.seeds} simulated worlds by "
-        f"`uv run python -m citygate.recsys.uptake_study 1 {study.seeds}`. That study takes about 20 minutes, so its "
-        "figures are recorded in the code, and `citygate results` prints them without running it again. "
         f"On average the estimate was {study.mean_estimate:.2%} and the simulator's figure {study.mean_truth:.2%}, "
         f"so the estimate was {relative:.1%} {side} it, with a standard error of "
         f"{study.gap_standard_error / study.mean_truth:.1%}. {verdict} In a single world the gap varies much more: "
         f"its standard deviation is {study.gap_spread / study.mean_truth:.0%} of the simulator's figure, and the "
         f"estimate came out low in {study.seeds_below} of the {study.seeds} worlds."
-        f"{_unseen_sentence(unseen)}"
     )
 
 
-def _unseen_sentence(unseen: StudySummary | None) -> str:
+def recorded_uptake_check_markdown() -> str:
+    """The markdown RESULTS.md prints: the recorded study, how to run it and its test on unseen worlds."""
+    seeds = RECORDED_STUDY.seeds
+    return (
+        "The holdout gives the extra enrolments per click over every offer customers were shown. The offers "
+        "the program picks are clicked more often than those, so the estimate also lets a click on them lead to "
+        "an enrolment more often, by an amount learned from which clicked offers enrolled.\n\n"
+        f"One world says little, so the comparison was repeated on {seeds} simulated worlds by "
+        f"`uv run python -m citygate.recsys.uptake_study 1 {seeds}`. That study takes about 20 minutes, so its "
+        "figures are recorded in the code, and `citygate results` prints them without running it again. "
+        f"{uptake_check_sentences(RECORDED_STUDY)} {_unseen_sentence(RECORDED_UNSEEN_STUDY)}"
+    )
+
+
+def _unseen_sentence(unseen: StudySummary) -> str:
     """The estimator was chosen on the first worlds, so the rest are the fair test of it."""
-    if unseen is None:
-        return ""
     gap = _relative_gap(unseen)
     return (
-        f" The estimator was chosen while looking at the first {SEEDS_SEEN_WHEN_CHOOSING} of these worlds; on the "
+        f"The estimator was chosen while looking at the first {SEEDS_SEEN_WHEN_CHOOSING} of these worlds; on the "
         f"other {unseen.seeds} alone it was {abs(gap):.1%} {'below' if gap < 0 else 'above'} the simulator's figure."
     )
 

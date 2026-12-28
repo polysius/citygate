@@ -261,13 +261,20 @@ def plan_with_held_out(
     return plan
 
 
-@pytest.mark.parametrize("optimised", [(0.99, 0.98), (0.9797, 0.9697)])
-def test_a_material_held_out_saving_with_no_less_service_is_recommended(run, brief_context, optimised):
-    text = recommendation_of(run, brief_context, plan_with_held_out(optimised=optimised))
+@pytest.mark.parametrize(
+    ("optimised", "rule", "misses"),
+    [
+        ((0.99, 0.98), (0.98, 0.97), "requirement R2"),
+        # Less service than the rule of thumb, under the threshold, and both miss R1.
+        ((0.9796, 0.9697), (0.9799, 0.9700), "requirements R1 and R2"),
+    ],
+)
+def test_a_material_held_out_saving_with_no_less_service_is_recommended(run, brief_context, optimised, rule, misses):
+    text = recommendation_of(run, brief_context, plan_with_held_out(optimised=optimised, rule=rule))
 
     assert "take the optimised plan" in text
     assert "$5.00M less" in text
-    assert "It still misses requirement" in text
+    assert f"It still misses {misses}, as does the rule of thumb, set out below." in text
 
 
 def test_a_cheaper_plan_that_serves_less_within_the_same_verdicts_is_not_recommended(run, brief_context):
@@ -303,6 +310,46 @@ def test_a_gap_that_one_decimal_would_hide_is_printed_with_two(run, brief_contex
     plan = plan_with_held_out(optimised=(0.99, 0.97256), rule=(0.98, 0.97344))
 
     assert "serves 97.26% against the rule of thumb's 97.34%" in recommendation_of(run, brief_context, plan)
+
+
+def test_a_plan_that_misses_requirements_the_rule_of_thumb_meets_is_not_recommended(run, brief_context):
+    # Every service gap is under the materiality threshold, but each one straddles the target.
+    plan = plan_with_held_out(optimised=(0.9797, 0.9700), rule=(0.9801, 0.9700))
+    stormy_coldest_case(plan, 0.9797, bound=0.99)
+    plan.surge_outcomes["served_fraction"] = plan.surge_outcomes["served_fraction"].clip(lower=0.9797)
+    plan.strategies.loc[plan.strategies["strategy"] == "rule_of_thumb", "lowest_served_fraction"] = 0.9800
+
+    text = recommendation_of(run, brief_context, plan)
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    bullet = reading_text(soup.find(id="bottom-line").find_next("div", class_="card").find("li"))
+
+    assert "take the optimised plan" not in text
+    assert "$5.00M less, but the rule of thumb meets R1 and R2 and the optimised plan does not" in text
+    assert "whether that saving is worth the lower service" in text
+    assert "optimised plan serves 97.97% and the rule of thumb 98.0%" in bullet
+
+
+def test_a_plan_further_from_a_requirement_both_miss_is_not_recommended(run, brief_context):
+    # Optimised misses R1 by more than three points, the rule of thumb by less.
+    plan = plan_with_held_out(optimised=(0.9498, 0.9400), rule=(0.9501, 0.9400))
+
+    text = recommendation_of(run, brief_context, plan)
+
+    assert "take the optimised plan" not in text
+    assert "the rule of thumb comes nearer R1 than the optimised plan" in text
+
+
+def test_the_service_bullet_shows_the_fitted_gap_the_recommendation_reports(run, brief_context):
+    plan = plan_with_held_out()
+    stormy_coldest_case(plan, 0.97256, bound=0.99)
+    plan.strategies.loc[plan.strategies["strategy"] == "rule_of_thumb", "lowest_served_fraction"] = 0.97344
+
+    text = recommendation_of(run, brief_context, plan)
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    bullet = reading_text(soup.find(id="bottom-line").find_next("div", class_="card").find("li"))
+
+    assert "serves 97.26% against the rule of thumb's 97.34%" in text
+    assert "optimised plan serves 97.26% and the rule of thumb 97.34%" in bullet
 
 
 def test_a_saving_under_the_threshold_is_not_recommended(run, brief_context):
@@ -612,6 +659,24 @@ def test_the_bottom_line_says_how_small_a_move_would_let_one_plan_meet_r2(run, b
         "of the twin, not data, so the verdict turns on how accurate they are."
     )
     assert "peaking" not in sentence
+
+
+@pytest.mark.parametrize(
+    ("input_name", "move", "ending"),
+    [
+        ("Pipeline capacity", 0.02, "the capacities are assumptions of the twin, not data, so the verdict turns on "
+         "how accurate they are."),
+        ("Pipeline capacity", 0.021, "the capacities are assumptions of the twin, not data."),
+        ("Storage withdrawal limit", 0.3, "the capacities and limits are assumptions of the twin, not data."),
+    ],
+)
+def test_the_verdict_is_said_to_turn_on_the_assumptions_only_for_a_small_move(
+    run, brief_context, input_name, move, ending,
+):
+    table = make_break_even().iloc[[0]].assign(input=input_name, plan_move=move)
+    plan = dataclasses.replace(plan_missing_r2_below_the_ceiling(), break_even=table)
+
+    assert bottom_line_r2(run, brief_context, plan).endswith(ending)
 
 
 @pytest.mark.parametrize("moves", [[], ["Storage capacity"]])
