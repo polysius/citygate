@@ -185,7 +185,10 @@ SQL: SELECT resource, count(*) FROM dim_asset GROUP BY resource
         "art_supply_plan": (
             "The optimised plan, one row per plan month: pipeline nomination_mmcf, "
             "peaking_active, mean demand, capacities and citygate price. nomination_without_flood_mmcf and "
-            "peaking_active_without_flood are the plan made as if no storm could happen."
+            "peaking_active_without_flood are the plan made as if no storm could happen. "
+            "expected_storage_withdrawn_mmcf, expected_storage_injected_mmcf, expected_peaking_mmcf and "
+            "expected_unserved_mmcf are the month's expected flows, averaged over the fitted weather years and "
+            "storm-surge states."
         ),
         "art_plan_strategy_outcomes": (
             "Cost and service of every supply strategy in each weather year: strategy, weather_year, "

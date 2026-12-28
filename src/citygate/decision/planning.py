@@ -237,6 +237,16 @@ def build_supply_plan(
         "peaking_cap_mmcf": assumptions.monthly(assumptions.peaking_capacity, n_months),
         "storage_cap_mmcf": assumptions.monthly(assumptions.storage_capacity, n_months),
         "citygate_price": prices,
+        # What the plan expects to do once the weather is known: the mean over the fitted weather years of
+        # each year's figure, which is already the probability-weighted mean over the storm surges.
+        "expected_storage_withdrawn_mmcf": np.mean(
+            [o.storage_withdrawn_by_month_mmcf for o in optimised.outcomes], axis=0
+        ),
+        "expected_storage_injected_mmcf": np.mean(
+            [o.storage_injected_by_month_mmcf for o in optimised.outcomes], axis=0
+        ),
+        "expected_peaking_mmcf": np.mean([o.peaking_by_month_mmcf for o in optimised.outcomes], axis=0),
+        "expected_unserved_mmcf": np.mean([o.unserved_by_month_mmcf for o in optimised.outcomes], axis=0),
     })
     flood_free = (without_flood or {}).get(OPTIMISED)
     by_month = by_month.join(flood_free_commitments(n_months, flood_free.commitments if flood_free else None))

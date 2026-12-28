@@ -144,6 +144,11 @@ class PlanMonth(BaseModel):
     pipeline_cap_mmcf: float | None
     peaking_cap_mmcf: float | None
     storage_cap_mmcf: float | None
+    # What the plan expects once the weather is known; None for runs written before it stored these by month.
+    expected_storage_withdrawn_mmcf: float | None = None
+    expected_storage_injected_mmcf: float | None = None
+    expected_peaking_mmcf: float | None = None
+    expected_unserved_mmcf: float | None = None
 
 
 class Overhaul(BaseModel):

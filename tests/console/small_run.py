@@ -100,6 +100,10 @@ def _run_tables(run_id: str, scale: int, settings: Settings) -> dict[str, pd.Dat
                 "peaking_cap_mmcf": [50.0, 50.0, 50.0],
                 "storage_cap_mmcf": [500.0, 500.0, 500.0],
                 "citygate_price": [5.0, 9.0, 6.0],
+                "expected_storage_withdrawn_mmcf": [0.0, 30.0, 10.0],
+                "expected_storage_injected_mmcf": [20.0, 0.0, 0.0],
+                "expected_peaking_mmcf": [0.0, 15.0, 0.0],
+                "expected_unserved_mmcf": [0.0, 2.0, 0.0],
             }
         ),
         "art_maintenance_schedule": pd.DataFrame(

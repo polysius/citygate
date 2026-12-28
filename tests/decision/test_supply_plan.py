@@ -127,6 +127,26 @@ def test_every_supply_plan_column_is_filled_for_every_month_and_scenario(baselin
     }
 
 
+def test_expected_monthly_flows_add_up_to_the_yearly_means_and_match_the_solved_values(gas_monthly):
+    # Half the pipeline, so that the plan draws on storage and peaking and leaves some demand unserved.
+    tight = capacity(pipeline=np.full(12, 0.5))
+    plan = plan_with(gas_monthly, cap=tight)
+
+    for column in ("storage_withdrawn_mmcf", "peaking_mmcf", "unserved_mmcf"):
+        assert plan.outcomes[column].mean() > 0  # the test can fail
+        assert plan.by_month[f"expected_{column}"].sum() == pytest.approx(plan.outcomes[column].mean())
+
+    # Injection is stored by month only.
+    solved = solve_supply_plan(
+        adjusted_demand(scenario_set(), adjustment()),
+        citygate_prices_for_plan(gas_monthly, MONTHS),
+        assumptions_from_terms(terms(), tight),
+    )
+    injected = np.mean([o.storage_injected_by_month_mmcf for o in solved.outcomes], axis=0)
+    assert injected.sum() > 0
+    assert plan.by_month["expected_storage_injected_mmcf"].to_numpy() == pytest.approx(injected, abs=1e-6)
+
+
 def test_nominations_respect_the_filed_pipeline_limits(baseline):
     nominations = baseline.nominations_mmcf
     cap = FILED_SUPPLY_TERMS["pipeline_capacity_mmcf"]

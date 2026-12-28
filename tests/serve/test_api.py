@@ -64,6 +64,8 @@ def test_plan_lists_months_peaking_months_strategies_and_program_reduction(clien
     plan = client.get("/plan").json()
     assert [m["month"] for m in plan["months"]] == ["2027-01-01", "2027-02-01", "2027-03-01"]
     assert plan["peaking_months"] == ["2027-02-01"]
+    assert [m["expected_storage_withdrawn_mmcf"] for m in plan["months"]] == [0.0, 30.0, 10.0]
+    assert plan["months"][1]["expected_unserved_mmcf"] == 2.0
     assert [s["strategy"] for s in plan["strategies"]] == ["optimised", "rule_of_thumb"]
     assert plan["program_reduction_mmcf"] == 12.0  # (1 + 2 + 3) * 2 for the latest run
 

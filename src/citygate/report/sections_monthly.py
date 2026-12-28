@@ -9,7 +9,14 @@ from citygate.report.sections_plan import PEAKING_CONTRACTED
 
 PLAN_TABLE = "art_supply_plan"
 SCHEDULE_TABLE = "art_maintenance_schedule"
-OUTCOMES_TABLE = "art_plan_outcomes"
+
+# The flows the plan expects once the weather is known: the column, its table header and what a claim calls it.
+EXPECTED_FLOWS = (
+    ("expected_storage_withdrawn_mmcf", "From storage (MMcf)", "Expected storage withdrawal"),
+    ("expected_storage_injected_mmcf", "Into storage (MMcf)", "Expected storage injection"),
+    ("expected_peaking_mmcf", "Peaking gas (MMcf)", "Expected peaking gas use"),
+    ("expected_unserved_mmcf", "Unserved (MMcf)", "Expected unserved gas"),
+)
 
 
 def _cite_month_figure(
@@ -28,14 +35,6 @@ def _cite_year_total(
     return book.cite_artifact(
         scope, f"{total:,.0f}", value=total, recomputes=True, text=f"{what} over the plan year, in MMcf: {total:.2f}",
         sql=scope.select(f"sum({column})", PLAN_TABLE),
-    )
-
-
-def _cite_yearly_mean(scope: Scope, book: ClaimBook, column: str, mean: float, what: str) -> str:
-    return book.cite_artifact(
-        scope, f"{mean:,.0f} MMcf", value=mean, recomputes=True,
-        text=f"Expected {what} over the plan year, the mean over the fitted weather years, in MMcf: {mean:.2f}",
-        sql=scope.select(f"avg({column})", OUTCOMES_TABLE),
     )
 
 
@@ -99,21 +98,23 @@ def _month_table(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
     )
 
 
-def _storage_peaking_and_unserved(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
-    """Yearly expectations only: the run stores these by weather year and not by month."""
-    outcomes = arts.plan.outcomes
-    storage, peaking, unserved = (
-        _cite_yearly_mean(scope, book, column, float(outcomes[column].mean()), what)
-        for column, what in (
-            ("storage_withdrawn_mmcf", "storage withdrawal"),
-            ("peaking_mmcf", "peaking gas use"),
-            ("unserved_mmcf", "unserved gas"),
-        )
-    )
-    return (
-        f"<p>Over the year the plan is expected to withdraw {storage} from storage, use {peaking} of peaking gas "
-        f"and leave {unserved} of demand unserved, averaged over the weather years it was fitted to. The run does "
-        "not store these three by month.</p>"
+def _flows_table(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:
+    """Only the totals are cited: citing every month would add 48 claims to the appendix."""
+    by_month = arts.plan.by_month
+    rows = [
+        # round() before formatting, so that solver noise just below zero does not print as "-0".
+        [month_label(month["month"]), *(f"{round(month[column]):,}" for column, _, _ in EXPECTED_FLOWS)]
+        for month in by_month.to_dict("records")
+    ]
+    totals = [
+        _cite_year_total(scope, book, column, float(by_month[column].sum()), what)
+        for column, _, what in EXPECTED_FLOWS
+    ]
+    rows.append(["<strong>Total for the year</strong>", *totals])
+    return table(
+        "Storage, peaking gas and unserved demand the optimised plan expects month by month",
+        ["Month", *(header for _, header, _ in EXPECTED_FLOWS)],
+        rows, numeric=frozenset(range(1, len(EXPECTED_FLOWS) + 1)),
     )
 
 
@@ -121,7 +122,7 @@ def monthly_plan_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBoo
     """Belongs to the section on the two plans, so it opens with a subheading."""
     scope = Scope(ctx.run_id, arts.plan)
     month_table = _month_table(arts, scope, book)
-    yearly = _storage_peaking_and_unserved(arts, scope, book)
+    flows_table = _flows_table(arts, scope, book)
     return f"""<h3 id="monthly-plan">The plan month by month</h3>
 <p>These are the optimised plan's figures. An overhaul is listed in the month it starts.</p>
 {month_table}
@@ -132,4 +133,9 @@ years.</p>
 for whether or not it is used, and gas bought beyond a month's demand is injected into storage or resold.</p>
 <p>Each nomination, demand figure and total is cited. The monthly peaking and overhaul entries are not cited
 one by one.</p>
-{yearly}"""
+<p>The next table is what the plan expects to happen once the weather is known. These are not commitments. Each
+figure is an average over the weather years the plan was fitted to, weighted over any storm surges it weighs.</p>
+{flows_table}
+<p>The totals are cited and the monthly figures are not cited one by one. The plan chooses each month's flows
+knowing the whole weather year. Where two choices cost the same the solver picks one, so a single month's figure
+can be less firm than the total for the year.</p>"""

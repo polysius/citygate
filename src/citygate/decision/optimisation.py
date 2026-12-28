@@ -216,7 +216,11 @@ class Outcome:
     peaking_mmcf: float
     storage_withdrawn_mmcf: float
     surplus_resold_mmcf: float
-    peaking_by_month_mmcf: tuple[float, ...] = ()
+    # One value per plan month; the yearly figures above are their sums.
+    peaking_by_month_mmcf: tuple[float, ...]
+    storage_withdrawn_by_month_mmcf: tuple[float, ...]
+    storage_injected_by_month_mmcf: tuple[float, ...]
+    unserved_by_month_mmcf: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -503,12 +507,15 @@ def _weighted_mean(weighted: list[tuple[float, Outcome]]) -> Outcome:
     if len(weighted) == 1:
         return weighted[0][1]
 
-    def mean(name: str):
-        return float(sum(probability * getattr(outcome, name) for probability, outcome in weighted))
+    def mean(name: str) -> float | tuple[float, ...]:
+        """A yearly figure is one number; a per-month field is a tuple, averaged month by month."""
+        values = [(probability, getattr(outcome, name)) for probability, outcome in weighted]
+        if isinstance(values[0][1], tuple):
+            return tuple(sum(probability * np.array(by_month) for probability, by_month in values).tolist())
+        # Plain floats, so that sum() keeps its compensated summation.
+        return float(sum(probability * value for probability, value in values))
 
-    peaking_by_month = sum(p * np.array(o.peaking_by_month_mmcf) for p, o in weighted)
-    scalars = {f.name: mean(f.name) for f in fields(Outcome) if f.name != "peaking_by_month_mmcf"}
-    return Outcome(**scalars, peaking_by_month_mmcf=tuple(peaking_by_month.tolist()))
+    return Outcome(**{field.name: mean(field.name) for field in fields(Outcome)})
 
 
 def _chosen_overhauls(jobs: tuple[OverhaulJob, ...], picks: list[list]) -> tuple[Overhaul, ...]:
@@ -764,8 +771,12 @@ def _require_feasible_commitments(
         )
 
 
+def _solved_values(variables: list) -> tuple[float, ...]:
+    return tuple(variable.solution_value() for variable in variables)
+
+
 def _read_outcome(variables: _RecourseVariables, total_cost: float, demand: np.ndarray) -> Outcome:
-    unserved = np.array([u.solution_value() for u in variables.unserved])
+    unserved = np.array(_solved_values(variables.unserved))
     total_demand = demand.sum()
     served_fraction = 1.0 if total_demand == 0 else 1 - unserved.sum() / total_demand
     return Outcome(
@@ -776,7 +787,10 @@ def _read_outcome(variables: _RecourseVariables, total_cost: float, demand: np.n
         peaking_mmcf=float(sum(p.solution_value() for p in variables.peaking)),
         storage_withdrawn_mmcf=float(sum(w.solution_value() for w in variables.withdraw)),
         surplus_resold_mmcf=float(sum(s.solution_value() for s in variables.surplus)),
-        peaking_by_month_mmcf=tuple(p.solution_value() for p in variables.peaking),
+        peaking_by_month_mmcf=_solved_values(variables.peaking),
+        storage_withdrawn_by_month_mmcf=_solved_values(variables.withdraw),
+        storage_injected_by_month_mmcf=_solved_values(variables.inject),
+        unserved_by_month_mmcf=_solved_values(variables.unserved),
     )
 
 

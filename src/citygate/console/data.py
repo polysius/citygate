@@ -61,9 +61,14 @@ SURGE_CASE_COLUMNS = [
     "capacity_bound_served_fraction", "capacity_bound_unserved_mmcf", "capacity_bound_limits",
 ]
 
-PLAN_SQL = """
-SELECT month, nomination_mmcf, peaking_active, mean_demand_mmcf, pipeline_cap_mmcf, peaking_cap_mmcf, storage_cap_mmcf
-FROM art_supply_plan WHERE run_id = ? ORDER BY month"""
+# Runs written before the expected monthly flows lack those columns, so the columns are picked after reading.
+PLAN_SQL = "SELECT * FROM art_supply_plan WHERE run_id = ? ORDER BY month"
+PLAN_COLUMNS = [
+    "month", "nomination_mmcf", "peaking_active", "mean_demand_mmcf",
+    "pipeline_cap_mmcf", "peaking_cap_mmcf", "storage_cap_mmcf",
+    "expected_storage_withdrawn_mmcf", "expected_storage_injected_mmcf",
+    "expected_peaking_mmcf", "expected_unserved_mmcf",
+]
 
 CAPACITY_SQL = "SELECT month, pipeline, peaking, storage FROM art_capacity WHERE run_id = ? ORDER BY month"
 
@@ -301,7 +306,8 @@ def weather_year_count(warehouse: Warehouse, run_id: str) -> int:
 
 
 def plan_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
-    return _read(warehouse, "art_supply_plan", PLAN_SQL, run_id)
+    found = _read(warehouse, "art_supply_plan", PLAN_SQL, run_id)
+    return found if found.empty else found.reindex(columns=PLAN_COLUMNS)
 
 
 def capacity_by_month(warehouse: Warehouse, run_id: str) -> pd.DataFrame:

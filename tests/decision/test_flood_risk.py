@@ -66,6 +66,25 @@ def test_the_expected_cost_is_the_probability_weighted_cost_of_each_state():
     assert [state.probability for state, _ in plan.surge_outcomes] == [0.8, 0.2]
 
 
+def test_each_monthly_figure_is_the_probability_weighted_mean_over_the_surge_states():
+    plan = solve_supply_plan(DEMAND, PRICES, surge(0.2, pipeline=0.5, peaking=0.4))
+
+    for name, yearly in (
+        ("storage_withdrawn_by_month_mmcf", "storage_withdrawn_mmcf"),
+        ("storage_injected_by_month_mmcf", None),
+        ("peaking_by_month_mmcf", "peaking_mmcf"),
+        ("unserved_by_month_mmcf", "unserved_mmcf"),
+    ):
+        for year, outcome in enumerate(plan.outcomes):
+            weighted = sum(
+                state.probability * np.array(getattr(outcomes[year], name))
+                for state, outcomes in plan.surge_outcomes
+            )
+            assert getattr(outcome, name) == pytest.approx(weighted)
+            if yearly:
+                assert sum(getattr(outcome, name)) == pytest.approx(getattr(outcome, yearly))
+
+
 def test_a_flooded_pipeline_is_still_paid_for_and_delivers_less():
     assumptions = surge(1.0, pipeline=0.5)
     nominations = np.full(12, 20_000.0)
