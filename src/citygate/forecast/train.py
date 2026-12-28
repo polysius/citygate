@@ -9,7 +9,7 @@ import pandas as pd
 
 from citygate.forecast.backtest import CALIBRATION_DAYS, ModelFactory, calibration_halfwidths, run_backtest
 from citygate.forecast.drift import hdd_drift_psi
-from citygate.forecast.models import GradientBoosting, HddRegression, SeasonalNaive, predict_path
+from citygate.forecast.models import GradientBoosting, HddRegression, SeasonalNaive
 from citygate.forecast.promote import Decision, choose_champion
 from citygate.forecast.series import known_weather
 
@@ -58,7 +58,7 @@ def forecast_with_intervals(
     )
     model = factory().fit(sendout, hdd.reindex(sendout.index))
     outlook = known_weather(hdd[:origin], origin + pd.Timedelta(days=horizon))
-    point = predict_path(model, sendout, outlook, origin, horizon)
+    point = model.predict_path(sendout, outlook, origin, horizon)
     relative = {level: np.array([widths[level][s] for s in steps]) for level in INTERVAL_LEVELS}
     return pd.DataFrame({
         "target_date": [d.date() for d in pd.date_range(origin + pd.Timedelta(days=1), periods=horizon)],

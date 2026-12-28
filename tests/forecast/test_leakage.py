@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from citygate.forecast.backtest import run_backtest
-from citygate.forecast.models import GradientBoosting, predict_path
+from citygate.forecast.models import GradientBoosting
 from citygate.forecast.series import known_weather, sendout_by_sector, total_sendout
 from citygate.forecast.train import MODEL_FACTORIES, forecast_with_intervals
 from citygate.world import sendout as world_sendout
@@ -71,7 +71,7 @@ def test_a_models_forecast_ignores_weather_after_its_origin(rebuild, name, origi
         train = sendout[: origin - pd.Timedelta(days=90)]
         model = MODEL_FACTORIES[name]().fit(train, hdd.reindex(train.index))
         outlook = known_weather(hdd[:origin], origin + pd.Timedelta(days=30))
-        paths.append(predict_path(model, sendout, outlook, origin, 30))
+        paths.append(model.predict_path(sendout, outlook, origin, 30))
     np.testing.assert_allclose(*paths)
 
 

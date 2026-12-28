@@ -31,7 +31,9 @@ class Forecaster(Protocol):
 
     ``fit`` gets the training slice of send-out and the weather over the same days. ``predict_batch``
     gets the full observed series, the weather series and many origins; it reads send-out only through
-    the last month end on or before each origin, and weather only at each target day.
+    the last month end on or before each origin, and weather only at each target day. ``predict_path``
+    is the same forecast for each of the ``horizon`` days after one origin, made in one pass because
+    building the features day by day is slow.
     """
 
     name: str
@@ -42,13 +44,17 @@ class Forecaster(Protocol):
         self, sendout: pd.Series, hdd: pd.Series, origins: pd.DatetimeIndex, step: int
     ) -> np.ndarray: ...
 
+    def predict_path(self, sendout: pd.Series, hdd: pd.Series, origin: pd.Timestamp, horizon: int) -> np.ndarray: ...
 
-def predict_path(
-    model: Forecaster, sendout: pd.Series, hdd: pd.Series, origin: pd.Timestamp, horizon: int
-) -> np.ndarray:
-    """Forecasts for the ``horizon`` days after one origin."""
-    single = pd.DatetimeIndex([origin])
-    return np.array([model.predict_batch(sendout, hdd, single, step)[0] for step in range(1, horizon + 1)])
+
+def _targets(origins: pd.DatetimeIndex, step: int | np.ndarray) -> pd.DatetimeIndex:
+    """The day ``step`` days after each origin. ``step`` is one number for all origins, or one each."""
+    return origins + pd.to_timedelta(step, unit="D")
+
+
+def _path_origins_and_steps(origin: pd.Timestamp, horizon: int) -> tuple[pd.DatetimeIndex, np.ndarray]:
+    """One origin repeated beside steps 1 to ``horizon``, the batch that forecasts a whole path."""
+    return pd.DatetimeIndex([origin] * horizon), np.arange(1, horizon + 1)
 
 
 class SeasonalNaive:
@@ -60,11 +66,14 @@ class SeasonalNaive:
         return self
 
     def predict_batch(self, sendout, hdd, origins, step):
-        targets = origins + pd.Timedelta(days=step)
+        targets = _targets(origins, step)
         days_ahead = (targets - sendout_known_through(origins)).days.to_numpy()
         weeks_back = -(-days_ahead // SEASONAL_PERIOD_DAYS)  # ceil: the latest same weekday already known
         source = targets - pd.to_timedelta(SEASONAL_PERIOD_DAYS * weeks_back, unit="D")
         return sendout.reindex(source).to_numpy(float)
+
+    def predict_path(self, sendout, hdd, origin, horizon):
+        return self.predict_batch(sendout, hdd, *_path_origins_and_steps(origin, horizon))
 
 
 def _recent(index: pd.DatetimeIndex, window_years: int | None) -> np.ndarray:
@@ -146,7 +155,12 @@ class HddRegression:
         return self.design(dates, hdd) @ self._coefficients
 
     def predict_batch(self, sendout, hdd, origins, step):
-        return self.predict_weather(origins + pd.Timedelta(days=step), hdd)
+        return self.predict_weather(_targets(origins, step), hdd)
+
+    def predict_path(self, sendout, hdd, origin, horizon):
+        rows = self.design(_targets(*_path_origins_and_steps(origin, horizon)), hdd)
+        # One product per day. A single matrix-vector product sums in another order and moves the last digits.
+        return (rows[:, None, :] @ self._coefficients)[:, 0]
 
 
 class GradientBoosting:
@@ -174,7 +188,7 @@ class GradientBoosting:
         return features.reset_index(drop=True)
 
     @staticmethod
-    def _history_features(sendout: pd.Series, origins: pd.DatetimeIndex, step: int) -> pd.DataFrame:
+    def _history_features(sendout: pd.Series, origins: pd.DatetimeIndex, step: int | np.ndarray) -> pd.DataFrame:
         trailing = {
             "last": sendout,
             "mean_7": sendout.rolling(7, min_periods=1).mean(),
@@ -182,12 +196,14 @@ class GradientBoosting:
         }
         known = sendout_known_through(origins)
         rows = {name: values.reindex(known).to_numpy(float) for name, values in trailing.items()}
-        targets = origins + pd.Timedelta(days=step)
+        targets = _targets(origins, step)
         rows["days_since_known"] = (targets - known).days.to_numpy(float)
         return pd.DataFrame(rows)
 
-    def _build(self, sendout: pd.Series, hdd: pd.Series, origins: pd.DatetimeIndex, step: int) -> pd.DataFrame:
-        features = self._features(origins + pd.Timedelta(days=step), hdd)
+    def _build(
+        self, sendout: pd.Series, hdd: pd.Series, origins: pd.DatetimeIndex, step: int | np.ndarray
+    ) -> pd.DataFrame:
+        features = self._features(_targets(origins, step), hdd)
         if self.use_history:
             features = pd.concat([features, self._history_features(sendout, origins, step)], axis=1)
         return features
@@ -227,3 +243,6 @@ class GradientBoosting:
 
     def predict_batch(self, sendout, hdd, origins, step):
         return self._model.predict(self._build(sendout, hdd, origins, step))
+
+    def predict_path(self, sendout, hdd, origin, horizon):
+        return self.predict_batch(sendout, hdd, *_path_origins_and_steps(origin, horizon))
