@@ -1,5 +1,4 @@
 import itertools
-import time
 
 import numpy as np
 import pytest
@@ -10,6 +9,7 @@ from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
 from citygate.hazard import nodes, storm
 from citygate.world.fleet import compressor_unit_ids, fleet_frame
+from tests.timing import stopwatch
 
 INLAND_STATIONS = compressor_unit_ids()
 
@@ -128,14 +128,14 @@ def test_without_a_surge_the_storm_month_is_none_and_every_depth_is_zero(run_con
 
 
 def test_a_surge_node_run_floods_lng_a_in_the_chosen_month_within_the_time_budget(run_context):
-    started = time.perf_counter()
-    flood = run_node(flood_description(), run_context, {"surge_m": 3.0, "storm_month_index": 4})["flood"]
-    elapsed = time.perf_counter() - started
+    with stopwatch() as timing:
+        flood = run_node(flood_description(), run_context, {"surge_m": 3.0, "storm_month_index": 4})["flood"]
 
     assert flood.storm_month == plan_year(run_context.warehouse)[4]
     assert flood.storm_month.month == 1  # January, the default
     assert flood.frame.set_index("asset_id").loc["LNG-A", "max_depth_m"] > 1.0
-    assert elapsed < 15, f"the flood node took {elapsed:.1f} s"
+    # The node took 0.6 s of CPU when this budget was set; about 3 times that.
+    assert timing.cpu_seconds < 2, f"the flood node took {timing.cpu_seconds:.1f} s of CPU"
     assert run_context.warehouse.has_table("art_flood_impact")
 
 

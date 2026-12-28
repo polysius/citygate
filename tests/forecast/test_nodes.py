@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,28 +14,31 @@ from citygate.decision.planning import HOLDOUT_FOLDS
 from citygate.forecast.drift import complete_heating_seasons, hdd_drift_psi
 from citygate.forecast.train import build_forecast
 from citygate.graph.testing import run_node
+from tests.timing import stopwatch
 
-TIME_BUDGET_SECONDS = 60
+# Training and the unshifted scenarios took 29 s of CPU together when this budget was set; about 3 times that.
+CPU_BUDGET_SECONDS = 85
 
 
 @pytest.fixture(scope="module")
 def scenario_runs(trained, nodes, lakehouse, real_gold_frames, tmp_path_factory):
-    """forecast.scenarios run with no shift, 5F colder and 5F warmer, and the seconds the unshifted run took."""
+    """forecast.scenarios run with no shift, 5F colder and 5F warmer, and the CPU seconds the unshifted run took."""
     with Warehouse() as warehouse:
         for table, frame in real_gold_frames.items():
             warehouse.replace(table, frame)
         run = RunContext(Settings(data_dir=tmp_path_factory.mktemp("scn")), warehouse, run_id="scn", graph_name="test")
         run.start()
-        runs, seconds = {}, 0.0
+        runs = {}
         for label, shift in (("base", 0.0), ("colder", -5.0), ("warmer", 5.0)):
-            started = time.perf_counter()
-            out = run_node(
-                nodes.find("forecast.scenarios"), run,
-                inputs={"forecast": trained.forecast, "lakehouse": lakehouse, "temperature_shift_f": shift},
-            )
+            with stopwatch() as timing:
+                out = run_node(
+                    nodes.find("forecast.scenarios"), run,
+                    inputs={"forecast": trained.forecast, "lakehouse": lakehouse, "temperature_shift_f": shift},
+                )
             runs[label] = out["scenarios"]
-            seconds = time.perf_counter() - started if label == "base" else seconds
-        runs["months"], runs["seconds"] = plan_year(warehouse), seconds
+            if label == "base":
+                runs["cpu_seconds"] = timing.cpu_seconds
+        runs["months"] = plan_year(warehouse)
         runs["as_of"] = as_of(warehouse)
         return runs
 
@@ -98,9 +99,9 @@ def test_shifting_every_weather_year_5f_colder_raises_plan_year_demand_and_5f_wa
 
 
 def test_train_and_scenarios_run_within_the_time_budget(trained, scenario_runs):
-    total = trained.seconds + scenario_runs["seconds"]
-    print(f"\ntrain {trained.seconds:.1f}s + scenarios {scenario_runs['seconds']:.1f}s = {total:.1f}s")
-    assert total < TIME_BUDGET_SECONDS
+    total = trained.cpu_seconds + scenario_runs["cpu_seconds"]
+    print(f"\nCPU: train {trained.cpu_seconds:.1f}s + scenarios {scenario_runs['cpu_seconds']:.1f}s = {total:.1f}s")
+    assert total < CPU_BUDGET_SECONDS
 
 
 def _run_scenarios(trained, nodes, lakehouse, real_gold_frames, data_dir, **inputs):

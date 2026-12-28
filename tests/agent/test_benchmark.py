@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime
 
 import pytest
@@ -18,6 +17,7 @@ from citygate.agent.guard import validate_select
 from citygate.agent.regression import BASELINE_PATH, baseline_from, check
 from tests.agent.fakes import ScriptedLLM
 from tests.agent.world import MONTHS, add_run
+from tests.timing import stopwatch
 
 QUESTIONS = load_questions()
 LATEST_RUN_FILTER = "run_id = (SELECT run_id FROM runs WHERE status = 'ok' ORDER BY started_at DESC LIMIT 1)"
@@ -70,15 +70,15 @@ def test_gold_answers_are_what_the_questions_ask_for(agent_warehouse):
 
 def test_offline_execution_accuracy_is_one_over_every_benchmark_question(agent_warehouse):
     llm = OfflineLLM(QUESTIONS)
-    started = time.perf_counter()
-    report = evaluate(Agent(agent_warehouse, llm), agent_warehouse, QUESTIONS, llm.mode)
-    elapsed = time.perf_counter() - started
+    with stopwatch() as timing:
+        report = evaluate(Agent(agent_warehouse, llm), agent_warehouse, QUESTIONS, llm.mode)
 
     assert report["skipped"] == []
     assert report["summary"]["questions"] == len(QUESTIONS)
     assert report["summary"]["execution_accuracy"] == 1.0, [r for r in report["per_question"] if not r["correct"]]
     assert report["mode"] == "offline-benchmark"
-    assert elapsed < 10
+    # All the questions took 0.8 s of CPU when this budget was set; about 3 times that.
+    assert timing.cpu_seconds < 2.5
 
 
 def test_offline_accuracy_over_the_real_gold_tables_alone(real_gold):

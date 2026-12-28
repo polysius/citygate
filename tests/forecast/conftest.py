@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 
 import pandas as pd
@@ -16,6 +15,7 @@ from citygate.forecast.nodes import _build_forecast, register
 from citygate.forecast.series import sendout_by_sector, total_sendout, weather_daily
 from citygate.graph.model import NodeRegistry
 from citygate.graph.testing import run_node
+from tests.timing import stopwatch
 
 
 @pytest.fixture(scope="session")
@@ -50,7 +50,7 @@ def lakehouse() -> LakehouseBuild:
 @dataclass(frozen=True)
 class TrainedForecast:
     forecast: Forecast
-    seconds: float
+    cpu_seconds: float
 
 
 @pytest.fixture(scope="session")
@@ -63,6 +63,6 @@ def trained(real_gold_frames, nodes, lakehouse, tmp_path_factory) -> TrainedFore
         run = RunContext(settings, warehouse, run_id="train", graph_name="test")
         run.start()
         _build_forecast.cache_clear()  # so the time budget measures a real fit, not an earlier test's result
-        started = time.perf_counter()
-        outputs = run_node(nodes.find("forecast.train"), run, inputs={"lakehouse": lakehouse})
-        return TrainedForecast(outputs["forecast"], time.perf_counter() - started)
+        with stopwatch() as timing:
+            outputs = run_node(nodes.find("forecast.train"), run, inputs={"lakehouse": lakehouse})
+        return TrainedForecast(outputs["forecast"], timing.cpu_seconds)

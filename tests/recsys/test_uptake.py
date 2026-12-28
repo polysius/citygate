@@ -13,6 +13,7 @@ from citygate.recsys.domain import in_holdout
 from citygate.recsys.nodes import register
 from citygate.recsys.synth import true_enrolment_probability
 from tests.recsys.conftest import SEED
+from tests.timing import stopwatch
 
 THERMS_PER_MMCF = 10_370.0
 
@@ -132,11 +133,11 @@ def test_detail_lists_every_plan_month_for_every_category(program):
 
 
 def test_uptake_runs_inside_the_time_budget(program):
-    import time
-
-    started = time.perf_counter()
-    run_uptake(program)
-    assert time.perf_counter() - started < 5
+    with stopwatch() as timing:
+        run_uptake(program)
+    # Uptake took 0.05 s of CPU. 3 times that is small enough for one garbage collection to fail it,
+    # so the budget is 1 s.
+    assert timing.cpu_seconds < 1
 
 
 def test_estimated_uptake_lands_near_what_the_simulator_would_cause(world, full_result):

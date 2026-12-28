@@ -30,6 +30,7 @@ def test_a_runaway_query_is_interrupted_at_the_timeout(agent_warehouse):
     started = time.perf_counter()
     with pytest.raises(QueryError, match="timed out"):
         run_query(agent_warehouse, "SELECT count(*) FROM range(1000000) a, range(1000000) b", timeout_s=0.2)
+    # Wall time, because the timeout under test is in wall time. The run takes 0.2 s, so 5 s leaves room for load.
     assert time.perf_counter() - started < 5
 
 

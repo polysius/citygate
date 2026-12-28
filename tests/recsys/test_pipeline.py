@@ -1,10 +1,9 @@
-import time
-
 import numpy as np
 
 from citygate.recsys.domain import in_holdout
 from citygate.recsys.pipeline import MODEL_ORDER, TWO_STAGE, run_recsys
 from citygate.recsys.synth import make_world
+from tests.timing import stopwatch
 
 
 def test_two_stage_ranker_beats_popularity_on_the_test_window(full_result):
@@ -75,9 +74,10 @@ def test_candidates_hold_most_of_the_new_engagements(full_result):
 
 def test_recommend_runs_inside_the_time_budget(world):
     customers, offers, events = world
-    started = time.perf_counter()
-    run_recsys(customers, offers, events, seed=7)
-    assert time.perf_counter() - started < 60
+    with stopwatch() as timing:
+        run_recsys(customers, offers, events, seed=7)
+    # The run took 14 s of CPU when this budget was set; about 3 times that.
+    assert timing.cpu_seconds < 42
 
 
 def test_changing_the_log_changes_the_recommendations():
