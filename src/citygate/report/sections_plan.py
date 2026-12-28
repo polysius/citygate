@@ -216,8 +216,12 @@ def _peaking_months(plan) -> list[str]:
     return [month_key(m) for m in by_month.loc[active, "month"]]
 
 
+# The SQL condition for a month whose peaking contract is active, shared with the monthly table.
+PEAKING_CONTRACTED = "CAST(peaking_active AS INTEGER) > 0"
+
+
 def _peaking_filter() -> str:
-    return "CAST(peaking_active AS INTEGER) > 0"
+    return PEAKING_CONTRACTED
 
 
 @dataclass(frozen=True)

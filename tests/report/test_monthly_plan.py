@@ -33,7 +33,7 @@ def test_nominations_and_yearly_expectations_are_cited(brief):
     soup, claims = brief
     nominations = claims[claims["text"].str.startswith("Pipeline nomination of the optimised plan in ")]
     assert len(nominations) == len(MONTHS)
-    expected = claims[claims["text"].str.contains("over the plan year, the mean over weather years")]
+    expected = claims[claims["text"].str.contains("over the plan year, the mean over the fitted weather years")]
     assert [float(v) for v in expected["expected_value"]] == pytest.approx([1000.0, 170.0, 4.0])
     note = reading_text(soup.find(id="monthly-plan").find_next("table").find_next("p"))
     assert "before the weather is known" in note

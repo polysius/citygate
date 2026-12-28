@@ -5,12 +5,11 @@ from __future__ import annotations
 from citygate.report.evidence import ClaimBook, Scope, sql_literal
 from citygate.report.fmt import joined, month_key, month_label, table, unbroken
 from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.report.sections_plan import PEAKING_CONTRACTED
 
 PLAN_TABLE = "art_supply_plan"
 SCHEDULE_TABLE = "art_maintenance_schedule"
 OUTCOMES_TABLE = "art_plan_outcomes"
-
-PEAKING_CONTRACTED = "CAST(peaking_active AS INTEGER) > 0"
 
 
 def _cite_month_figure(
@@ -35,7 +34,7 @@ def _cite_year_total(
 def _cite_yearly_mean(scope: Scope, book: ClaimBook, column: str, mean: float, what: str) -> str:
     return book.cite_artifact(
         scope, f"{mean:,.0f} MMcf", value=mean, recomputes=True,
-        text=f"Expected {what} over the plan year, the mean over weather years, in MMcf: {mean:.2f}",
+        text=f"Expected {what} over the plan year, the mean over the fitted weather years, in MMcf: {mean:.2f}",
         sql=scope.select(f"avg({column})", OUTCOMES_TABLE),
     )
 
@@ -113,7 +112,8 @@ def _storage_peaking_and_unserved(arts: BriefArtifacts, scope: Scope, book: Clai
     )
     return (
         f"<p>Over the year the plan is expected to withdraw {storage} from storage, use {peaking} of peaking gas "
-        f"and leave {unserved} of demand unserved. The run does not store these three by month.</p>"
+        f"and leave {unserved} of demand unserved, averaged over the weather years it was fitted to. The run does "
+        "not store these three by month.</p>"
     )
 
 
@@ -128,6 +128,8 @@ def monthly_plan_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBoo
 <p>A planner would order each month's pipeline gas, contract peaking and book the overhauls from this table,
 and those are commitments made before the weather is known, while the expected figures average over the weather
 years.</p>
+<p>A month's nomination can exceed its expected demand. The pipeline contract has a minimum take that is paid
+for whether or not it is used, and gas bought beyond a month's demand is injected into storage or resold.</p>
 <p>Each nomination, demand figure and total is cited. The monthly peaking and overhaul entries are not cited
 one by one.</p>
 {yearly}"""
