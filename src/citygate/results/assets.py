@@ -151,7 +151,8 @@ def turbine_value_section(tables: Tables) -> str:
         "pipeline can carry is paid for and not received. A chosen overhaul month stays, starting on its first day "
         "or on the usual date if the plan kept that, and a unit that reaches its true end of life first is out "
         f"from then until the overhaul ends. A unit with no overhaul committed is out for {OVERHAUL_DAYS} days "
-        "from its true end of life, so a missed failure carries no extra cost for coming unplanned.",
+        "from its true end of life. A missed failure has no penalty of its own: it costs what losing those days "
+        "costs, including gas already nominated that the pipeline can no longer carry.",
     ])
 
 

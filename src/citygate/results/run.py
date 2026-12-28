@@ -12,6 +12,7 @@ import pandas as pd
 from citygate.agent.benchmark import load_questions
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
+from citygate.decision.break_even import break_even_table
 from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
 from citygate.decision.plan_backtest import CurrentSystem, plan_backtest
 from citygate.decision.sensitivity import sensitivity_table
@@ -74,14 +75,14 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
     with Warehouse(settings.warehouse_path, read_only=True) as warehouse:
         baseline = read_run(warehouse, baseline_id)
         what_ifs = [(label, read_run(warehouse, run_id)) for label, run_id in what_if_ids]
+        plan_inputs = plan_inputs_of(warehouse, baseline_id)
         baseline = {
             **baseline,
             "eval_uptake_truth": _uptake_truth(baseline, settings.seed),
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
             "eval_model_value": value_models(warehouse, baseline_id, settings),
-            "eval_sensitivity": sensitivity_table(
-                plan_inputs_of(warehouse, baseline_id), time_limit_seconds=PLAN_TIME_LIMIT_SECONDS
-            ),
+            "eval_sensitivity": sensitivity_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
+            "eval_break_even": break_even_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
             "eval_plan_backtest": _plan_backtest(warehouse, baseline, baseline_id),
         }
     text = render_results(baseline, what_ifs, benchmark_questions=len(load_questions()))

@@ -9,7 +9,7 @@ import pytest
 
 from citygate.core.contracts import Capacity, SupplyTerms, SurgeCapacity, plan_months
 from citygate.decision import break_even
-from citygate.decision.break_even import DIRECTIONS, break_even_section, break_even_table
+from citygate.decision.break_even import DIRECTIONS, break_even_table
 from citygate.decision.capacity_bound import lowest_ceiling_served_fraction
 from citygate.decision.optimisation import ServiceFloorError, solve_supply_plan
 from citygate.decision.sensitivity import INPUTS, PlanInputs
@@ -143,34 +143,3 @@ def test_the_ceiling_never_falls_as_an_input_moves_toward_the_target():
         assert np.diff(ceilings).min() >= -1e-9, name
         assert ceilings[-1] > ceilings[0], name
 
-
-def _table_of(*rows):
-    return pd.DataFrame(rows, columns=list(break_even.COLUMNS))
-
-
-def test_the_section_leads_with_the_smallest_move_and_says_the_capacities_are_assumed():
-    table = _table_of(
-        ("Peaking capacity", "synthetic", "up", 0.066, 0.066, 99.0, -1.0, 0.0, break_even.FOUND),
-        (PIPELINE, "synthetic", "up", 0.003, 0.004, 101.25, 1.25, 0.0, break_even.FOUND),
-        ("Storage capacity", "synthetic", "up", np.nan, np.nan, np.nan, np.nan, np.nan, break_even.BEYOND_LARGEST),
-    )
-
-    section = break_even_section(table, baseline_cost_musd=100.0)
-
-    heading, paragraph, markdown = section.split("\n\n")
-    assert heading == "#### How far today's assumptions are from R2"
-    assert "is 0.4% more pipeline capacity. That plan costs $101.2M, $1.2M above the $100.0M" in paragraph
-    assert "assumptions, not data" in paragraph
-    assert "without knowing the year" in paragraph
-    lines = markdown.splitlines()
-    assert lines[2] == "| Pipeline capacity | synthetic | +0.3% | +0.4% | 101.2 | +$1.2M | found |"
-    assert lines[3].startswith("| Peaking capacity |")
-    assert lines[4] == "| Storage capacity | synthetic |  |  |  |  | beyond 50% |"
-
-
-def test_the_section_says_so_when_no_move_gave_a_plan():
-    table = _table_of(
-        ("Demand level", "real", "down", np.nan, np.nan, np.nan, np.nan, np.nan, break_even.BEYOND_LARGEST)
-    )
-
-    assert "No single move searched, up to 50%, gave a plan" in break_even_section(table, baseline_cost_musd=100.0)

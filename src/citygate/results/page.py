@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from citygate.core.settings import DEFAULT_SEED
+from citygate.decision.planning import OPTIMISED
 from citygate.forecast.promote import MIN_INTERVAL_COVERAGE, MIN_RELATIVE_IMPROVEMENT
 from citygate.recsys.domain import HOLDOUT_ONE_IN
 from citygate.results.assets import (
@@ -16,6 +17,7 @@ from citygate.results.assets import (
     maintenance_section,
     turbine_value_section,
 )
+from citygate.results.break_even import break_even_section
 from citygate.results.flood import flood_section
 from citygate.results.fmt import month_name
 from citygate.results.forecast import forecast_summary, forecast_table
@@ -27,7 +29,7 @@ from citygate.results.programs import (
     recsys_table,
     uptake_error_sentence,
 )
-from citygate.results.readings import Tables, scenario_totals, setting_label
+from citygate.results.readings import Tables, scenario_totals, setting_label, strategy_cost
 from citygate.results.revenue import variance_sentence
 from citygate.results.sensitivity import sensitivity_section
 from citygate.results.weather import scenario_bias_sentence, weather_window_section
@@ -35,7 +37,7 @@ from citygate.results.what_ifs import what_if_table
 
 TEMPLATE = """# Results
 
-<!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results.py. -->
+<!-- Written by `uv run citygate results`. Do not edit by hand: change src/citygate/results/. -->
 
 `uv run citygate results` wrote every number here from one run of the decision cycle on seed {seed} and five
 what-if runs, each read back from the warehouse that run wrote. Each section says whether its numbers rest on
@@ -75,6 +77,8 @@ Real demand, weather and prices, with synthetic contract terms, operating limits
 savings and surge probabilities.
 
 {sensitivity}
+
+{break_even}
 
 ## Maintenance schedule
 
@@ -193,6 +197,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         peaking_sentence=peaking_sentence(plan),
         weather_information=weather_information_section(baseline),
         sensitivity=sensitivity_section(baseline),
+        break_even=break_even_section(baseline["eval_break_even"], strategy_cost(baseline, OPTIMISED)),
         maintenance=maintenance_section(baseline),
         flood=flood_section(baseline),
         what_if_table=what_if_table(baseline, what_ifs),
