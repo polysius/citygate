@@ -4,6 +4,8 @@ import pandas as pd
 from citygate.recsys.als import AlsConfig, apply_matrix, fit_als, regularised_gram
 from citygate.recsys.baselines import ItemItemCf, Popularity
 from citygate.recsys.candidates import generate_candidates
+from citygate.recsys.domain import heating_fit
+from citygate.recsys.features import pair_features
 from citygate.recsys.registry import RetrieverConfig, fit_retrievers
 from citygate.recsys.retrieval import EmbeddingRetriever, tie_break_key, top_k_unseen
 from citygate.recsys.table import MS_PER_DAY, binary_user_item
@@ -92,3 +94,24 @@ def test_a_customer_with_no_history_is_only_offered_what_others_engaged_with():
     retrievers = fit_retrievers(3, 6, history, RetrieverConfig(), seed=1)
     frame = generate_candidates(retrievers, np.array([2]), np.zeros((3, 6), dtype=bool), per_retriever=4, seed=1)
     assert sorted(frame.items) == [0, 1]
+
+
+def test_pair_heating_fit_matches_each_pairs_own_category_and_heating_system():
+    customers = pd.DataFrame({
+        "heating_system": ["gas_furnace", "gas_boiler", "a_system_no_offer_lists"],
+        "income_tier": ["low", "middle", "high"],
+        "annual_therms": [500.0, 700.0, 900.0],
+    })
+    offers = pd.DataFrame({
+        "category": ["high_efficiency_furnace", "boiler_tuneup"],
+        "annual_therm_savings": [130.0, 45.0],
+        "upfront_cost_usd": [7_000.0, 250.0],
+        "rebate_usd": [1_500.0, 250.0],
+    })
+    users = np.array([2, 0, 1, 1, 0])
+    items = np.array([0, 0, 1, 0, 1])
+    expected = [
+        heating_fit(offers["category"][item], customers["heating_system"][user])
+        for user, item in zip(users, items, strict=True)
+    ]
+    assert pair_features(users, items, customers, offers)["pair_heating_fit"].tolist() == expected

@@ -104,21 +104,28 @@ def item_attributes(offers: pd.DataFrame) -> pd.DataFrame:
     })
 
 
+def _pair_heating_fit(categories: pd.Series, heating_systems: pd.Series) -> np.ndarray:
+    """``heating_fit`` of each (categories[i], heating_systems[i]) pair, read from a small table.
+
+    There are a few dozen distinct combinations and hundreds of thousands of pairs, so calling
+    ``heating_fit`` once per pair would repeat the same work.
+    """
+    category_codes, category_values = pd.factorize(categories, use_na_sentinel=False)
+    heating_codes, heating_values = pd.factorize(heating_systems, use_na_sentinel=False)
+    table = np.array([[heating_fit(category, heating) for heating in heating_values] for category in category_values])
+    return table[category_codes, heating_codes]
+
+
 def pair_features(
     users: np.ndarray, items: np.ndarray, customers: pd.DataFrame, offers: pd.DataFrame
 ) -> pd.DataFrame:
     """How well each offer suits each customer, from their attributes alone."""
-    customer = customers.iloc[users]
-    offer = offers.iloc[items]
-    savings = offer["annual_therm_savings"].to_numpy(float)
-    net_cost = (offer["upfront_cost_usd"] - offer["rebate_usd"]).clip(lower=0).to_numpy(float)
-    budget = customer["income_tier"].map(INCOME_BUDGET_USD).to_numpy(float)
+    savings = offers["annual_therm_savings"].to_numpy(float)[items]
+    net_cost = (offers["upfront_cost_usd"] - offers["rebate_usd"]).clip(lower=0).to_numpy(float)[items]
+    budget = customers["income_tier"].map(INCOME_BUDGET_USD).to_numpy(float)[users]
     return pd.DataFrame({
-        "pair_heating_fit": [
-            heating_fit(category, heating)
-            for category, heating in zip(offer["category"], customer["heating_system"], strict=True)
-        ],
-        "pair_savings_share": savings / customer["annual_therms"].to_numpy(float),
+        "pair_heating_fit": _pair_heating_fit(offers["category"].iloc[items], customers["heating_system"].iloc[users]),
+        "pair_savings_share": savings / customers["annual_therms"].to_numpy(float)[users],
         "pair_payback_years": net_cost / (savings * PRICE_PER_THERM_USD),
         "pair_net_cost_to_budget": net_cost / budget,
     })
