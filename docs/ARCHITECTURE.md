@@ -27,6 +27,11 @@ Every analysis step takes the `LakehouseBuild` as an input. The step does not ne
 because it reads gold tables from the warehouse. The wire is there so that lineage records which build the
 step read, and so that the step fails if no build has run. Exec wires alone set the order.
 
+`tests/integration/test_decision_cycle.py` runs the cycle once, then reruns one node with one input changed and
+asserts that the plan moves. Without the programs the plan costs more. A 3 m surge cuts the peaking capacity the
+plan has in the storm month. The plan obeys the pipeline capacity read from the filing, and a turbine closer to
+failure has its overhaul brought forward.
+
 The diagram below is generated from the JSON file. Thick arrows are Exec wires and thin arrows are data wires,
 labelled with the artifact they carry. Boxes are grouped by the package that registers the node kind. The
 graph runtime's own nodes, such as `flow.branch` and `variable.get`, stand outside the groups.
@@ -219,7 +224,7 @@ table out of the gas supply plan.
 `docs.index` sets a `DocIndex` of page-cited chunks. `docs.supply_terms` reads it and sets the `SupplyTerms`,
 which hold ten contracted capacities, fees, penalties and fractions, each with the page it came from.
 `decision.plan` takes its contract sizes, fees and penalties from these values (`assumptions_from_terms` in
-`src/citygate/decision/planning.py`). The terms start as `FILED_SUPPLY_TERMS` in
+`src/citygate/decision/assumptions.py`). The terms start as `FILED_SUPPLY_TERMS` in
 `src/citygate/world/fleet.py`. `src/citygate/docs/synth.py` writes them into a synthetic filing, and the
 optimiser sees only what `supply_terms.py` read back.
 
@@ -292,7 +297,10 @@ latest run that finished `ok`, and so does the API unless a request names anothe
 `src/citygate/recsys/` recommends efficiency offers to customers. Retrievers propose candidates, among them
 popularity and item-item CF (`baselines.py`) and ALS (`als.py`). A LightGBM lambdarank model ranks them
 (`ranker.py`, `pipeline.py`). `lift.py` measures what showing offers causes against a holdout of 1 customer in
-5 who is never shown one (`HOLDOUT_ONE_IN` in `domain.py`).
+5 who is never shown one (`HOLDOUT_ONE_IN` in `domain.py`). That gives the extra enrolments per click over
+every offer the log has shown. The offers the ranker picks are clicked more often, and a click on them leads to
+an enrolment more often too, so `conversion.py` scales each pair's conversion against that average. The level
+still comes from the holdout.
 
 `recsys.recommend` sets `Recommendations`, whose `enroll_probability` counts only the enrolments that showing
 an offer causes. `recsys.uptake` turns them into a `DemandAdjustment`, the residential demand removed in each
@@ -303,41 +311,126 @@ plan month, scaled to the Massachusetts customer count. Its assumptions are list
 An error in the uptake estimate changes the demand the plan buys for. RESULTS.md compares the estimate with
 the simulator's own enrolment probabilities and states the noise that the holdout's few enrolments put on it.
 `_uptake_truth` in `src/citygate/results/run.py` draws those probabilities from the seed, so the recommender
-never holds the answer it is judged against. `holdout_design.py` prices a larger or smaller holdout in forgone demand reduction and
-in dollars a year.
+never holds the answer it is judged against. One world says little, so `src/citygate/recsys/uptake_study.py`
+repeats the comparison over 100 simulated worlds. The study takes about 20 minutes, so `citygate results`
+prints the summaries recorded in `RECORDED_STUDY` and `RECORDED_UNSEEN_STUDY` and does not rerun it. Rerun it
+after a change to the simulator, the ranker or the estimator. `holdout_design.py` prices a larger or smaller
+holdout in forgone demand reduction and in dollars a year.
 
 ### The supply plan, from forecast-to-decision
 
 `src/citygate/decision/` is the plan that every other module feeds. `optimisation.py` is a two-stage
 mixed-integer program on OR-Tools SCIP. Before the plan year it commits to a pipeline nomination and a peaking
 contract for each month, and to a month for each overhaul (`maintenance.py`). Once the weather is known it
-sets storage, peaking calls, resale and unserved gas at the lowest cost. `planning.py` turns the input
-artifacts into the program's inputs and its answer into a `SupplyPlan`. The price of each plan month is the
-mean real citygate price of that calendar month over the last three complete years
-(`citygate_prices_for_plan`). The project's committed gas and weather data became `data/real`.
+sets storage, peaking calls, resale and unserved gas at the lowest cost. `assumptions.py` turns the filed terms
+and the monthly capacity into the program's `SupplyAssumptions` (`assumptions_from_terms`). It also holds R2's
+target, `SERVICE_TARGET`, and `find_plan_meeting_target`, the one search for a plan that meets R2.
+`planning.py` turns the input artifacts into the program's inputs and its answer into a `SupplyPlan`
+(`plan_supply`). The price of each plan month is the mean real citygate price of that calendar month over the
+last three complete years (`citygate_prices_for_plan`). The project's committed gas and weather data became
+`data/real`.
 
 `decision.plan` reads `ScenarioSet`, `DemandAdjustment`, `SupplyTerms` and `Capacity`, and sets the
 `SupplyPlan`. `decision.variance` sets a `VarianceReport` that splits last gas year's revenue miss into
 weather, volume, mix and price effects (`variance.py`, `demand_model.py`). The variance report reads only real
 gas and weather data and does not change the plan.
 
+`SupplyPlan.tables` in `src/citygate/core/contracts.py` maps the plan to these tables. Every run writes the
+first five. The others are written only when they have rows.
+
+| Table | One row per | What it holds |
+|---|---|---|
+| `art_supply_plan` | plan month | The commitments (`nomination_mmcf`, `peaking_active`), expected demand, capacities, price, the commitments the plan would make if no storm could happen, and the expected monthly flows |
+| `art_plan_outcomes` | weather year | The optimised plan's cost and service, averaged over the surge states |
+| `art_plan_strategies` | strategy | Expected cost and service, in sample and held out, the single worst case, the flood risk premium and the cost on the default weather window |
+| `art_plan_strategy_outcomes` | strategy and weather year | Each strategy's cost and service |
+| `art_maintenance_schedule` | overhaul that can move | Its window, usual month and chosen month, with and without flood risk |
+| `art_plan_surge_outcomes` | weather year and surge state | The optimised plan's cost and service beside the ceiling of `capacity_bound.py` |
+| `art_site_protection` | flooded site, and every site at once | What protecting it saves and the worst case with it protected |
+| `art_weather_information` | plan | The optimised plan, a plan for an average winter and perfect weather foresight |
+| `art_service_target` | protection, and no protection | The cheapest plan that meets R2 with nothing protected and with each site protected, or why there is none |
+| `art_break_even` | input | The smallest move in one input that lets one plan meet R2 |
+
+The four expected monthly flows of `art_supply_plan` are `expected_storage_withdrawn_mmcf`,
+`expected_storage_injected_mmcf`, `expected_peaking_mmcf` and `expected_unserved_mmcf`. Each is the mean over
+the fitted weather years of that year's figure for the month, which is already the probability-weighted mean
+over the surge states. They are what the optimised plan expects to do once the weather is known, not
+commitments. The solver chooses each month's flows knowing the whole weather year, and where two choices cost
+the same it picks one, so one month's figure is less firm than the year's total. `GET /plan` returns them for
+each month, as `None` for runs written before they were stored.
+
+`art_break_even` is written only when the optimised plan's worst case misses R2. Only the plan node asks for it
+(`plan_supply(search_break_even=True)`), because the search solves the plan many times. When no run in the
+warehouse has missed R2 the table does not exist, and `read_run` in `src/citygate/results/run.py` reads it as
+empty. `break_even.py` moves one input at a time: pipeline capacity, storage capacity, peaking capacity and the
+storage withdrawal limit up, and demand down, in steps of 0.1% up to 50%. Each row looks for two moves.
+`ceiling_move` is the smallest at which every case could reach the target with commitments chosen for that case
+alone. `plan_move` is the smallest at which one set of commitments meets the target in every case. It is found
+with `find_plan_meeting_target`, which the service target study also uses, so the two agree on the same inputs.
+`cost_musd` is that plan's expected cost and `added_cost_musd` its change from today's optimised plan. `status`
+is `found`, `plan found, a smaller move may do`, `beyond 50%` or `solver could not tell`. A move is made by the
+sensitivity table's `MovableInput`, so a move in pipeline capacity also moves the take-or-pay volume owed on it.
+The search assumes that more capacity or less demand never makes R2 harder to meet.
+`tests/decision/test_break_even.py` checks, on a small case, that the ceiling never falls as each input moves.
+
 The plan's own errors are measured in several ways. It is compared with a rule of thumb and, when overhauls
 can move, with the same optimiser held to the usual overhaul dates. Every strategy is also costed on weather
 years it was not fitted to, in `HOLDOUT_FOLDS` folds. `capacity_bound.py` computes the most that any
 commitment could serve in each case, so a shortfall can be told apart as a capacity limit or a planning
-choice. `sensitivity.py` moves each input 10% each way and fits the plan again. RESULTS.md reports each of
-these. The solver stops after `PLAN_TIME_LIMIT_SECONDS`, set in `nodes.py`.
+choice. `value_service_target` in `planning.py` solves for the cheapest plan that meets R2 in every case. Its
+`status` is `met`, `ceiling_short`, `infeasible`, or `solver could not tell` when the time limit ran out with
+neither a plan nor a proof. The solver stops each fit after `PLAN_TIME_LIMIT_SECONDS`, set in `nodes.py`, and
+`art_weather_information`, `art_service_target` and `art_break_even` keep each fit's `relative_gap`.
+
+Three studies in this package run only under `citygate results`, not in a run. `sensitivity.py` moves each input 10% each way
+and fits the plan again. `weather_uncertainty.py` draws the weather years again with replacement, 200 times,
+and solves the optimised plan and the average-winter plan on each draw. That gives rough ranges for the value of
+the stochastic solution and of perfect information. `plan_backtest.py` plans past plan years and costs each plan
+on the send-out and prices of its plan year as they happened. RESULTS.md reports all three.
 
 ### The brief, from deep-research
 
 `src/citygate/report/` writes the decision brief at the end of every run, as `brief-<run id>.html` under the
-data folder's `out/`. deep-research gave only the format: the light and dark themes, the bracketed source
-links, the verdict tags, the requirement matrix and the method footer. `page.py` puts together the sections in
-the `sections_*.py` files.
+data folder's `out/`. deep-research gave only the format: the light and dark themes (`theme.py`), the
+bracketed source links, the verdict tags, the requirement matrix and the method footer. `render_brief` in
+`page.py` puts the sections together in the order of `CONTENTS`.
+
+| Section | Written by |
+|---|---|
+| Bottom line | `bottom_line` in `sections_plan.py` |
+| What changed since the previous run | `sections_changes.py` |
+| How to read this brief | `page.py` |
+| Requirements check | `requirement_matrix` in `sections_plan.py` |
+| The two plans, then the plan month by month | `candidates` in `sections_plan.py`, then `sections_monthly.py` |
+| Flood risk | `sections_flood.py` |
+| Turbine maintenance | `sections_maintenance.py` |
+| What changed the plan, Forecast | `sections_drivers.py` |
+| Contract terms and settings | `assumptions` in `sections_plan.py` |
+| Last year's revenue variance, Model quality | `sections_drivers.py` |
+| Evidence appendix, Method | `evidence.py`, `page.py` |
 
 `report.brief` reads every artifact of the run and sets a `Brief`. It reports on the plan and does not change
-it. Each claim is a row of `art_brief_claims` with its SQL and the value the brief states (`evidence.py`). A
-claim either recomputes its value from lower-level rows or reads back a stored row, and the brief says which.
+it. It also reads the latest earlier run of the same graph that wrote a plan (`read_previous_run` in
+`inputs.py`). Each claim is a row of `art_brief_claims` with its SQL and the value the brief states
+(`evidence.py`). A claim either recomputes its value from lower-level rows or reads back a stored row, and the
+brief says which.
+
+The bottom line opens with a recommendation. `_recommendation` in `sections_plan.py` takes the optimised plan
+only when its saving against the rule of thumb on held-out weather years is at least `MATERIAL_SAVING_SHARE`,
+0.5% of the rule of thumb's cost. Its expected service, its worst held-out year and its worst fitted case must
+also each be within `SERVED_TOLERANCE`, 0.05 points, of the rule of thumb's. Otherwise the sentence says why the
+figures do not settle the choice. The recommendation is marked "My analysis:" and carries no claim. The R2 item
+says whether the worst case meets R2. When it misses, the item says whether the ceiling rules the target out or
+protecting a flooded site would meet it, and cites the smallest `plan_move` of `art_break_even` among the synthetic inputs and the move in demand. The next
+item reads `art_service_target` for what meeting R2 costs, and says when the solver could not tell.
+
+`sections_monthly.py` writes two tables. The first holds the commitments month by month and cites each
+month's nomination and expected demand. The second holds the expected monthly flows of `art_supply_plan` and cites only the year's totals.
+`sections_changes.py` sets this run beside the previous one: cost, service, peaking months, nominations,
+overhaul months, expected demand, the mean citygate price and the settings. Each figure is cited by a query
+over both runs. A month's nomination counts as moved when it changes by more than `MOVED_MMCF` (100 MMcf) or
+`MOVED_FRACTION` (1%). The section says what moved, not which input moved it, and it says so when the warehouse
+holds no earlier plan.
 
 A wrong claim cannot reach the decision, but it can mislead the reader. `tests/report/test_brief.py` runs each
 claim's SQL on a small built run, and the slow test `tests/report/test_real_run.py` runs it for every claim of
@@ -391,10 +484,20 @@ failed run never shows as the current plan.
   read-only on `127.0.0.1`. Its routes reuse `src/citygate/console/data.py`, the agent through
   `src/citygate/ask.py` and the photo search from `src/citygate/vision/serve.py`. It reports on the plan and
   does not change it.
-- The `src/citygate/results/` package writes RESULTS.md: `run.py` runs the cycles, `page.py` holds the page,
-  and one module per section renders it. `src/citygate/model_value.py` prices the turbine and inspection
-  model errors for it.
+- The `src/citygate/results/` package writes RESULTS.md, as the next paragraphs describe.
+  `src/citygate/model_value.py` prices the turbine and inspection model errors for it.
 - `src/citygate/core/`, `src/citygate/world/` and `src/citygate/pipeline.py` are described above.
+
+`write_results` in `src/citygate/results/run.py` runs the decision cycle on seed 7 in a temporary data folder,
+or the one `--data-dir` names, then once for each what-if in `WHAT_IFS`. `read_run` reads each run's rows of the tables in `RUN_TABLES` back
+from the warehouse, beside the world tables in `WORLD_TABLES`. `write_results` then computes six frames that no
+run stores: the simulator's own enrolment probabilities (`eval_uptake_truth`), the scenario backtest, the model
+value, the sensitivity table, the weather resamples and the plan backtest. `render_results` in `page.py` fills
+`TEMPLATE` from the run tables and those frames, with one module per section.
+
+RESULTS.md takes the break-even moves from the baseline run's `art_break_even` (`break_even.py`, under "What
+moves the plan"). It takes the ranges on the value of the stochastic solution and of perfect information from
+the weather resamples (`plan.py`, under "The supply plan"). The brief shows neither range.
 
 ## Conventions a contributor must keep
 
@@ -405,10 +508,11 @@ query recomputes the figure or reads it back. The two brief tests above fail whe
 claim's value.
 
 **RESULTS.md is generated.** Never edit it by hand. `uv run citygate results` writes it from fresh runs, and
-its first lines say so. To change a sentence or a table, change `TEMPLATE` in
-`src/citygate/results/page.py` or the section's render function in `src/citygate/results/`, then run the command again. `tests/test_results.py` tests the render functions on
-small tables. The command runs six decision cycles plus the backtests and refits that RESULTS.md reports,
-which takes several minutes. `--data-dir DIR` keeps the runs.
+its first lines say so. To change a sentence or a table, change `TEMPLATE` in `src/citygate/results/page.py`
+or the section's render function in `src/citygate/results/`, then run the command again.
+`tests/test_results.py` tests the render functions on small tables. The command runs six decision cycles plus
+the backtests, refits and weather resamples that RESULTS.md reports. One run took 11.5 minutes on a shared
+4 CPU machine at a load average of 2 to 8. `--data-dir DIR` keeps the runs, and `--out FILE` writes the page somewhere else, which keeps a trial run from overwriting RESULTS.md.
 
 **Never write into `data/`.** `data/real` holds the only committed data, the three published files, and no
 code changes them. Everything else under the data folder (`synthetic/`, `warehouse/`, `out/` and `academy/`)
@@ -463,7 +567,9 @@ filings, and the rest are constants in the code.
   `src/citygate/world/fleet.py` and `src/citygate/hazard/storm.py`.
 
 The R2 verdict rests on the synthetic capacities. R2 asks for 98 percent service in every fitted weather year
-under every surge (`src/citygate/report/sections_plan.py`). The ceiling it is judged against is computed from
-the filed capacities (`src/citygate/decision/capacity_bound.py`). So "R2 fails for lack of capacity" says that
-the synthetic contracts cannot serve the demand the real weather years give. It says nothing about the real
-utility's contracts. RESULTS.md labels each section with the data it rests on.
+under every surge. The target is `SERVICE_TARGET` in `src/citygate/decision/assumptions.py`, and the brief words
+the requirement in `REQUIREMENTS` in `src/citygate/report/sections_plan.py`. The ceiling beside the worst case is
+computed from the filed capacities (`src/citygate/decision/capacity_bound.py`). So a verdict that R2 fails for
+lack of capacity says that the synthetic contracts cannot serve the demand the real weather years give. It says
+nothing about the real utility's contracts. `art_break_even` gives how far one capacity would have to move, on
+its own, to change the verdict. RESULTS.md labels each section with the data it rests on.
