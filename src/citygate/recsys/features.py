@@ -112,7 +112,9 @@ def _pair_heating_fit(categories: pd.Series, heating_systems: pd.Series) -> np.n
     """
     category_codes, category_values = pd.factorize(categories, use_na_sentinel=False)
     heating_codes, heating_values = pd.factorize(heating_systems, use_na_sentinel=False)
-    table = np.array([[heating_fit(category, heating) for heating in heating_values] for category in category_values])
+    table = np.array(
+        [[heating_fit(category, heating) for heating in heating_values] for category in category_values], dtype=float,
+    ).reshape(len(category_values), len(heating_values))  # keeps two axes when there are no pairs
     return table[category_codes, heating_codes]
 
 

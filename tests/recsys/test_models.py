@@ -115,3 +115,12 @@ def test_pair_heating_fit_matches_each_pairs_own_category_and_heating_system():
         for user, item in zip(users, items, strict=True)
     ]
     assert pair_features(users, items, customers, offers)["pair_heating_fit"].tolist() == expected
+
+
+def test_pair_features_of_no_pairs_is_an_empty_frame():
+    customers = pd.DataFrame({"heating_system": ["gas_furnace"], "income_tier": ["low"], "annual_therms": [500.0]})
+    offers = pd.DataFrame({
+        "category": ["boiler_tuneup"], "annual_therm_savings": [45.0], "upfront_cost_usd": [250.0], "rebate_usd": [0.0],
+    })
+    no_pairs = np.array([], dtype=int)
+    assert pair_features(no_pairs, no_pairs, customers, offers).empty
