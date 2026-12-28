@@ -84,7 +84,8 @@ uv run citygate graph palette
   with perfect weather foresight, and `GET /plan` says whether the run used trended weather years.
   The Plan tab and the `service_target` list of `GET /plan` show whether R2 can be met within today's contracts,
   with nothing protected and with each flooded site protected, and where it can, what the cheapest plan that does
-  costs.
+  costs. When the plan misses R2, the Plan tab and the `break_even` list of `GET /plan` say how far each capacity
+  or demand would have to move for one plan to meet it.
   `GET /forecast` includes each model's month-ahead MAPE and signed bias. `POST /inspect/search` takes an inspection photo and
   returns the nearest defect photos. Open `http://127.0.0.1:8000/docs` for the full list.
 

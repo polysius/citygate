@@ -7,7 +7,8 @@ import pandas as pd
 import pytest
 
 from citygate.core.contracts import NO_SITE, Capacity, SupplyPlan, SupplyTerms, SurgeCapacity, plan_months
-from citygate.decision.optimisation import solve_supply_plan
+from citygate.decision import assumptions
+from citygate.decision.optimisation import SolveStoppedError, solve_supply_plan
 from citygate.decision.planning import (
     CEILING_SHORT,
     SERVICE_TARGET,
@@ -107,3 +108,37 @@ def test_a_solve_stopped_without_a_plan_or_a_proof_is_undecided():
     assert row["status"] == UNDECIDED
     assert pd.isna(row["expected_cost_musd"])
     assert pd.isna(row["added_cost_musd"])
+
+
+def solver_that_times_out_on(monkeypatch, stops) -> None:
+    """The plan search runs out of time on every attempt whose options ``stops`` accepts."""
+
+    def solve(demand, prices, supply, **options):
+        if stops(options):
+            raise SolveStoppedError("time limit")
+        return solve_supply_plan(demand, prices, supply, **options)
+
+    monkeypatch.setattr(assumptions, "solve_supply_plan", solve)
+
+
+def test_a_time_out_on_one_attempt_leaves_the_next_to_settle_the_row(monkeypatch):
+    solver_that_times_out_on(monkeypatch, lambda options: "service_floor" in options)
+
+    row = study_row(FLAT_DEMAND, pipeline_only(120.0))
+
+    assert row["status"] == TARGET_MET
+
+
+@pytest.mark.parametrize(
+    "stops",
+    [lambda options: True, lambda options: options != {"service_floor": SERVICE_TARGET}],
+    ids=["every attempt", "both attempts that could pass"],
+)
+def test_the_row_is_undecided_when_no_attempt_finds_a_plan_and_one_timed_out(monkeypatch, stops):
+    # The best this pipeline serves is within the floor's margin of the target, so the first attempt proves nothing.
+    solver_that_times_out_on(monkeypatch, stops)
+    pipeline_mmcf = 100.0 * (SERVICE_TARGET + 5e-7)
+
+    row = study_row(FLAT_DEMAND, pipeline_only(pipeline_mmcf))
+
+    assert row["status"] == UNDECIDED
