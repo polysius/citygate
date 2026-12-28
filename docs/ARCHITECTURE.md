@@ -302,8 +302,8 @@ plan month, scaled to the Massachusetts customer count. Its assumptions are list
 
 An error in the uptake estimate changes the demand the plan buys for. RESULTS.md compares the estimate with
 the simulator's own enrolment probabilities and states the noise that the holdout's few enrolments put on it.
-`src/citygate/results.py` draws those probabilities from the seed, so the recommender never holds the answer
-it is judged against. `holdout_design.py` prices a larger or smaller holdout in forgone demand reduction and
+`_uptake_truth` in `src/citygate/results/run.py` draws those probabilities from the seed, so the recommender
+never holds the answer it is judged against. `holdout_design.py` prices a larger or smaller holdout in forgone demand reduction and
 in dollars a year.
 
 ### The supply plan, from forecast-to-decision
@@ -391,7 +391,8 @@ failed run never shows as the current plan.
   read-only on `127.0.0.1`. Its routes reuse `src/citygate/console/data.py`, the agent through
   `src/citygate/ask.py` and the photo search from `src/citygate/vision/serve.py`. It reports on the plan and
   does not change it.
-- `src/citygate/results.py` writes RESULTS.md. `src/citygate/model_value.py` prices the turbine and inspection
+- The `src/citygate/results/` package writes RESULTS.md: `run.py` runs the cycles, `page.py` holds the page,
+  and one module per section renders it. `src/citygate/model_value.py` prices the turbine and inspection
   model errors for it.
 - `src/citygate/core/`, `src/citygate/world/` and `src/citygate/pipeline.py` are described above.
 
@@ -404,8 +405,8 @@ query recomputes the figure or reads it back. The two brief tests above fail whe
 claim's value.
 
 **RESULTS.md is generated.** Never edit it by hand. `uv run citygate results` writes it from fresh runs, and
-its first lines say so. To change a sentence or a table, change `TEMPLATE` or a render function in
-`src/citygate/results.py`, then run the command again. `tests/test_results.py` tests the render functions on
+its first lines say so. To change a sentence or a table, change `TEMPLATE` in
+`src/citygate/results/page.py` or the section's render function in `src/citygate/results/`, then run the command again. `tests/test_results.py` tests the render functions on
 small tables. The command runs six decision cycles plus the backtests and refits that RESULTS.md reports,
 which takes several minutes. `--data-dir DIR` keeps the runs.
 
@@ -437,8 +438,8 @@ uv run citygate run --set storm_surge_m=3
 The variables, their types and their defaults are in `VARIABLES` in `src/citygate/pipeline.py`, and the
 README's table says what each means. `--set` can repeat. `--graph` takes the path of a saved copy of the graph
 to run in place of `graphs/decision_cycle.json`. Each run keeps its variables in `runs.variables_json`. To
-compare runs, read the `art_*` tables by `run_id`, or see how `src/citygate/results.py` builds its what-if
-table.
+compare runs, read the `art_*` tables by `run_id`, or see how `WHAT_IFS` in `src/citygate/results/run.py`
+builds its what-if table.
 
 ## Where the figures come from
 

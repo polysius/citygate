@@ -336,7 +336,7 @@
             {
               "id": "supply-rule-of-thumb-q13",
               "prompt": "With nothing protected, the most any commitment within today's contracts could serve in the worst case is 97.96 percent. What does that show about R2?",
-              "explain": "A ceiling below 98 percent means no choice of commitments within today's contracts passes. It says nothing against more capacity, such as larger contracts.",
+              "explain": "A ceiling below 98 percent means no choice of commitments within today's contracts passes while nothing is protected. It says nothing against changes outside the commitments, such as larger contracts or protecting a flooded site, which can lift the ceiling.",
               "concepts": [
                 "capacity-ceiling",
                 "worst-case"
@@ -345,7 +345,7 @@
               "options": [
                 "No plan can meet R2, whatever is contracted or protected",
                 "The plan chose to miss R2 to save money, and a different choice within today's contracts would meet it",
-                "Today's contracted capacity rules R2 out, so meeting it needs more capacity than today's",
+                "Today's contracted capacity rules R2 out with nothing protected, so meeting it needs a change outside the commitments, such as more capacity or protecting a site",
                 "R2 passes, because 97.96 percent rounds to 98 percent"
               ],
               "answer": 2
