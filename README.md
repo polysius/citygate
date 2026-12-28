@@ -3,6 +3,7 @@
 citygate is a digital twin of a Massachusetts gas utility. It combines twelve earlier projects into one
 system built around one decision: how much gas the utility buys for the coming year, and when. The
 modelling projects change what that plan decides. The others run it, question it, report on it and teach it.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows where the code of each project lives and how it reaches the plan.
 
 One run of the twin does the following:
 
