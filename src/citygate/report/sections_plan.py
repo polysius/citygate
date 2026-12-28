@@ -85,12 +85,12 @@ def strategy_years(plan, strategy: str) -> pd.DataFrame:
 
 
 def cite_lowest_year_served(
-    plan, scope: Scope, book: ClaimBook, strategy: str, *, verdict: str = "",
+    plan, scope: Scope, book: ClaimBook, strategy: str, *, verdict: str = "", shown: str | None = None,
 ) -> str:
     worst = float(strategy_years(plan, strategy)["served_fraction"].min())
     title = STRATEGY_TITLES[strategy]
     return book.cite_artifact(
-        scope, service(worst), value=worst, recomputes=True, verdict=verdict,
+        scope, shown or service(worst), value=worst, recomputes=True, verdict=verdict,
         text=f"{title}: served fraction in its worst weather year, averaged over surge states: {worst:.4f}",
         sql=scope.select("min(served_fraction)", STRATEGY_OUTCOMES_TABLE, _of_strategy(strategy)),
     )
@@ -113,6 +113,7 @@ def lowest_case_served(plan, strategy: str) -> float | None:
 
 def cite_lowest_case_served(
     plan, scope: Scope, book: ClaimBook, strategy: str, lowest: float, *, verdict: str = "",
+    shown: str | None = None,
 ) -> str:
     text = (
         f"{STRATEGY_TITLES[strategy]}: lowest served fraction in any weather year it was fitted to, under any "
@@ -120,10 +121,10 @@ def cite_lowest_case_served(
     )
     if strategy == OPTIMISED:
         sql = scope.select("min(served_fraction)", SURGE_OUTCOMES_TABLE)
-        return book.cite_artifact(scope, service(lowest), value=lowest, text=text, sql=sql, recomputes=True,
+        return book.cite_artifact(scope, shown or service(lowest), value=lowest, text=text, sql=sql, recomputes=True,
                                   verdict=verdict)
     sql = scope.select("max(lowest_served_fraction)", "art_plan_strategies", _of_strategy(strategy))
-    return book.cite_artifact(scope, service(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
+    return book.cite_artifact(scope, shown or service(lowest), value=lowest, text=text, sql=sql, verdict=verdict)
 
 
 PROTECTION_TABLE = "art_site_protection"
@@ -325,6 +326,9 @@ def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> s
 
 
 BREAK_EVEN_TABLE = "art_break_even"
+# A judgement: an assumed figure could well be off by 2% or less, so only a move that small leaves the verdict
+# resting on how accurate the assumptions are.
+SMALL_MOVE = 0.02
 
 
 def _break_even_sentence(plan, scope: Scope, book: ClaimBook) -> str:
@@ -344,10 +348,12 @@ def _break_even_sentence(plan, scope: Scope, book: ClaimBook) -> str:
     sentence = f" One plan would meet R2 with {' or '.join(named)}"
     if capacities.empty:
         return f"{sentence}."
-    return (
-        f"{sentence}; the capacities are assumptions of the twin, not data, so the verdict turns on how accurate "
-        "they are."
-    )
+    smallest = capacities.iloc[0]
+    assumed = "capacities and limits" if "limit" in smallest["input"].lower() else "capacities"
+    sentence += f"; the {assumed} are assumptions of the twin, not data"
+    if smallest["plan_move"] <= SMALL_MOVE:
+        sentence += ", so the verdict turns on how accurate they are"
+    return f"{sentence}."
 
 
 def _cite_move(scope: Scope, book: ClaimBook, row) -> str:
@@ -575,8 +581,10 @@ def _average_winter_item(plan, scope: Scope, book: ClaimBook) -> str:
 
 # Half a percent of the rule of thumb's cost: a judgement that a smaller gap is too slight to choose a plan on.
 MATERIAL_SAVING_SHARE = 0.005
-# 0.05 points of demand, so that noise from the solver does not count as serving less.
-SERVED_TOLERANCE = 0.0005
+# 0.05 points of demand: a gap this small, inside the same verdict, is too slight to choose a plan on. A gap that
+# changes a requirement's verdict counts whatever its size.
+SERVICE_MATERIALITY = 0.0005
+VERDICT_RANK = {"Y": 2, "P": 1, "N": 0}  # "unknown" has no rank, so it is never compared
 
 
 @dataclass(frozen=True)
@@ -589,7 +597,12 @@ class ServiceCheck:
 
 
 def _served_less(optimised: float, rule: float) -> bool:
-    return rule - optimised > SERVED_TOLERANCE
+    return rule - optimised > SERVICE_MATERIALITY
+
+
+def _worse_verdict(optimised: str, rule: str) -> bool:
+    ranked = optimised in VERDICT_RANK and rule in VERDICT_RANK
+    return ranked and VERDICT_RANK[optimised] < VERDICT_RANK[rule]
 
 
 def _served_pair(optimised: float, rule: float) -> tuple[str, str]:
@@ -637,21 +650,42 @@ def _check_service(plan, scope: Scope, book: ClaimBook) -> ServiceCheck:
     )
 
     # Held-out years keep no figure per storm surge, so the single worst case comes from the fitted years.
-    # A throwaway book first: the card cites these two only when they show a shortfall.
+    # A throwaway book first: the card cites these two only for a material shortfall or a worse verdict.
     fitted = [_cite_worst_case(plan, scope, ClaimBook(), name) for name in (OPTIMISED, RULE_OF_THUMB)]
     complete = None not in fitted
-    if complete and _served_less(fitted[0].served, fitted[1].served):
+    material = complete and _served_less(fitted[0].served, fitted[1].served)
+    if material or (complete and _worse_verdict(fitted[0].verdict, fitted[1].verdict)):
         shown = _served_pair(fitted[0].served, fitted[1].served)
-        shortfalls.append(
-            f"its worst case in the years it was fitted to serves {shown[0]} against the rule of thumb's {shown[1]}"
-        )
-        cited = [_cite_worst_case(plan, scope, book, name).cited for name in (OPTIMISED, RULE_OF_THUMB)]
+        if material:
+            shortfalls.append(
+                f"its worst case in the years it was fitted to serves {shown[0]} against the rule of thumb's "
+                f"{shown[1]}"
+            )
+        cited = [
+            _cite_worst_case(plan, scope, book, name, shown=figure).cited
+            for name, figure in zip((OPTIMISED, RULE_OF_THUMB), shown, strict=True)
+        ]
         item += (
             f" In the worst case of the years they were fitted to, the optimised plan serves {cited[0]} and the "
             f"rule of thumb {cited[1]}."
         )
 
     return ServiceCheck(f"{item}</li>", tuple(shortfalls), complete)
+
+
+def _verdict_trade_offs(cells: dict[str, list[Cell]]) -> list[str]:
+    """Plain clauses naming the requirements on which the rule of thumb's verdict beats the optimised plan's."""
+    pairs = zip(REQUIREMENTS, cells[OPTIMISED], cells[RULE_OF_THUMB], strict=True)
+    worse = [(code, rule.verdict) for (code, _), optimised, rule in pairs
+             if _worse_verdict(optimised.verdict, rule.verdict)]
+    met = [code for code, rule_verdict in worse if rule_verdict == "Y"]
+    nearer = [code for code, rule_verdict in worse if rule_verdict != "Y"]
+    clauses = []
+    if met:
+        clauses.append(f"the rule of thumb meets {joined(met)} and the optimised plan does not")
+    if nearer:
+        clauses.append(f"the rule of thumb comes nearer {joined(nearer)} than the optimised plan")
+    return clauses
 
 
 def _recommendation(
@@ -675,10 +709,13 @@ def _recommendation(
     cheaper = f"The optimised plan is expected to cost {musd(comparison.saving)} less"
     material = comparison.saving >= MATERIAL_SAVING_SHARE * comparison.baseline_cost
     threshold = f"{MATERIAL_SAVING_SHARE:.1%} of the rule of thumb's cost"
-    if check.shortfalls:
+    # A throwaway book: only the verdicts are wanted here, and the matrix cites them in its own place.
+    cells = evaluate_strategies(arts, ctx, ClaimBook())
+    reasons = [*_verdict_trade_offs(cells), *check.shortfalls]
+    if reasons:
         too_small = "" if material else f" The saving is also under {threshold}."
         return (
-            f"{cheaper}, but {'; '.join(check.shortfalls)}, so the choice turns on whether that saving is worth "
+            f"{cheaper}, but {'; '.join(reasons)}, so the choice turns on whether that saving is worth "
             f"the lower service.{too_small}"
         )
     if not check.complete:
@@ -689,14 +726,13 @@ def _recommendation(
     sentence = (
         f"Of the two plans compared, take the optimised plan. It is expected to cost {musd(comparison.saving)} "
         f"less, which is at least {threshold}. Its expected service, its worst held-out year and its worst fitted "
-        f"case are each no more than {SERVED_TOLERANCE * 100:g} points below the rule of thumb's."
+        f"case are each no more than {SERVICE_MATERIALITY * 100:g} points below the rule of thumb's."
     )
-    # A throwaway book: only the verdicts are wanted here, and the matrix cites them in its own place.
-    cells = evaluate_strategies(arts, ctx, ClaimBook())
     missed = [code for (code, _), cell in zip(REQUIREMENTS, cells[OPTIMISED], strict=True) if cell.verdict != "Y"]
     if missed:
         noun = "requirement" if len(missed) == 1 else "requirements"
-        sentence += f" It still misses {noun} {joined(missed)}, set out below."
+        # The optimised plan's verdicts are no worse than the rule's here, so the rule misses these too.
+        sentence += f" It still misses {noun} {joined(missed)}, as does the rule of thumb, set out below."
     return sentence
 
 
@@ -842,8 +878,13 @@ class WorstCase:
     cited: str  # html, with its citation
 
 
-def _cite_worst_case(plan, scope: Scope, book: ClaimBook, strategy: str) -> WorstCase | None:
-    """The case R2 judges a strategy on; None when the run did not store it."""
+def _cite_worst_case(
+    plan, scope: Scope, book: ClaimBook, strategy: str, *, shown: str | None = None,
+) -> WorstCase | None:
+    """The case R2 judges a strategy on; None when the run did not store it.
+
+    ``shown`` overrides how the figure prints, to match a sentence that compares it with another.
+    """
     if plan.surge_outcomes.empty:
         # A run that weighed no storm surge has one case per weather year.
         years = strategy_years(plan, strategy)
@@ -851,12 +892,13 @@ def _cite_worst_case(plan, scope: Scope, book: ClaimBook, strategy: str) -> Wors
             return None
         lowest = float(years["served_fraction"].min())
         verdict = _service_verdict(lowest)
-        return WorstCase(lowest, verdict, cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict))
+        cited = cite_lowest_year_served(plan, scope, book, strategy, verdict=verdict, shown=shown)
+        return WorstCase(lowest, verdict, cited)
     lowest = lowest_case_served(plan, strategy)
     if lowest is None:
         return None
     verdict = _service_verdict(lowest)
-    cited = cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict)
+    cited = cite_lowest_case_served(plan, scope, book, strategy, lowest, verdict=verdict, shown=shown)
     return WorstCase(lowest, verdict, cited)
 
 

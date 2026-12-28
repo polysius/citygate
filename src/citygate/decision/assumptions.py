@@ -79,14 +79,13 @@ def find_plan_meeting_target(
     report, so if it meets the target they agree with it. A floor with no margin finds the plans that must pay to
     reach exactly the target.
 
-    An attempt that runs out of time settles nothing, so the next one is still tried. SolveStoppedError is raised
-    when no attempt found a passing plan and at least one of them ran out of time.
+    An attempt that runs out of time settles nothing, so the next one is still tried. If the floor with no margin
+    then has no solution, that proves no plan meets the target, so the answer is None despite the earlier time-out.
+    SolveStoppedError is raised only when no attempt found a passing plan, none proved that no plan exists and at
+    least one ran out of time.
     """
-    attempts = (
-        {"service_floor": SERVICE_TARGET},
-        {},
-        {"service_floor": SERVICE_TARGET, "service_floor_margin": 0.0},
-    )
+    floor_without_margin = {"service_floor": SERVICE_TARGET, "service_floor_margin": 0.0}
+    attempts = ({"service_floor": SERVICE_TARGET}, {}, floor_without_margin)
     stopped = None
     for attempt in attempts:
         try:
@@ -94,7 +93,9 @@ def find_plan_meeting_target(
                 demand, prices, assumptions, time_limit_seconds=time_limit_seconds, **attempt
             )
         except ServiceFloorError:
-            continue
+            if attempt is floor_without_margin:
+                return None
+            continue  # the margin can rule out a case that reaches the target itself
         except SolveStoppedError as error:
             stopped = error
             continue

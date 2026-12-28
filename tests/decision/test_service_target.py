@@ -142,3 +142,13 @@ def test_the_row_is_undecided_when_no_attempt_finds_a_plan_and_one_timed_out(mon
     row = study_row(FLAT_DEMAND, pipeline_only(pipeline_mmcf))
 
     assert row["status"] == UNDECIDED
+
+
+def test_a_proof_that_no_plan_exists_outlasts_an_earlier_time_out(monkeypatch):
+    solver_that_times_out_on(monkeypatch, lambda options: options == {"service_floor": SERVICE_TARGET})
+    # A ceiling just under the target, close enough that the study still searches, so no plan can pass.
+    pipeline_mmcf = 100.0 * (SERVICE_TARGET - 2e-6)
+
+    row = study_row(FLAT_DEMAND, pipeline_only(pipeline_mmcf))
+
+    assert row["status"] == CEILING_SHORT

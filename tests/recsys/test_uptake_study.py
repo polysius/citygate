@@ -1,6 +1,14 @@
+from pathlib import Path
+
 import pytest
 
-from citygate.recsys.uptake_study import SeedResult, summarise, uptake_check_sentences
+from citygate.recsys import uptake_study
+from citygate.recsys.uptake_study import (
+    SeedResult,
+    recorded_uptake_check_markdown,
+    summarise,
+    uptake_check_sentences,
+)
 
 
 def test_summary_holds_the_mean_gap_and_how_it_spreads():
@@ -29,12 +37,24 @@ def test_a_gap_beyond_two_standard_errors_is_called_a_lean():
 
 
 def test_the_recorded_study_says_it_is_recorded_and_tests_the_estimator_on_unseen_worlds():
-    text = uptake_check_sentences()
+    text = recorded_uptake_check_markdown()
     assert "python -m citygate.recsys.uptake_study 1 100" in text
     assert "without running it again" in text
     assert "on the other 90 alone it was 3.5% below" in text
 
 
-def test_a_study_with_no_unseen_worlds_leaves_out_that_sentence():
-    study = summarise([SeedResult(1, 0.008, 0.010), SeedResult(2, 0.012, 0.010), SeedResult(3, 0.009, 0.010)])
-    assert "chosen while looking" not in uptake_check_sentences(study, unseen=None)
+def test_the_recorded_paragraph_is_the_one_results_md_prints():
+    results = (Path(__file__).parents[2] / "RESULTS.md").read_text()
+    assert recorded_uptake_check_markdown() in results
+
+
+def test_the_analysis_of_another_study_says_nothing_about_the_recorded_one(monkeypatch, capsys):
+    monkeypatch.setattr(uptake_study, "study_seed", lambda seed: SeedResult(seed, 0.008 + seed * 1e-6, 0.010))
+
+    uptake_study.main(11, 100)
+
+    printed = capsys.readouterr().out
+    assert "of the 90 worlds" in printed
+    assert "uptake_study 1" not in printed
+    assert "recorded in the code" not in printed
+    assert "chosen while looking" not in printed
