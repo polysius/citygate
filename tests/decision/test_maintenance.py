@@ -3,6 +3,7 @@
 The assets module says which turbines need an overhaul and by when; the plan picks the month.
 """
 
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -10,6 +11,7 @@ import pandas as pd
 import pytest
 
 from citygate.core.contracts import Capacity, SupplyPlan
+from citygate.core.memo import cache_by_content
 from citygate.decision.maintenance import Overhaul, OverhaulJob
 from citygate.decision.optimisation import Commitments, SupplyAssumptions, solve_supply_plan
 from citygate.decision.planning import (
@@ -75,8 +77,18 @@ def gas_monthly(real_gold) -> pd.DataFrame:
     return real_gold.query("SELECT month, citygate_price FROM fct_gas_monthly ORDER BY month")
 
 
-def plan_with(gas_monthly, cap: Capacity, *, n_years: int = 12) -> SupplyPlan:
+def _solve_plan(gas_monthly, cap: Capacity, n_years: int) -> SupplyPlan:
     return plan_supply(scenario_set(n=n_years), adjustment(), terms(), cap, gas_monthly, time_limit_seconds=25.0)
+
+
+# Several tests read the plan for the same overhaul, and solving it takes seconds. The cache solves each
+# distinct plan once and hands every test its own copy.
+_cached_solve_plan = cache_by_content(_solve_plan)
+
+
+def plan_with(gas_monthly, cap: Capacity, *, n_years: int = 12) -> SupplyPlan:
+    # Every artifact is made with a random id, which would keep two equal capacities from sharing a solve.
+    return _cached_solve_plan(gas_monthly, replace(cap, id="overhaul-tests"), n_years)
 
 
 def cost_of(plan: SupplyPlan, strategy: str) -> float:

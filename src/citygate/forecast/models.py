@@ -121,9 +121,11 @@ class HddRegression:
     def design(dates: pd.DatetimeIndex, hdd: pd.Series) -> np.ndarray:
         calendar = calendar_features(dates)
         today = hdd.reindex(dates).to_numpy(float)
-        months = [(calendar["month"] == m).to_numpy(float) for m in range(1, 13)]
+        # Compared as arrays: a backtest builds this matrix over a thousand times, and comparing Series is slow.
+        month, day_of_week = calendar["month"].to_numpy(), calendar["dow"].to_numpy()
+        months = [(month == m).astype(float) for m in range(1, 13)]
         columns = [np.ones(len(dates)), calendar["trend_years"].to_numpy()]
-        columns += [(calendar["dow"] == d).to_numpy(float) for d in range(1, 7)]
+        columns += [(day_of_week == d).astype(float) for d in range(1, 7)]
         columns += months[1:]  # January is the reference month
         columns += [today * in_month for in_month in months]
         return np.column_stack(columns)
