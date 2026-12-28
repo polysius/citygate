@@ -54,7 +54,7 @@ def _surge_table(surges: pd.DataFrame, scope: Scope, book: ClaimBook) -> str:
         )
         rows.append([esc(surge_label(surge_m)), probability_cited, lowest_cited])
     headers = ["Storm surge", "Probability", "Lowest share of demand served in any weather year"]
-    return table(headers, rows, numeric=frozenset({1, 2}))
+    return table("Outcomes by storm surge", headers, rows, numeric=frozenset({1, 2}))
 
 
 def _probability_note(surges: pd.DataFrame) -> str:
@@ -182,16 +182,18 @@ def _protection_sentence(
     value_cited = cite_protection_value(scope, book, asset_id, value)
     lowest_cited = cite_protected_lowest_served(scope, book, asset_id, lowest)
     meets = "meets" if lowest >= SERVICE_TARGET else "misses"
-    rests_on = (
-        "The storm is certain in this run." if storm_certain else "The value rests on the assumed surge probabilities."
+    # The probability note above already gives these limits, except when the storm is certain.
+    limits = (
+        "The storm is certain in this run. It prices unserved gas at the filed penalty only and leaves out repair "
+        "costs and safety, so on those counts it understates what protection is worth. The plan also sees each "
+        "weather year's demand in advance, which could bias it either way."
+        if storm_certain else
+        "The value rests on the assumed surge probabilities, and the limits of the premium above apply to it too."
     )
     return (
         f"The flooded site most worth protecting is {site_cited}: it saves {value_cited} of expected cost in the "
         f"plan year, the most a year of protection is worth to the plan, and leaves a worst case of "
-        f"{lowest_cited}, which {meets} the {SERVICE_TARGET:.0%} target of R2. {rests_on} It prices unserved gas "
-        "at the filed penalty only and leaves out repair costs and safety, so on those counts it understates what "
-        "protection is worth. The plan also sees each weather year's demand in advance, which could bias it "
-        "either way."
+        f"{lowest_cited}, which {meets} the {SERVICE_TARGET:.0%} target of R2. {limits}"
     )
 
 
