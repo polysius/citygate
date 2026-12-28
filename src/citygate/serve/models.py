@@ -165,11 +165,11 @@ class Overhaul(BaseModel):
 
 
 class Change(BaseModel):
-    """One figure in the previous run and in this one."""
+    """One figure in the previous run and in this one; None where a run did not store it."""
 
-    before: float
-    after: float
-    change: float
+    before: float | None
+    after: float | None
+    change: float | None  # None unless both runs stored the figure
 
 
 class MovedMonth(BaseModel):
@@ -193,8 +193,8 @@ class SincePrevious(BaseModel):
     peaking_months_dropped: list[str]
     moved_overhauls: list[MovedOverhaul]
     cost_on_held_out_weather: bool  # False when the two expected costs are in sample
-    expected_cost_musd: Change | None  # None when either run did not store it
-    lowest_served_fraction: Change | None  # single worst case; None when either run did not store it
+    expected_cost_musd: Change
+    lowest_served_fraction: Change  # single worst case
 
 
 class PlanResponse(BaseModel):

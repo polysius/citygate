@@ -71,10 +71,11 @@ class PlanSnapshot:
 
 
 def previous_run_sql(run_id: str, graph_name: str) -> str:
-    """The latest run of the same graph that started before ``run_id`` and wrote a plan."""
+    """The latest run of the same graph that started before ``run_id``, finished ok and wrote a plan."""
     return (
         "SELECT r.run_id AS value\nFROM runs AS r\n"
         f"WHERE r.graph = {sql_literal(graph_name)}\n"
+        "  AND r.status = 'ok'\n"
         f"  AND r.started_at < (SELECT started_at FROM runs WHERE run_id = {sql_literal(run_id)})\n"
         "  AND EXISTS (SELECT 1 FROM art_supply_plan AS p WHERE p.run_id = r.run_id)\n"
         "ORDER BY r.started_at DESC\nLIMIT 1"
@@ -164,18 +165,27 @@ def cost_strategy(previous: PlanSnapshot, current: PlanSnapshot) -> str:
     return OPTIMISED_OUT_OF_SAMPLE if held_out else OPTIMISED
 
 
+def stored_figure(rows: pd.DataFrame, column: str, how: str) -> float | None:
+    """One figure over a run's rows, as SQL computes it; None when the run stored no value.
+
+    Without this check pandas sums no values to 0 and averages them to NaN.
+    """
+    if column not in rows or rows[column].isna().all():
+        return None
+    return float(rows[column].agg(how))
+
+
 def expected_cost_musd(run: PlanSnapshot, strategy: str) -> float | None:
     """The mean cost over the weather years; None when the run did not store that strategy."""
     outcomes = run.strategy_outcomes
-    if outcomes.empty:
+    if "strategy" not in outcomes:
         return None
-    mean = outcomes.loc[outcomes["strategy"] == strategy, "total_cost_musd"].mean()
-    return None if pd.isna(mean) else float(mean)
+    return stored_figure(outcomes[outcomes["strategy"] == strategy], "total_cost_musd", "mean")
 
 
 def lowest_served_fraction(run: PlanSnapshot) -> float | None:
     """The lowest served fraction in any fitted weather year and surge; None when the run did not store them."""
-    return None if run.surge_outcomes.empty else float(run.surge_outcomes["served_fraction"].min())
+    return stored_figure(run.surge_outcomes, "served_fraction", "min")
 
 
 def setting_text(value: object) -> str:
@@ -202,16 +212,14 @@ def changed_settings(previous: PlanSnapshot, current: PlanSnapshot) -> list[str]
 
 @dataclass(frozen=True)
 class BeforeAfter:
-    before: float
-    after: float
+    """One figure in the previous run and in this one; None where that run did not store it."""
+
+    before: float | None
+    after: float | None
 
     @property
-    def change(self) -> float:
-        return self.after - self.before
-
-
-def _before_after(before: float | None, after: float | None) -> BeforeAfter | None:
-    return None if before is None or after is None else BeforeAfter(before, after)
+    def change(self) -> float | None:
+        return None if self.before is None or self.after is None else self.after - self.before
 
 
 @dataclass(frozen=True)
@@ -224,8 +232,8 @@ class PlanChanges:
     peaking_dropped: list[str]
     moved_overhauls: list[tuple[str, str | None, str | None]]  # asset, month before, month after
     cost_on_held_out_weather: bool
-    expected_cost_musd: BeforeAfter | None
-    lowest_served_fraction: BeforeAfter | None
+    expected_cost_musd: BeforeAfter
+    lowest_served_fraction: BeforeAfter
     demand_mmcf: BeforeAfter  # expected, over the plan year
     citygate_price: BeforeAfter  # mean over the plan months, $ per Mcf
     changed_settings: list[tuple[str, str | None, str | None]]  # name, before, after; None means the default
@@ -243,7 +251,7 @@ def compare_plans(previous: PlanSnapshot, current: PlanSnapshot) -> PlanChanges:
         return setting_text(run.variables[name]) if name in run.variables else None
 
     def over_the_year(column: str, how: str) -> BeforeAfter:
-        return BeforeAfter(*(float(run.by_month[column].agg(how)) for run in (previous, current)))
+        return BeforeAfter(*(stored_figure(run.by_month, column, how) for run in (previous, current)))
 
     return PlanChanges(
         previous_run_id=previous.run_id,
@@ -255,8 +263,8 @@ def compare_plans(previous: PlanSnapshot, current: PlanSnapshot) -> PlanChanges:
         peaking_dropped=dropped,
         moved_overhauls=overhaul_changes(previous, current),
         cost_on_held_out_weather=strategy == OPTIMISED_OUT_OF_SAMPLE,
-        expected_cost_musd=_before_after(*(expected_cost_musd(run, strategy) for run in (previous, current))),
-        lowest_served_fraction=_before_after(*(lowest_served_fraction(run) for run in (previous, current))),
+        expected_cost_musd=BeforeAfter(*(expected_cost_musd(run, strategy) for run in (previous, current))),
+        lowest_served_fraction=BeforeAfter(*(lowest_served_fraction(run) for run in (previous, current))),
         demand_mmcf=over_the_year("mean_demand_mmcf", "sum"),
         citygate_price=over_the_year("citygate_price", "mean"),
         changed_settings=[

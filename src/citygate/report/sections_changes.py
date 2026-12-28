@@ -28,11 +28,15 @@ from citygate.report.inputs import (
     peaking_changes,
     previous_run_sql,
     setting_text,
+    stored_figure,
 )
 from citygate.report.sections_plan import service
 
 HEADING = '<h2 id="since-previous">What changed since the previous run</h2>'
 NOT_SCHEDULED = "not in the schedule"
+# A figure one of the two runs did not write. It carries no claim.
+NOT_STORED = "not stored"
+NO_PREVIOUS_RUN = "No earlier run of this graph in the warehouse finished ok with a plan to compare with."
 # What a run that did not set a variable used.
 DEFAULT_SETTING = "default"
 
@@ -53,16 +57,19 @@ class _Comparison:
 
     def row(
         self, name: str, expression: str, table_name: str, *conditions: str,
-        before: float, after: float, show: Callable[[float], str], show_change: Callable[[float], str],
+        before: float | None, after: float | None,
+        show: Callable[[float], str], show_change: Callable[[float], str],
     ) -> list[str]:
         """One figure in the previous run, in this run, and the difference. ``name`` is plain text."""
         cells = [
-            self.cite(
+            NOT_STORED if value is None else self.cite(
                 show(value), value, run_select(run.run_id, expression, table_name, *conditions),
                 f"{name}, {which}: {value:.4f}",
             )
             for run, value, which in ((self.previous, before, "previous run"), (self.current, after, "this run"))
         ]
+        if before is None or after is None:
+            return [esc(name), *cells, NOT_STORED]
         change = after - before
         sql = change_select(self.previous.run_id, self.current.run_id, expression, table_name, *conditions)
         cells.append(self.cite(show_change(change), change, sql, f"{name}, change between the runs: {change:.4f}"))
@@ -72,7 +79,7 @@ class _Comparison:
 def since_previous_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimBook) -> str:
     previous = ctx.previous_run
     if previous is None:
-        return f"{HEADING}\n<p>No earlier run of this graph in the warehouse has a plan to compare with.</p>"
+        return f"{HEADING}\n<p>{NO_PREVIOUS_RUN}</p>"
     plan = arts.plan
     current = PlanSnapshot(
         ctx.run_id, ctx.variables, plan.by_month, plan.maintenance, plan.strategy_outcomes, plan.surge_outcomes,
@@ -80,7 +87,7 @@ def since_previous_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
     runs = _Comparison(previous, current, book)
     run_cited = runs.cite(
         previous.run_id, previous.run_id, previous_run_sql(ctx.run_id, ctx.graph_name),
-        f"The latest earlier run of this graph that wrote a plan: {previous.run_id}",
+        f"The latest earlier run of this graph that finished ok and wrote a plan: {previous.run_id}",
     )
 
     # Built in page order so claim numbers read top to bottom.
@@ -95,7 +102,7 @@ def since_previous_section(arts: BriefArtifacts, ctx: BriefContext, book: ClaimB
         [*_demand_and_price_rows(runs), *_setting_rows(runs)], numeric=frozenset({1, 2, 3}),
     )
     return f"""{HEADING}
-<p>This run is compared with run {run_cited}, the latest earlier run of this graph that wrote a plan.
+<p>This run is compared with run {run_cited}, the latest earlier run of this graph that finished ok and wrote a plan.
 {summary}</p>
 <h3>The plan</h3>
 {plan_table}
@@ -189,20 +196,18 @@ def _cost_and_service_rows(runs: _Comparison) -> list[list[str]]:
     strategy = cost_strategy(runs.previous, runs.current)
     held_out = strategy == OPTIMISED_OUT_OF_SAMPLE
     before, after = (expected_cost_musd(run, strategy) for run in (runs.previous, runs.current))
-    if before is not None and after is not None:
-        rows.append(runs.row(
-            f"Expected cost, {'held out weather years' if held_out else 'in sample'}",
-            "avg(total_cost_musd)", "art_plan_strategy_outcomes", f"strategy = {sql_literal(strategy)}",
-            before=before, after=after, show=musd, show_change=signed_musd,
-        ))
+    rows.append(runs.row(
+        f"Expected cost, {'held out weather years' if held_out else 'in sample'}",
+        "avg(total_cost_musd)", "art_plan_strategy_outcomes", f"strategy = {sql_literal(strategy)}",
+        before=before, after=after, show=musd, show_change=signed_musd,
+    ))
     before, after = (lowest_served_fraction(run) for run in (runs.previous, runs.current))
-    if before is not None and after is not None:
-        rows.append(runs.row(
-            "Lowest served fraction in any fitted weather year and surge",
-            "min(served_fraction)", "art_plan_surge_outcomes",
-            before=before, after=after, show=service,
-            show_change=lambda change: f"{signed(change * 100, 2)} points",
-        ))
+    rows.append(runs.row(
+        "Lowest served fraction in any fitted weather year and surge",
+        "min(served_fraction)", "art_plan_surge_outcomes",
+        before=before, after=after, show=service,
+        show_change=lambda change: f"{signed(change * 100, 2)} points",
+    ))
     return rows
 
 
@@ -271,16 +276,17 @@ def _cite_overhaul_month(runs: _Comparison, run: PlanSnapshot, asset: str, month
 
 
 def _demand_and_price_rows(runs: _Comparison) -> list[list[str]]:
-    previous, current = runs.previous.by_month, runs.current.by_month
+    demand = [stored_figure(run.by_month, "mean_demand_mmcf", "sum") for run in (runs.previous, runs.current)]
+    price = [stored_figure(run.by_month, "citygate_price", "mean") for run in (runs.previous, runs.current)]
     return [
         runs.row(
             "Expected demand over the plan year, MMcf", "sum(mean_demand_mmcf)", "art_supply_plan",
-            before=float(previous["mean_demand_mmcf"].sum()), after=float(current["mean_demand_mmcf"].sum()),
+            before=demand[0], after=demand[1],
             show=lambda v: f"{v:,.0f}", show_change=lambda v: signed(v, 0),
         ),
         runs.row(
             "Mean citygate price, $ per Mcf", "avg(citygate_price)", "art_supply_plan",
-            before=float(previous["citygate_price"].mean()), after=float(current["citygate_price"].mean()),
+            before=price[0], after=price[1],
             show=lambda v: f"{v:,.2f}", show_change=lambda v: signed(v, 2),
         ),
     ]

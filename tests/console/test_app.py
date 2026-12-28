@@ -341,7 +341,7 @@ async def test_plan_tab_names_no_move_for_a_run_that_stored_none(small_settings)
         assert "One plan would meet R2" not in _text(app, "#service-target-note")
 
 
-NO_PREVIOUS_RUN = "No earlier run of this graph in the warehouse has a plan to compare with."
+NO_PREVIOUS_RUN = "No earlier run of this graph in the warehouse finished ok with a plan to compare with."
 
 
 @pilot_test
@@ -385,7 +385,7 @@ async def test_plan_tab_lists_what_moved_since_the_previous_run(small_settings):
         assert "Peaking months added: 2027-03\nPeaking months dropped: none" in note
         assert "  CS-B  2027-01 to 2027-02" in note
         assert "Expected cost, in sample: $10.00M to $20.00M (+$10.00M)" in note
-        assert "Expected demand over the plan year: 560 to 560 MMcf (0)" in note
+        assert "Expected demand over the plan year, MMcf: 560 to 560 (0)" in note
         assert "Settings that differ: none" in note
 
 
@@ -395,3 +395,24 @@ async def test_plan_tab_does_not_compare_with_a_run_of_another_graph(small_setti
     app = CitygateConsole(small_settings)
     async with app.run_test(size=SIZE):
         assert _text(app, "#changes") == NO_PREVIOUS_RUN
+
+
+@pilot_test
+async def test_plan_tab_does_not_compare_with_a_failed_run(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("UPDATE runs SET status = 'failed' WHERE run_id = ?", [OLD])
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert _text(app, "#changes") == NO_PREVIOUS_RUN
+
+
+@pilot_test
+async def test_plan_tab_says_which_figures_the_previous_run_did_not_store(small_settings):
+    add_plan_changes(small_settings)
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("DELETE FROM art_plan_strategy_outcomes WHERE run_id = ?", [OLD])
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        note = _text(app, "#changes")
+        assert "Expected cost, in sample: not stored to $20.00M (change not stored)" in note
+        assert "nan" not in note

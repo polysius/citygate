@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
 
 import pandas as pd
@@ -26,8 +26,15 @@ from citygate.decision.capacity_bound import BoundSummary
 from citygate.decision.planning import CEILING_SHORT, NO_PLAN_MEETS, TARGET_MET
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
 from citygate.report.fmt import joined, month_key, musd, plain
-from citygate.report.inputs import MOVED_FRACTION, MOVED_MMCF, PlanChanges
-from citygate.report.sections_changes import DEFAULT_SETTING, NOT_SCHEDULED, signed, signed_musd
+from citygate.report.inputs import MOVED_FRACTION, MOVED_MMCF, BeforeAfter, PlanChanges
+from citygate.report.sections_changes import (
+    DEFAULT_SETTING,
+    NO_PREVIOUS_RUN,
+    NOT_SCHEDULED,
+    NOT_STORED,
+    signed,
+    signed_musd,
+)
 from citygate.report.sections_flood import storm_is_certain
 from citygate.report.sections_plan import (
     SERVICE_TARGET,
@@ -241,14 +248,27 @@ def _monthly_rows(plan: pd.DataFrame, maintenance: pd.DataFrame) -> list[list[st
     return rows
 
 
+def _moved_figure(
+    label: str, figure: BeforeAfter, show: Callable[[float], str], show_change: Callable[[float], str],
+) -> str:
+    """One line for a figure in both runs, saying where a run did not store it."""
+    before, after, change = (
+        NOT_STORED if value is None else shown(value)
+        for value, shown in ((figure.before, show), (figure.after, show), (figure.change, show_change))
+    )
+    if figure.change is None:
+        change = f"change {NOT_STORED}"
+    return f"{label}: {before} to {after} ({change})"
+
+
 def _changes_note(changes: PlanChanges | None, has_plan: bool) -> str:
     """What moved since the previous run. It does not say which input moved which part of the plan."""
     if changes is None:
         if not has_plan:
             return "This run has no supply plan to compare."
-        return "No earlier run of this graph in the warehouse has a plan to compare with."
+        return NO_PREVIOUS_RUN
 
-    lines = [f"Compared with run {changes.previous_run_id}, the latest earlier run of this graph with a plan."]
+    lines = [f"Compared with run {changes.previous_run_id}, the latest earlier run of this graph that finished ok."]
     if changes.previous_plan_span is not None:
         first, last = changes.previous_plan_span
         lines.append(
@@ -270,26 +290,22 @@ def _changes_note(changes: PlanChanges | None, has_plan: bool) -> str:
         f"  {asset}  {before or NOT_SCHEDULED} to {after or NOT_SCHEDULED}"
         for asset, before, after in changes.moved_overhauls
     ]
-    cost = changes.expected_cost_musd
-    if cost is not None:
-        basis = "held out weather years" if changes.cost_on_held_out_weather else "in sample"
-        lines.append(
-            f"Expected cost, {basis}: {musd(cost.before)} to {musd(cost.after)} ({signed_musd(cost.change)})"
-        )
-    served = changes.lowest_served_fraction
-    if served is not None:
-        lines.append(
-            f"Lowest served in any fitted weather year and surge: {service(served.before)} to "
-            f"{service(served.after)} ({signed(served.change * 100, 2)} points)"
-        )
-    demand, price = changes.demand_mmcf, changes.citygate_price
-    lines.append(
-        f"Expected demand over the plan year: {demand.before:,.0f} to {demand.after:,.0f} MMcf "
-        f"({signed(demand.change, 0)})"
-    )
-    lines.append(
-        f"Mean citygate price: ${price.before:,.2f} to ${price.after:,.2f} per Mcf ({signed(price.change, 2)})"
-    )
+    basis = "held out weather years" if changes.cost_on_held_out_weather else "in sample"
+    lines += [
+        _moved_figure(f"Expected cost, {basis}", changes.expected_cost_musd, musd, signed_musd),
+        _moved_figure(
+            "Lowest served in any fitted weather year and surge", changes.lowest_served_fraction,
+            service, lambda change: f"{signed(change * 100, 2)} points",
+        ),
+        _moved_figure(
+            "Expected demand over the plan year, MMcf", changes.demand_mmcf,
+            lambda value: f"{value:,.0f}", lambda change: signed(change, 0),
+        ),
+        _moved_figure(
+            "Mean citygate price, $ per Mcf", changes.citygate_price,
+            lambda value: f"{value:,.2f}", lambda change: signed(change, 2),
+        ),
+    ]
     lines.append(f"Settings that differ: {len(changes.changed_settings) or 'none'}")
     lines += [
         f"  {name}  {before or DEFAULT_SETTING} to {after or DEFAULT_SETTING}"

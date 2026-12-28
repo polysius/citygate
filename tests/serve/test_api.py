@@ -398,3 +398,11 @@ def test_plan_says_what_moved_since_the_previous_run(small_settings):
 def test_plan_does_not_compare_with_a_run_of_another_graph(small_settings):
     move_to_another_graph(small_settings, OLD)
     assert TestClient(create_app(small_settings)).get("/plan").json()["since_previous"] is None
+
+
+def test_plan_gives_null_for_a_cost_the_previous_run_did_not_store(small_settings):
+    add_plan_changes(small_settings)
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("DELETE FROM art_plan_strategy_outcomes WHERE run_id = ?", [OLD])
+    changes = TestClient(create_app(small_settings)).get("/plan").json()["since_previous"]
+    assert changes["expected_cost_musd"] == {"before": None, "after": 20.0, "change": None}

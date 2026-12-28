@@ -262,9 +262,7 @@ def _first_of(month: str | None) -> str | None:
     return None if month is None else f"{month}-01"
 
 
-def _change(figure: BeforeAfter | None) -> models.Change | None:
-    if figure is None:
-        return None
+def _change(figure: BeforeAfter) -> models.Change:
     return models.Change(before=figure.before, after=figure.after, change=figure.change)
 
 
