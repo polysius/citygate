@@ -36,6 +36,12 @@ def test_lift_is_what_offered_customers_enrol_beyond_the_holdout_rate_per_click(
     assert lift.participation.rate_treatment == pytest.approx(0.125)
 
 
+def test_each_click_on_an_offer_counts_because_each_follows_a_showing():
+    # Nobody held out enrols, so all 6 are extra. 20 customers click an offer and 10 of them click it again.
+    events = log(enrolments(OFFERED[:6]) + clicks(OFFERED[:20]) + clicks(OFFERED[:10]))
+    assert estimate_lift(customers(HOLDOUT + OFFERED), events).enrolments_per_click == pytest.approx(6 / 30)
+
+
 def test_the_holdout_noise_is_one_standard_error_of_the_extra_enrolments():
     # Holdout: 4 of 40 enrol. Offered: 40 of 160 enrol, 16 expected anyway, so 24 extra.
     # sqrt(4) holdout enrolments, scaled by 160 / 40 offered per holdout customer, is 8: a third of 24.
@@ -80,7 +86,8 @@ def test_estimate_recovers_what_the_generator_does_after_a_click(world):
     sample, _, events = world
     residential = sample.loc[sample["segment"] == "residential", "customer_id"]
     theirs = events[events["customer_id"].isin(residential)]
-    kinds = theirs.groupby(["customer_id", "offer_id"])["event"].agg(set)
-    clicked = kinds[kinds.map(lambda k: "click" in k)]
-    truth = clicked.map(lambda k: "enroll" in k).mean()
+    enrolled_pairs = theirs[theirs["event"] == "enroll"].merge(
+        theirs[theirs["event"] == "click"][["customer_id", "offer_id"]].drop_duplicates()
+    )
+    truth = len(enrolled_pairs) / (theirs["event"] == "click").sum()
     assert estimate_lift(sample, events).enrolments_per_click == pytest.approx(truth, rel=0.3)

@@ -11,8 +11,9 @@ Ported from two-stage-recsys src/commands/ranking.rs, with the same protocol:
 
 ``enroll_probability`` is the chance that showing a customer an offer causes an enrolment that would not
 have happened otherwise: the calibrated chance they click it, times the extra enrolments each click
-brought against the holdout (lift.py). Lift is measured on residential customers only, and commercial
-recommendations carry the same figure per click.
+brought against the holdout (lift.py), times how this pair's conversion compares with the average click's
+(conversion.py). Lift is measured on residential customers only, and commercial recommendations carry the
+average figure per click.
 
 Everything here is a pure function of data frames; the node adapter in nodes.py reads the warehouse.
 """
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from citygate.recsys.conversion import relative_conversion
 from citygate.recsys.domain import COMMERCIAL, ENGAGED_RATING, offer_segment
 from citygate.recsys.lift import ProgramLift, estimate_lift
 from citygate.recsys.metrics import evaluate
@@ -162,7 +164,7 @@ def evaluate_models(
 
 
 def recommend(
-    ranker: TrainedRanker, stage: Stage, catalogue: Catalogue, lift: ProgramLift, k: int
+    ranker: TrainedRanker, stage: Stage, catalogue: Catalogue, lift: ProgramLift, log: pd.DataFrame, k: int
 ) -> pd.DataFrame:
     """The top ``k`` offers for every customer in the stage, with the enrolments showing each one causes."""
     frame = stage.frame
@@ -175,12 +177,13 @@ def recommend(
     real = items >= 0  # a customer with fewer than k eligible offers gets fewer rows
     users, items, ranks = users[real], items[real], ranks[real]
     top_scores = score_of.loc[list(zip(users, items, strict=True))].to_numpy()
+    conversion = relative_conversion(catalogue.customers, catalogue.offers, log, users, items)
     return pd.DataFrame({
         "customer_id": catalogue.customers["customer_id"].to_numpy()[users],
         "offer_id": catalogue.offers["offer_id"].to_numpy()[items],
         "rank": ranks,
         "score": top_scores,
-        "enroll_probability": ranker.click_probability(top_scores) * lift.enrolments_per_click,
+        "enroll_probability": ranker.click_probability(top_scores) * lift.enrolments_per_click * conversion,
     })
 
 
@@ -230,7 +233,7 @@ def run_recsys(
     serving_stage = stage_for(retrievers_for(full_history), full_history, None)
     lift = estimate_lift(customers, events)
     return RecsysResult(
-        recommendations=recommend(production_ranker, serving_stage, catalogue, lift, config.top_k),
+        recommendations=recommend(production_ranker, serving_stage, catalogue, lift, full_history, config.top_k),
         metrics=metrics,
         candidate_recall=test_stage.candidate_recall,
         ranker_trees=int(evaluation_ranker.model.best_iteration_ or config.ranker.n_estimators),

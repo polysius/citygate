@@ -56,9 +56,6 @@ def test_enrolment_probability_is_the_extra_chance_that_showing_the_offer_causes
     # Three offers shown once cause less than the roughly ten a year that the log's customers saw.
     participation = full_result.lift.participation
     assert 0.002 < per_customer < participation.difference
-    # Each probability is a click chance times the extra enrolments a click brings.
-    click_chance = recs["enroll_probability"] / full_result.lift.enrolments_per_click
-    assert click_chance.between(0, 1).all()
     best = recs.query("rank == 1")["enroll_probability"].mean()
     tenth = recs.query("rank == 10")["enroll_probability"].mean()
     assert best > tenth

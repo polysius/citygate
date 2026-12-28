@@ -141,7 +141,7 @@ def test_uptake_runs_inside_the_time_budget(program):
 
 def test_estimated_uptake_lands_near_what_the_simulator_would_cause(world, full_result):
     """The estimate rests on about 20 enrolments in the holdout, so counting noise alone moves it by about
-    a fifth of its size. The tolerance is two of those, and seed 7 sits 30% below the truth.
+    a fifth of its size. The tolerance is two of those, and seed 7 sits 13% below the truth.
     """
     customers, _, _ = world
     shown = uptake.shown_offers(full_result.recommendations, customers)
