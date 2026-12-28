@@ -14,13 +14,14 @@ from citygate.core.contracts import (
     SupplyTerms,
     plan_months,
 )
+from citygate.decision import planning
 from citygate.decision.planning import plan_supply
 
 MONTHS = plan_months(date(2026, 9, 1))
 JANUARY = 4
 
 
-def _plan(january_demand: float) -> SupplyPlan:
+def _plan(january_demand: float, *, search_break_even: bool = True) -> SupplyPlan:
     """One weather year, a 1,000 MMcf pipeline and 150 MMcf of peaking, with a January that may not fit."""
     demand = np.full((1, 12), 500.0)
     demand[0, JANUARY] = january_demand
@@ -46,7 +47,7 @@ def _plan(january_demand: float) -> SupplyPlan:
     history = pd.DataFrame({
         "month": pd.date_range("2022-01-01", periods=48, freq="MS"), "citygate_price": 5.0,
     })
-    return plan_supply(scenarios, adjustment, terms, capacity, history)
+    return plan_supply(scenarios, adjustment, terms, capacity, history, search_break_even=search_break_even)
 
 
 def test_a_plan_that_misses_the_target_stores_the_moves_that_would_meet_it():
@@ -65,3 +66,12 @@ def test_a_plan_that_meets_the_target_stores_no_moves():
 
     assert plan.break_even.empty
     assert "art_break_even" not in plan.tables()
+
+
+
+def test_a_plan_made_without_the_search_stores_no_moves_even_when_it_misses(monkeypatch):
+    monkeypatch.setattr(planning, "break_even_table", lambda *args, **kwargs: pytest.fail("the search ran"))
+
+    plan = _plan(january_demand=1310.0, search_break_even=False)
+
+    assert plan.break_even.empty

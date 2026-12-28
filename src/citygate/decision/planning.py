@@ -607,8 +607,14 @@ def plan_supply(
     capacity: Capacity,
     gas_monthly: pd.DataFrame,
     time_limit_seconds: float | None = None,
+    search_break_even: bool = False,
 ) -> SupplyPlan:
-    """The expected-cost supply plan and overhaul schedule, compared with the other strategies in and out of sample."""
+    """The expected-cost supply plan and overhaul schedule, compared with the other strategies in and out of sample.
+
+    ``search_break_even`` also searches, when the plan misses the service target, for the smallest moves in
+    capacity or demand that would let one plan meet it. The search re-solves the plan many times, so only
+    the pipeline's plan node asks for it.
+    """
     demand = adjusted_demand(scenarios, adjustment)
     prices = citygate_prices_for_plan(gas_monthly, scenarios.months)
     assumptions = assumptions_from_terms(terms, capacity)
@@ -638,7 +644,7 @@ def plan_supply(
         demand, scenarios.months, prices, terms, capacity, plan.expected_cost_musd, time_limit_seconds
     )
     break_even = pd.DataFrame()
-    if lowest_served_fraction(fitted[OPTIMISED]) < SERVICE_TARGET:
+    if search_break_even and lowest_served_fraction(fitted[OPTIMISED]) < SERVICE_TARGET:
         inputs = PlanInputs(
             months=scenarios.months,
             demand_before_programs=scenarios.total_mmcf,
