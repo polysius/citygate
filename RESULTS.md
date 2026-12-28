@@ -119,6 +119,16 @@ The site most worth protecting is LNG-A: up to $0.40M a year to the plan, and wi
 | LNG-A | peaking | 0.40 | 98.8% | yes |
 | every site | | 0.40 | 98.8% | yes |
 
+#### What meeting R2 costs
+
+Each row is the cheapest plan that serves at least 98% of demand in every fitted weather year under every surge state (R2), with the caveats of the table above. With nothing protected no plan within today's contracts meets R2, so protection's worth under it has no dollar figure.
+
+| Site protected | R2 met | Expected cost ($M) | Change from the optimised plan ($M) | Protection worth under R2 ($M) | Lowest single case served | Nominated (MMcf) | Peaking months | Overhaul months |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| none | no, today's contracted capacity rules it out | | | | | | | |
+| LNG-A | yes | 1,582.50 | -0.40 | | 98.8% | 237,648 | 2027-01, 2027-02 | CS-N-1 2027-06, CS-N-3 2026-10, CS-C-2 2026-11, CS-C-4 2026-11 |
+| every site | yes | 1,582.50 | -0.40 | | 98.8% | 237,648 | 2027-01, 2027-02 | CS-N-1 2027-06, CS-N-3 2026-10, CS-C-2 2026-11, CS-C-4 2026-11 |
+
 ## What-if runs
 
 Each run changes one graph variable and reruns the whole decision cycle. Expected cost is of the fitted plan on the
