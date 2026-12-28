@@ -525,6 +525,7 @@ class SupplyPlan(Artifact):
     SERVICE_TARGET_COLUMNS: ClassVar[tuple[str, ...]] = (
         "asset_id", "status", "ceiling_served_fraction", "expected_cost_musd", "added_cost_musd",
         "protection_value_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months", "overhaul_months",
+        "relative_gap",
     )
     WEATHER_INFORMATION_COLUMNS: ClassVar[tuple[str, ...]] = (
         "plan", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "peaking_months",

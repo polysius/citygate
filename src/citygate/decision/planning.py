@@ -56,6 +56,7 @@ from citygate.decision.optimisation import (
     Outcome,
     ServiceFloorError,
     SolvedPlan,
+    SolveStoppedError,
     SupplyAssumptions,
     SurgeSupply,
     perfect_hindsight_outcome,
@@ -70,6 +71,7 @@ SERVICE_TARGET = 0.98
 TARGET_MET = "met"
 CEILING_SHORT = "ceiling_short"  # some case cannot be served that far, whatever is committed
 NO_PLAN_MEETS = "infeasible"  # each case could be on its own, but no one set of commitments serves them all
+UNDECIDED = "solver could not tell"  # the time limit ran out with neither a plan nor a proof
 
 PRICE_YEARS = 3
 OPTIMISED = "optimised"
@@ -516,7 +518,9 @@ def value_service_target(
         ],
         columns=list(SupplyPlan.SERVICE_TARGET_COLUMNS),
     )
-    numbers = ["ceiling_served_fraction", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf"]
+    numbers = [
+        "ceiling_served_fraction", "expected_cost_musd", "lowest_served_fraction", "nominated_mmcf", "relative_gap",
+    ]
     table[numbers] = table[numbers].astype(float)
     table["added_cost_musd"] = table["expected_cost_musd"] - expected_cost_musd
     unprotected_cost = table.loc[table["asset_id"] == NO_SITE, "expected_cost_musd"].iloc[0]
@@ -533,23 +537,57 @@ def _plan_meeting_target(
     assumptions: SupplyAssumptions,
     time_limit_seconds: float | None,
 ) -> dict:
-    """The row for one capacity. The ceiling is checked first, so a hopeless target is not solved for."""
+    """The row for one capacity. The ceiling is checked first, so a hopeless target is not solved for.
+
+    TARGET_MET and CEILING_SHORT follow the strict verdict used everywhere else, ``served >= SERVICE_TARGET``.
+    The ceiling comes from its own solve, so one a hair below the target may be solver noise: it is only
+    ruled out unsolved when it is short by more than that.
+    """
     ceiling = lowest_ceiling_served_fraction(demand, assumptions)
     if ceiling < SERVICE_TARGET - AT_BOUND_TOLERANCE:
         return {"status": CEILING_SHORT, "ceiling_served_fraction": ceiling}
     try:
-        plan = solve_supply_plan(
-            demand, prices, assumptions, time_limit_seconds=time_limit_seconds, service_floor=SERVICE_TARGET
-        )
-    except ServiceFloorError:
-        return {"status": NO_PLAN_MEETS, "ceiling_served_fraction": ceiling}
+        plan = _find_plan_meeting_target(demand, prices, assumptions, time_limit_seconds)
+    except SolveStoppedError:
+        return {"status": UNDECIDED, "ceiling_served_fraction": ceiling}
+    if plan is None:
+        status = CEILING_SHORT if ceiling < SERVICE_TARGET else NO_PLAN_MEETS
+        return {"status": status, "ceiling_served_fraction": ceiling}
     return {
         "status": TARGET_MET,
         "ceiling_served_fraction": ceiling,
         "expected_cost_musd": plan.expected_cost_musd,
         "lowest_served_fraction": lowest_served_fraction(plan),
         **_commitment_summary(months, plan.commitments),
+        "relative_gap": plan.relative_gap,
     }
+
+
+def _find_plan_meeting_target(
+    demand: np.ndarray, prices: np.ndarray, assumptions: SupplyAssumptions, time_limit_seconds: float | None
+) -> SolvedPlan | None:
+    """A plan whose worst case passes the strict verdict, or None when no attempt finds one.
+
+    The floor with its margin comes first. It rejects a case that can reach the target but not the margin
+    above it, so two more attempts follow. The plan with no floor is the one the optimised and protected
+    figures report, so if it meets the target the study agrees with them. A floor with no margin finds the
+    plans that must pay to reach exactly the target.
+    """
+    attempts = (
+        {"service_floor": SERVICE_TARGET},
+        {},
+        {"service_floor": SERVICE_TARGET, "service_floor_margin": 0.0},
+    )
+    for attempt in attempts:
+        try:
+            plan = solve_supply_plan(
+                demand, prices, assumptions, time_limit_seconds=time_limit_seconds, **attempt
+            )
+        except ServiceFloorError:
+            continue
+        if lowest_served_fraction(plan) >= SERVICE_TARGET:
+            return plan
+    return None
 
 
 def value_weather_information(

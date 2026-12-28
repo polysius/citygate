@@ -66,12 +66,17 @@ DEFAULT_RELATIVE_GAP = 1e-6
 # on its usual date, or else waits for the latest month. It is left out of every reported cost.
 OVERHAUL_TIE_BREAK_MUSD = 1e-4
 
-# A service floor is held this much higher, so the solver's tolerance never leaves a case just short of it.
+# By default a service floor is held this much higher, so the solver's tolerance never leaves a case just short
+# of it. A case that can only just reach the floor needs a margin of zero, and its result checked.
 SERVICE_FLOOR_MARGIN = 1e-6
 
 
 class ServiceFloorError(RuntimeError):
     """No plan serves the asked share of demand in every weather year and surge state."""
+
+
+class SolveStoppedError(RuntimeError):
+    """The solver stopped with neither a plan nor a proof that there is none, as when the time limit runs out."""
 
 
 @dataclass(frozen=True)
@@ -396,10 +401,10 @@ def _decide_alike_until_surge_is_known(
 
 
 def _require_service(
-    solver: pywraplp.Solver, variables: _RecourseVariables, demand: np.ndarray, floor: float
+    solver: pywraplp.Solver, variables: _RecourseVariables, demand: np.ndarray, floor: float, margin: float
 ) -> None:
     """Serve at least ``floor`` of one case's demand over the year, the way ``Outcome.served_fraction`` counts it."""
-    allowed_share = max(1.0 - floor - SERVICE_FLOOR_MARGIN, 0.0)
+    allowed_share = max(1.0 - floor - margin, 0.0)
     solver.Add(sum(variables.unserved) <= allowed_share * float(demand.sum()))
 
 
@@ -431,6 +436,7 @@ def solve_supply_plan(
     time_limit_seconds: float | None = None,
     relative_gap: float = DEFAULT_RELATIVE_GAP,
     service_floor: float | None = None,
+    service_floor_margin: float = SERVICE_FLOOR_MARGIN,
 ) -> SolvedPlan:
     """Minimise expected cost over the scenarios, optionally with commitments fixed.
 
@@ -442,7 +448,8 @@ def solve_supply_plan(
     result's `relative_gap` says how far from optimal that plan may be.
 
     With a `service_floor`, every demand scenario must have at least that share of its year's demand served
-    under every surge state. Raises `ServiceFloorError` when no plan can do that.
+    under every surge state. The floor is held `service_floor_margin` higher, and `ServiceFloorError` is raised
+    when no plan can do that. Raises `SolveStoppedError` when the time runs out before there is a plan or a proof.
     """
     demand_scenarios = np.atleast_2d(demand_scenarios)
     if not (np.isfinite(demand_scenarios).all() and np.isfinite(prices).all()):
@@ -506,7 +513,7 @@ def solve_supply_plan(
     if service_floor is not None:
         for block in blocks:
             for (variables, _), demand in zip(block, demand_scenarios, strict=True):
-                _require_service(solver, variables, demand, service_floor)
+                _require_service(solver, variables, demand, service_floor, service_floor_margin)
 
     probabilities = [sum(state.probability for state in group) for group in groups]
     expected_recourse = sum(
@@ -523,6 +530,8 @@ def solve_supply_plan(
             f"No plan serves {service_floor:.2%} of demand in every weather year and surge state; "
             "capacity_bound gives the most each case could be served"
         )
+    if status == pywraplp.Solver.NOT_SOLVED:
+        raise SolveStoppedError("The solver stopped before it found a supply plan or proved there is none")
     if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
         raise RuntimeError("The supply plan has no solution")
     proven_gap = _relative_gap(solver) if status == pywraplp.Solver.FEASIBLE else 0.0
