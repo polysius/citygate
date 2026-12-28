@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
 import re
 import time
@@ -75,8 +76,8 @@ def test_sections_come_in_the_stated_order(rendered):
     _, _, soup = rendered
     anchors = [h["id"] for h in soup.find_all("h2")]
     assert anchors == [
-        "bottom-line", "assumptions", "matrix", "changes", "maintenance", "flood", "forecast", "candidates",
-        "variance", "quality", "evidence", "method",
+        "bottom-line", "reading", "matrix", "candidates", "flood", "maintenance", "changes", "forecast",
+        "assumptions", "variance", "quality", "evidence", "method",
     ]
 
 
@@ -211,12 +212,49 @@ def test_each_appendix_entry_says_whether_its_query_computes_or_reads(rendered):
     assert "reproduces" not in page_text
 
 
+@pytest.mark.parametrize(
+    ("optimised_cost", "served", "recommendation"),
+    [
+        (120.5, 0.985, "take the optimised plan"),
+        (130.0, 0.985, "no cost reason to take it"),
+        (120.5, 0.90, "does worse than the rule of thumb on"),
+    ],
+)
+def test_the_bottom_line_recommends_only_what_the_figures_support(
+    brief_context, optimised_cost, served, recommendation,
+):
+    plan = make_plan(optimised_cost=optimised_cost, served=served)
+    soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
+    first = soup.find(id="bottom-line").find_next("div", class_="card").find("p")
+
+    assert recommendation in reading_text(first)
+
+
+def test_each_source_marker_shows_the_number_of_its_appendix_entry(rendered):
+    _, _, soup = rendered
+    assert all(link["href"] == f"#c{link.get_text()}" for link in soup.select("a.src"))
+
+
+def test_headings_never_skip_a_level(rendered):
+    _, _, soup = rendered
+    levels = [int(h.name[1]) for h in soup.find_all(["h1", "h2", "h3", "h4"])]
+    assert all(later - earlier <= 1 for earlier, later in itertools.pairwise(levels))
+
+
+def test_every_table_has_column_and_row_headers(rendered):
+    _, _, soup = rendered
+    for data_table in soup.find_all("table"):
+        assert data_table.find("caption")
+        assert data_table.select("thead th[scope=col]")
+        assert all(row.find(["th", "td"]).get("scope") == "row" for row in data_table.select("tbody tr"))
+
+
 def test_terms_cite_their_document_pages(rendered):
     _, claims, soup = rendered
     documents = claims[claims["source_kind"] == "document"]
     assert len(documents) == 9
     assert set(documents["source_ref"]) >= {"gas-supply-plan:p3", "gas-supply-plan:p4"}
-    assert "gas-supply-plan p.3" in soup.find(id="assumptions").find_next("table").get_text()
+    assert "gas-supply-plan, page 3" in soup.find(id="assumptions").find_next("table").get_text()
 
 
 def test_variables_of_the_run_appear_with_their_values(rendered):
@@ -226,7 +264,8 @@ def test_variables_of_the_run_appear_with_their_values(rendered):
 
 
 def headline(soup: BeautifulSoup) -> str:
-    return reading_text(soup.find(id="bottom-line").find_next("div", class_="card").find("strong"))
+    card = soup.find(id="bottom-line").find_next("div", class_="card")
+    return reading_text(card.select_one("p:not(.analysis) > strong"))
 
 
 def test_bottom_line_headlines_the_out_of_sample_saving_and_labels_the_in_sample_one(rendered):
@@ -269,8 +308,8 @@ def test_requirement_matrix_marks_each_cell(rendered):
     _, claims, soup = rendered
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
     cells = [[td.select_one("span.tag").get_text() if td.select_one("span.tag") else None
-              for td in row.find_all("td")[1:]] for row in rows]
-    assert cells == [["Y", "P"], ["P", "N"], ["Y", "Y"]]
+              for td in row.find_all("td")] for row in rows]
+    assert cells == [["Met", "Near miss"], ["Near miss", "Missed"], ["Met", "Met"]]
     assert set(claims["verdict"]) >= {"Y", "P"}
 
 
@@ -287,7 +326,7 @@ def test_a_failing_requirement_turns_the_card_to_N(artifacts, run, brief_context
     html, _ = render_brief(worse, brief_context)
     soup = parse(html)
     card = soup.find(id="strategy-optimised")
-    assert card.select_one("h3 .tag").get_text() == "N"
+    assert card.select_one("h3 .tag").get_text() == "Missed"
     assert "Fails R1, R2, R3" in card.get_text()
 
 
@@ -297,7 +336,7 @@ def test_one_badly_served_storm_fails_r2_though_the_year_average_passes(brief_co
     plan.surge_outcomes.loc[stormy_coldest, "served_fraction"] = 0.90
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     card = soup.find(id="strategy-optimised")
-    assert card.select_one("h3 .tag").get_text() == "N"
+    assert card.select_one("h3 .tag").get_text() == "Missed"
     assert "Fails R2" in card.get_text()
 
 
@@ -309,7 +348,7 @@ def test_a_worst_case_just_under_the_target_does_not_print_as_the_target(brief_c
     plan.surge_outcomes.loc[stormy_coldest, "served_fraction"] = 0.97963
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
-    r2_optimised = rows[1].find_all("td")[1].get_text()
+    r2_optimised = rows[1].find_all("td")[0].get_text()
     assert "97.96%" in r2_optimised and "98.0%" not in r2_optimised
     assert "97.96% of demand" in section_text(soup, "flood")
 
@@ -319,8 +358,8 @@ def test_r2_is_unknown_for_a_strategy_whose_worst_case_the_run_did_not_store(bri
     plan = dataclasses.replace(plan, strategies=plan.strategies.drop(columns="lowest_served_fraction"))
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
-    r2_rule = rows[1].find_all("td")[2]
-    assert r2_rule.select_one("span.tag").get_text() == "unknown"
+    r2_rule = rows[1].find_all("td")[1]
+    assert r2_rule.select_one("span.tag").get_text() == "Unknown"
 
 
 def stormy_coldest_case(plan, served: float, *, bound: float) -> None:
@@ -334,7 +373,7 @@ def stormy_coldest_case(plan, served: float, *, bound: float) -> None:
 def r2_of_the_optimised_plan(plan, brief_context) -> str:
     soup = parse(render_brief(make_artifacts(plan=plan), brief_context)[0])
     rows = soup.find(id="matrix").find_next("div", class_="table-wrap").select("tbody tr")
-    return " ".join(rows[1].find_all("td")[1].get_text().split())
+    return " ".join(rows[1].find_all("td")[0].get_text().split())
 
 
 def test_r2_says_a_worst_case_at_the_ceiling_is_a_capacity_limit(brief_context):
@@ -616,7 +655,7 @@ def test_a_crack_derate_shows_its_asset_reason_and_evidence(brief_context):
 def test_each_overhaul_is_listed_with_its_window_usual_date_and_chosen_month(rendered):
     _, _, soup = rendered
     rows = soup.find(id="maintenance").find_next("table").select("tbody tr")
-    assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
+    assert [[reading_text(td) for td in row.find_all(["th", "td"])] for row in rows] == [
         ["CS-A-2", "Nov 2026", "Mar 2027", "6 Mar 2027", "Nov 2026", "no"],
         ["CS-C-1", "Nov 2026", "Jun 2027", "4 Jun 2027", "Jun 2027", "yes"],
     ]
@@ -654,7 +693,7 @@ def test_the_flood_section_reports_the_premium_the_surge_states_and_the_worst_ca
     text = section_text(soup, "flood")
     assert "$0.40M" in text
     rows = soup.find(id="flood").find_next("table").select("tbody tr")
-    assert [[reading_text(td) for td in row.find_all("td")] for row in rows] == [
+    assert [[reading_text(td) for td in row.find_all(["th", "td"])] for row in rows] == [
         ["No surge", "90.0%", "97.3%"],
         ["3 m surge", "10.0%", "96.3%"],
     ]
@@ -671,8 +710,9 @@ def test_the_flood_section_names_the_site_most_worth_protecting(rendered):
 
     assert "most worth protecting is LNG-A: it saves $0.30M" in text
     assert "worst case of 97.5%, which misses the 98% target of R2" in text
-    assert "leaves out repair costs and safety, so on those counts it understates what protection is worth" in text
-    assert "could bias it either way" in text
+    assert "the limits of the premium above apply to it too" in text
+    assert "repair costs and safety are left out" in text
+    assert "could bias the premium either way" in text
     assert "lower bound" not in text
     site = claims[claims["text"].str.startswith("Flooded site whose protection")]
     assert list(site["method"]) == ["recomputes"]
@@ -686,6 +726,7 @@ def test_the_protection_of_a_site_under_a_certain_storm_rests_on_no_probabilitie
     text = section_text(parse(render_brief(built, brief_context)[0]), "flood")
 
     assert "The storm is certain in this run." in text
+    assert "leaves out repair costs and safety, so on those counts it understates what protection is worth" in text
     assert "assumed surge probabilities" not in text
     assert "lower bound" not in text
 
@@ -761,8 +802,8 @@ def test_forecast_section_reports_champion_mase_coverage_drift_and_spread(render
 def test_forecast_section_shows_the_honest_error_and_labels_the_known_weather_one_a_diagnostic(rendered):
     _, _, soup = rendered
     table = soup.find(id="forecast").find_next("table")
-    headers = [th.get_text() for th in table.select("th")]
-    first_row = [reading_text(td) for td in table.select_one("tbody tr").find_all("td")]
+    headers = [th.get_text() for th in table.select("thead th")]
+    first_row = [reading_text(td) for td in table.select_one("tbody tr").find_all(["th", "td"])]
     assert first_row[headers.index("Champion MASE")] == "0.620"
     assert first_row[headers.index("Champion MASE given actual weather (diagnostic)")] == "0.440"
     text = section_text(soup, "forecast")

@@ -10,8 +10,8 @@ from citygate.decision.planning import (
     OPTIMISED_FIXED_MAINTENANCE_OUT_OF_SAMPLE,
     OPTIMISED_OUT_OF_SAMPLE,
 )
-from citygate.report.evidence import ClaimBook, Scope, esc, sql_literal
-from citygate.report.fmt import analysis, month_key, month_label, musd, table
+from citygate.report.evidence import ClaimBook, Scope, sql_literal
+from citygate.report.fmt import analysis, day_label, month_key, month_label, musd, table, unbroken
 from citygate.report.inputs import BriefArtifacts, BriefContext
 from citygate.report.sections_plan import Comparison, cite_strategy_figure, cost_gap_sql, has_held_out, strategy_row
 
@@ -40,18 +40,13 @@ SCHEDULE_COLUMNS = (
 NO_DIFFERENCE_MUSD = 0.005
 
 
-def _date_label(day: object) -> str:
-    stamp = pd.Timestamp(day)
-    return f"{stamp.day} {stamp:%b %Y}"
-
-
 def _cell(column: str, value: object) -> tuple[str, str]:
     """What the table shows for a schedule value, and what the claim's query answers."""
     if column == "kept_usual_date":
         answer = "yes" if value else "no"
         return answer, answer
     if column == "rule_start_date":
-        return _date_label(value), pd.Timestamp(value).strftime("%Y-%m-%d")
+        return day_label(value), pd.Timestamp(value).strftime("%Y-%m-%d")
     return month_label(value), month_key(value)
 
 
@@ -84,7 +79,7 @@ def _cite_cell(
 def _schedule_table(arts: BriefArtifacts, plan_scope: Scope, jobs_scope: Scope, book: ClaimBook) -> str:
     rows = [
         [
-            esc(job["asset_id"]),
+            unbroken(job["asset_id"]),
             *(
                 _cite_cell(book, plan_scope, jobs_scope, str(job["asset_id"]), column, title, job[column])
                 for column, title in SCHEDULE_COLUMNS
@@ -92,7 +87,7 @@ def _schedule_table(arts: BriefArtifacts, plan_scope: Scope, jobs_scope: Scope, 
         ]
         for job in arts.plan.maintenance.to_dict("records")
     ]
-    return table(["Asset", *(title for _, title in SCHEDULE_COLUMNS)], rows)
+    return table("Overhaul windows and chosen months", ["Asset", *(title for _, title in SCHEDULE_COLUMNS)], rows)
 
 
 def _moved_sentence(arts: BriefArtifacts, scope: Scope, book: ClaimBook) -> str:

@@ -103,7 +103,14 @@ class ClaimBook:
             )
             self._claims.append(claim)
             self._by_key[key] = claim
-        return f'<b>{esc(shown)}</b> <a class="src" href="#{claim.claim_id}">{esc(claim.label)}</a>'
+        # The number is the entry's position in the appendix. No space, so it stays on the figure's line.
+        number = claim.claim_id.removeprefix("c")
+        # A one-word figure such as an asset id stays whole; a longer list of words may wrap.
+        unbroken = "" if " " in shown else ' class="nowrap"'
+        return (
+            f'<b{unbroken}>{esc(shown)}</b><a class="src" href="#{claim.claim_id}" '
+            f'aria-label="Source {number}: {esc(claim.label)}">{number}</a>'
+        )
 
     def cite_artifact(
         self, scope: Scope, shown: str, *, text: str, value: float | str, sql: str,
@@ -149,9 +156,11 @@ def render_appendix(claims: tuple[Claim, ...]) -> str:
     entries = "\n".join(_appendix_entry(c) for c in claims)
     return (
         '<h2 id="evidence">Evidence appendix</h2>\n'
-        "<p>Each entry gives the source of one claim. Run the query against the run's warehouse to get the "
-        "claimed value as the column <code>value</code>. "
-        f"{method_summary(claims)}</p>\n"
+        "<p>The numbers in brackets in the text point to these entries. Each gives the source of one claim and, "
+        "behind \"Show the query\", the SQL to run against the run's warehouse (its database) to get the claimed "
+        "value as the column <code>value</code>. The source kind is <b>document</b> for a page of a filed "
+        "document, <b>artifact</b> for a result the run stored, and <b>sql</b> for a query over stored rows or "
+        "the run's own record.</p>\n"
         f'<ol class="evidence">\n{entries}\n</ol>'
     )
 
@@ -171,6 +180,7 @@ def _appendix_entry(claim: Claim) -> str:
         f"<p>{esc(claim.text)}</p>\n"
         f'<div class="meta"><div>Source kind: <b>{esc(claim.source_kind)}</b></div>'
         f"<div>Source: <b>{esc(claim.source_ref)}</b></div></div>\n"
+        f"<details><summary>Show the query</summary>\n"
         f"<p>{METHOD_NOTES[claim.method]}</p>\n"
-        f'<pre class="sql"><code>{esc(claim.sql)}</code></pre>\n</li>'
+        f'<pre class="sql"><code>{esc(claim.sql)}</code></pre>\n</details>\n</li>'
     )
