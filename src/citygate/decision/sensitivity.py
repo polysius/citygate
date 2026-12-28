@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 
 from citygate.core.contracts import Capacity, SupplyTerms, SurgeCapacity
+from citygate.decision.assumptions import assumptions_from_terms, lowest_served_fraction
 from citygate.decision.optimisation import SolvedPlan, SupplyAssumptions, solve_supply_plan
-from citygate.decision.planning import assumptions_from_terms, lowest_served_fraction
 
 STEP = 0.10
 BASELINE = "baseline"

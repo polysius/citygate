@@ -40,6 +40,7 @@ SELECT asset_id, resource, protected_cost_musd, value_musd, lowest_served_fracti
 FROM art_site_protection WHERE run_id = ?"""
 
 SERVICE_TARGET_SQL = "SELECT * FROM art_service_target WHERE run_id = ?"
+BREAK_EVEN_SQL = "SELECT * FROM art_break_even WHERE run_id = ?"
 
 WEATHER_INFORMATION_SQL = "SELECT * FROM art_weather_information WHERE run_id = ?"
 
@@ -237,6 +238,18 @@ def service_target(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
     known = list(SupplyPlan.SERVICE_TARGET_COLUMNS)
     extra = [column for column in found.columns if column not in (*known, "run_id", "artifact_id")]
     return ordered.reindex(columns=known + extra).reset_index(drop=True)
+
+
+def break_even(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
+    """The smallest move in each assumption that lets one plan meet the service target, least first.
+
+    Empty for a run whose optimised plan meets the target, and for one written before the moves were stored.
+    """
+    found = _read(warehouse, "art_break_even", BREAK_EVEN_SQL, run_id)
+    if found.empty:
+        return found
+    ordered = found.sort_values(["plan_move", "ceiling_move"], kind="stable")
+    return ordered[list(SupplyPlan.BREAK_EVEN_COLUMNS)].reset_index(drop=True)
 
 
 def weather_information(warehouse: Warehouse, run_id: str) -> pd.DataFrame:
@@ -443,6 +456,7 @@ class RunView:
     capacity_ceiling: BoundSummary | None
     site_protection: pd.DataFrame
     service_target: pd.DataFrame
+    break_even: pd.DataFrame
     weather_information: pd.DataFrame
     weather_year_count: int  # the years the scenarios replayed
     requested_weather_year_count: int
@@ -467,6 +481,7 @@ def load_run(warehouse: Warehouse, run_id: str) -> RunView:
         capacity_ceiling=capacity_ceiling(surge_cases(warehouse, run_id)),
         site_protection=site_protection(warehouse, run_id),
         service_target=service_target(warehouse, run_id),
+        break_even=break_even(warehouse, run_id),
         weather_information=weather_information(warehouse, run_id),
         weather_year_count=weather_year_count(warehouse, run_id),
         requested_weather_year_count=requested_weather_year_count(warehouse, run_id),

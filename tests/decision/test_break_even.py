@@ -8,10 +8,11 @@ import pandas as pd
 import pytest
 
 from citygate.core.contracts import Capacity, SupplyTerms, SurgeCapacity, plan_months
-from citygate.decision import break_even
+from citygate.decision import assumptions, break_even
 from citygate.decision.break_even import DIRECTIONS, break_even_table
 from citygate.decision.capacity_bound import lowest_ceiling_served_fraction
-from citygate.decision.optimisation import ServiceFloorError, solve_supply_plan
+from citygate.decision.optimisation import ServiceFloorError, SolveStoppedError, solve_supply_plan
+from citygate.decision.planning import TARGET_MET, value_service_target
 from citygate.decision.sensitivity import INPUTS, PlanInputs
 
 MONTHS = plan_months(date(2026, 9, 1))
@@ -55,14 +56,14 @@ def _only_pipeline(monkeypatch):
 
 
 def _solver_that_fails_below(monkeypatch, pipeline_mmcf, error):
-    """A plan with a service floor raises ``error`` until the pipeline reaches ``pipeline_mmcf``."""
+    """Every search for a plan meeting the target raises ``error`` until the pipeline reaches ``pipeline_mmcf``."""
 
-    def solve(demand, prices, assumptions, **options):
-        if options.get("service_floor") and np.max(assumptions.pipeline_capacity) < pipeline_mmcf - 1e-6:
+    def solve(demand, prices, supply, **options):
+        if np.max(supply.pipeline_capacity) < pipeline_mmcf - 1e-6:
             raise error
-        return solve_supply_plan(demand, prices, assumptions, **options)
+        return solve_supply_plan(demand, prices, supply, **options)
 
-    monkeypatch.setattr(break_even, "solve_supply_plan", solve)
+    monkeypatch.setattr(assumptions, "solve_supply_plan", solve)
 
 
 def test_each_input_breaks_even_where_its_shortfall_is_made_up():
@@ -109,7 +110,7 @@ def test_a_plan_can_need_a_larger_move_than_the_ceiling(monkeypatch):
 
 def test_a_solve_stopped_without_proof_leaves_the_plan_move_as_an_upper_bound(monkeypatch):
     _only_pipeline(monkeypatch)
-    _solver_that_fails_below(monkeypatch, 1100.0, RuntimeError("time limit"))
+    _solver_that_fails_below(monkeypatch, 1100.0, SolveStoppedError("time limit"))
 
     row = break_even_table(_inputs()).iloc[0]
 
@@ -119,13 +120,32 @@ def test_a_solve_stopped_without_proof_leaves_the_plan_move_as_an_upper_bound(mo
 
 def test_no_answer_from_the_solver_is_reported_as_unknown(monkeypatch):
     _only_pipeline(monkeypatch)
-    _solver_that_fails_below(monkeypatch, np.inf, RuntimeError("time limit"))
+    _solver_that_fails_below(monkeypatch, np.inf, SolveStoppedError("time limit"))
 
     row = break_even_table(_inputs()).iloc[0]
 
     assert row["status"] == break_even.UNKNOWN
     assert row["ceiling_move"] == pytest.approx(0.024)
     assert pd.isna(row["plan_move"])
+
+
+@pytest.mark.parametrize("served_at_most", [0.98 + 5e-7, 0.98 - 5e-8])
+def test_a_target_the_service_target_study_calls_met_needs_no_move(monkeypatch, served_at_most):
+    """The best any plan serves is within solver noise of the target, closer than the service floor's margin."""
+    _only_pipeline(monkeypatch)
+    # January can get 1,150 MMcf, and the other months 5,500 MMcf between them.
+    january = (1150.0 + 5500.0 * (1 - served_at_most)) / served_at_most
+    inputs = _inputs(january_demand=january)
+    study = value_service_target(
+        inputs.demand(), MONTHS, inputs.prices, inputs.terms, inputs.capacity, expected_cost_musd=0.0
+    )
+    met = study.set_index("asset_id").loc["no site", "status"] == TARGET_MET
+
+    row = break_even_table(inputs).iloc[0]
+
+    assert (row["plan_move"] == 0.0) == met
+    if met:
+        assert (row["ceiling_move"], row["status"]) == (0.0, break_even.FOUND)
 
 
 def test_the_ceiling_never_falls_as_an_input_moves_toward_the_target():

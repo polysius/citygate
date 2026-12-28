@@ -163,6 +163,19 @@ def make_weather_information(optimised_cost: float) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
 
 
+def make_break_even() -> pd.DataFrame:
+    """The smallest synthetic move is in the pipeline; peaking needs more, and no storage move was found."""
+    rows = [
+        ("Pipeline capacity", "synthetic", "up", 0.003, 0.003, 101.0, 1.0, 0.0, "found"),
+        ("Storage capacity", "synthetic", "up", None, None, None, None, None, "beyond 50%"),
+        ("Peaking capacity", "synthetic", "up", 0.065, 0.065, 99.0, -1.0, 0.0, "found"),
+        ("Demand level", "real", "down", 0.002, 0.002, 96.0, -4.0, 0.0, "found"),
+    ]
+    table = pd.DataFrame(rows, columns=list(SupplyPlan.BREAK_EVEN_COLUMNS))
+    numbers = ["ceiling_move", "plan_move", "cost_musd", "added_cost_musd", "relative_gap"]
+    return table.astype({column: float for column in numbers})
+
+
 def make_service_target(optimised_cost: float, *, unprotected_met: bool = True) -> pd.DataFrame:
     """Meeting the target costs $1.20M more than the optimised plan, and $0.20M more with LNG-A protected."""
     rows = [

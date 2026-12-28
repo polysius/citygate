@@ -197,7 +197,7 @@ def render_results(baseline: Tables, what_ifs: Sequence[tuple[str, Tables]], ben
         peaking_sentence=peaking_sentence(plan),
         weather_information=weather_information_section(baseline),
         sensitivity=sensitivity_section(baseline),
-        break_even=break_even_section(baseline["eval_break_even"], strategy_cost(baseline, OPTIMISED)),
+        break_even=break_even_section(baseline["art_break_even"], strategy_cost(baseline, OPTIMISED)),
         maintenance=maintenance_section(baseline),
         flood=flood_section(baseline),
         what_if_table=what_if_table(baseline, what_ifs),

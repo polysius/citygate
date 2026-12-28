@@ -260,7 +260,7 @@ def _tables(**replaced):
         "eval_uptake_truth": pd.DataFrame({"true_enroll_probability": [0.02, 0.01]}),
         "eval_model_value": _model_value(),
         "eval_sensitivity": _sensitivity(price_down=0.9796),
-        "eval_break_even": _break_even(),
+        "art_break_even": _break_even(),
         "eval_weather_resamples": _weather_resamples(),
         "art_recsys_metrics": pd.DataFrame({
             "model": ["popularity", "two_stage_ranker"], "recall_at_10": [0.2, 0.3],
@@ -771,7 +771,6 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
     monkeypatch.setattr(results_run, "value_models", lambda *args: _model_value())
     monkeypatch.setattr(results_run, "plan_inputs_of", lambda *args: None)
     monkeypatch.setattr(results_run, "sensitivity_table", lambda *args, **kwargs: _sensitivity())
-    monkeypatch.setattr(results_run, "break_even_table", lambda *args, **kwargs: _break_even())
     monkeypatch.setattr(results_run, "_weather_resamples", lambda *args: _weather_resamples())
     monkeypatch.setattr(results_run, "_plan_backtest", lambda *args: _plan_backtest())
     out = tmp_path / "RESULTS.md"
@@ -785,6 +784,8 @@ def test_generating_runs_the_baseline_and_each_what_if_and_writes_their_numbers(
     assert (tmp_path / "data" / "real" / "gas.csv").exists()
     text = out.read_text(encoding="utf-8")
     assert "| None (baseline) | 101.0 | |" in text
+    # The break-even moves are the ones the baseline run stored.
+    assert "| Pipeline capacity | synthetic | +0.3% | +0.4% | 101.2 |" in text
     assert "| `temperature_shift_f=-3` | 104.0 | +3.0 |" in text
 
 
@@ -971,6 +972,21 @@ def test_the_break_even_section_says_so_when_no_move_gave_a_plan():
     table = _break_even().iloc[[2]].assign(input="Demand level", source="real", direction="down")
 
     assert "No single move searched, up to 50%, gave a plan" in break_even_section(table, baseline_cost_musd=100.0)
+
+
+def test_the_break_even_section_says_no_move_was_searched_for_a_plan_that_meets_the_target():
+    section = break_even_section(_break_even().head(0), baseline_cost_musd=100.0)
+
+    assert section.startswith("### How far today's assumptions are from R2")
+    assert "meets R2 on today's inputs, so no move was searched" in section
+
+
+def test_a_run_that_stored_no_break_even_table_reads_as_an_empty_one():
+    with Warehouse() as warehouse:
+        found = results_run._run_rows(warehouse, "art_break_even", "run-1")
+
+    assert found.empty
+    assert list(found.columns) == list(BREAK_EVEN_COLUMNS)
 
 
 def test_the_page_puts_the_break_even_margins_under_what_moves_the_plan():

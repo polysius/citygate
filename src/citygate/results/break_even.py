@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import pandas as pd
 
-from citygate.decision.break_even import DEMAND_LEVEL, LARGEST_MOVE, MOVE_PRECISION, UP
+from citygate.decision.break_even import LARGEST_MOVE, MOVE_PRECISION, UP, move_words
 from citygate.decision.planning import SERVICE_TARGET
 from citygate.report.fmt import joined
 from citygate.results.fmt import change_or_none, is_tie, markdown_table
 
 
 def break_even_section(table: pd.DataFrame, baseline_cost_musd: float) -> str:
-    """The subsection from a ``break_even_table``. Inputs needing the least move come first."""
+    """The subsection from a ``break_even_table``. Inputs needing the least move come first.
+
+    The table is empty when the run's optimised plan meets the service target.
+    """
+    heading = "### How far today's assumptions are from R2"
+    if table.empty:
+        return f"{heading}\n\nThe optimised plan meets R2 on today's inputs, so no move was searched."
     ordered = table.sort_values(["plan_move", "ceiling_move"], kind="stable")
     header = [
         "Input", "Data", "Smallest move for each case on its own", "Smallest move for one plan",
         "Cost of that plan ($M), fitted years", "Change from the optimised plan", "Search result",
     ]
     return "\n\n".join([
-        "### How far today's assumptions are from R2",
+        heading,
         _paragraph(ordered, baseline_cost_musd),
         markdown_table(header, [_table_row(row) for row in ordered.itertuples()]),
     ])
@@ -65,10 +71,7 @@ def _smallest_move_sentence(ordered: pd.DataFrame, baseline_cost_musd: float) ->
     if best["plan_move"] == 0:
         return f"A plan meets {target} on today's inputs, so no move is needed."
     ties = planned[planned["plan_move"] == best["plan_move"]]
-    moves = [
-        f"{row.plan_move:.1%} {'more' if row.direction == UP else 'less'} {_noun(row.input)}"
-        for row in ties.itertuples()
-    ]
+    moves = [f"{row.plan_move:.1%} {move_words(row.input, row.direction)}" for row in ties.itertuples()]
     sentence = f"The smallest move found that lets one plan meet {target} is {joined(moves)}"
     if len(ties) == 1:
         change = best["added_cost_musd"]
@@ -78,10 +81,6 @@ def _smallest_move_sentence(ordered: pd.DataFrame, baseline_cost_musd: float) ->
             "optimised plan on today's inputs"
         )
     return sentence + "."
-
-
-def _noun(name: str) -> str:
-    return "demand" if name == DEMAND_LEVEL else name.lower()
 
 
 def _table_row(row) -> list[str]:

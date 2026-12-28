@@ -19,6 +19,7 @@ from citygate.report.nodes import ARTIFACT_PINS, register
 from tests.report.builders import (
     MONTHS,
     make_artifacts,
+    make_break_even,
     make_capacity,
     make_findings,
     make_forecast,
@@ -509,6 +510,34 @@ def test_the_bottom_line_states_no_price_for_a_target_the_plan_already_meets(run
     plan.surge_outcomes["served_fraction"] = 0.99
 
     assert cost_of_target_sentence(run, brief_context, plan) == ""
+
+
+def test_the_bottom_line_says_how_small_a_move_would_let_one_plan_meet_r2(run, brief_context):
+    plan = dataclasses.replace(plan_missing_r2_below_the_ceiling(), break_even=make_break_even())
+
+    sentence = bottom_line_r2(run, brief_context, plan)
+
+    assert sentence.endswith(
+        "One plan would meet R2 with 0.3% more pipeline capacity or 0.2% less demand; the capacities are assumptions "
+        "of the twin, not data, so the verdict turns on how accurate they are."
+    )
+    assert "peaking" not in sentence
+
+
+@pytest.mark.parametrize("moves", [[], ["Storage capacity"]])
+def test_the_bottom_line_names_no_move_when_none_was_found(run, brief_context, moves):
+    table = make_break_even()
+    plan = dataclasses.replace(
+        plan_missing_r2_below_the_ceiling(), break_even=table[table["input"].isin(moves)]
+    )
+
+    assert "One plan would meet R2" not in bottom_line_r2(run, brief_context, plan)
+
+
+def test_the_bottom_line_names_no_move_when_a_plan_meets_r2_on_todays_inputs(run, brief_context):
+    plan = dataclasses.replace(plan_missing_r2_below_the_ceiling(), break_even=make_break_even().assign(plan_move=0.0))
+
+    assert "One plan would meet R2" not in bottom_line_r2(run, brief_context, plan)
 
 
 def plan_missing_r2_at_the_ceiling(*, protected_lowest: dict[str, float] | None = None):

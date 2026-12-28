@@ -12,7 +12,7 @@ import pandas as pd
 from citygate.agent.benchmark import load_questions
 from citygate.core.settings import DEFAULT_SEED, Settings
 from citygate.core.warehouse import Warehouse
-from citygate.decision.break_even import break_even_table
+from citygate.decision.break_even import COLUMNS as BREAK_EVEN_COLUMNS
 from citygate.decision.nodes import PLAN_TIME_LIMIT_SECONDS
 from citygate.decision.plan_backtest import CurrentSystem, plan_backtest
 from citygate.decision.sensitivity import PlanInputs, sensitivity_table
@@ -36,7 +36,7 @@ RUN_TABLES = (
     "art_asset_health", "art_asset_health_metrics", "art_inspection_metrics", "art_inspection_findings",
     "art_recommendations", "art_recsys_metrics", "art_revenue_variance", "art_brief_claims",
     "art_plan_strategy_outcomes", "art_plan_surge_outcomes", "art_capacity_surge_states", "art_site_protection",
-    "art_weather_information", "art_service_target",
+    "art_weather_information", "art_service_target", "art_break_even",
 )
 WORLD_TABLES = ("eval_inspection_truth", "dim_customer", "dim_offer", "fct_interactions")
 
@@ -83,7 +83,6 @@ def write_results(out: Path, data_dir: Path | None, real_dir: Path) -> None:
             "eval_scenario_backtest": _scenario_backtest(warehouse, baseline, [tables for _, tables in what_ifs]),
             "eval_model_value": value_models(warehouse, baseline_id, settings),
             "eval_sensitivity": sensitivity_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
-            "eval_break_even": break_even_table(plan_inputs, time_limit_seconds=PLAN_TIME_LIMIT_SECONDS),
             "eval_weather_resamples": _weather_resamples(plan_inputs),
             "eval_plan_backtest": _plan_backtest(warehouse, baseline, baseline_id),
         }
@@ -156,6 +155,13 @@ def _run(settings: Settings, variables: dict[str, str]) -> str:
 
 def read_run(warehouse: Warehouse, run_id: str) -> Tables:
     """The tables RESULTS.md reads, holding only this run's rows where a table keeps several runs."""
-    tables = {name: warehouse.query(f"SELECT * FROM {name} WHERE run_id = ?", [run_id]) for name in RUN_TABLES}
+    tables = {name: _run_rows(warehouse, name, run_id) for name in RUN_TABLES}
     tables.update({name: warehouse.query(f"SELECT * FROM {name}") for name in WORLD_TABLES})
     return tables
+
+
+def _run_rows(warehouse: Warehouse, table: str, run_id: str) -> pd.DataFrame:
+    # Only a plan that misses the service target writes break-even moves, so no run may have made the table.
+    if table == "art_break_even" and not warehouse.has_table(table):
+        return pd.DataFrame(columns=list(BREAK_EVEN_COLUMNS))
+    return warehouse.query(f"SELECT * FROM {table} WHERE run_id = ?", [run_id])

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from citygate.core.contracts import EVERY_SITE, NO_SITE
+from citygate.decision.break_even import DEMAND_LEVEL, move_words
 from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import (
     MEAN_WEATHER,
@@ -22,6 +23,7 @@ from citygate.decision.planning import (
     UNDECIDED,
     sites_by_value,
 )
+from citygate.decision.sensitivity import SYNTHETIC
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
 from citygate.report.fmt import analysis, joined, month_key, month_label, musd, plain, served_percent, table, tag
 from citygate.report.inputs import BriefArtifacts, BriefContext
@@ -318,6 +320,42 @@ def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> s
     )
 
 
+BREAK_EVEN_TABLE = "art_break_even"
+
+
+def _break_even_sentence(plan, scope: Scope, book: ClaimBook) -> str:
+    """How small a move in one assumption would let one plan meet R2; empty when none is known.
+
+    It names the smallest move in a synthetic capacity or limit, and the move in demand.
+    """
+    if plan.break_even.empty:
+        return ""
+    # A move of zero means a plan meets R2 on today's inputs, which the price item states.
+    moves = plan.break_even[plan.break_even["plan_move"] > 0]
+    capacities = moves[moves["source"] == SYNTHETIC].sort_values("plan_move", kind="stable").head(1)
+    named = [_cite_move(scope, book, row) for row in capacities.itertuples()]
+    named += [_cite_move(scope, book, row) for row in moves[moves["input"] == DEMAND_LEVEL].itertuples()]
+    if not named:
+        return ""
+    sentence = f" One plan would meet R2 with {' or '.join(named)}"
+    if capacities.empty:
+        return f"{sentence}."
+    return (
+        f"{sentence}; the capacities are assumptions of the twin, not data, so the verdict turns on how accurate "
+        "they are."
+    )
+
+
+def _cite_move(scope: Scope, book: ClaimBook, row) -> str:
+    words = move_words(row.input, row.direction)
+    cited = book.cite_artifact(
+        scope, f"{row.plan_move:.1%}", value=float(row.plan_move),
+        text=f"A move of one input that lets one plan meet R2: {row.plan_move:.1%} {words}",
+        sql=scope.select("max(plan_move)", BREAK_EVEN_TABLE, f"input = {sql_literal(row.input)}"),
+    )
+    return f"{cited} {words}"
+
+
 def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     """Whether the optimised plan meets R2 and, if not, why and what would fix it."""
     worst = _cite_worst_case(plan, scope, book, OPTIMISED)
@@ -327,7 +365,12 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     requirement = f"R2 (at least {SERVICE_TARGET:.0%} of demand served in every {cases} it was fitted to)"
     if worst.verdict == "Y":
         return f"<li>The plan meets {requirement}: the worst case serves {worst.cited}.</li>"
+    reasons = _why_service_target_is_missed(plan, scope, book, worst, requirement)
+    return f"<li>{reasons}{_break_even_sentence(plan, scope, book)}</li>"
 
+
+def _why_service_target_is_missed(plan, scope: Scope, book: ClaimBook, worst, requirement: str) -> str:
+    """The miss, what stands behind it and whether protecting a site would fix it."""
     missed = f"The plan misses {requirement}: the worst case serves {worst.cited}"
     bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
     if _falls_short_of_its_ceiling(bound, worst.served):
@@ -336,12 +379,12 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         ceiling = _cite_ceiling(bound, scope, book)
         if bound.lowest_served_fraction < SERVICE_TARGET:
             return (
-                f"<li>{missed}. No commitment could serve more than {ceiling} in the worst case, so capacity rules "
-                "out the target there, and the plan falls short even of that ceiling.</li>"
+                f"{missed}. No commitment could serve more than {ceiling} in the worst case, so capacity rules "
+                "out the target there, and the plan falls short even of that ceiling."
             )
         return (
-            f"<li>{missed}. Commitments chosen for each case alone, knowing it, could serve up to {ceiling} in "
-            "the worst case, so capacity alone does not explain the miss.</li>"
+            f"{missed}. Commitments chosen for each case alone, knowing it, could serve up to {ceiling} in "
+            "the worst case, so capacity alone does not explain the miss."
         )
 
     at_ceiling = bound is not None and bound.lowest_served_fraction < SERVICE_TARGET
@@ -350,13 +393,13 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         limit = ""
         if at_ceiling:
             limit = f", and no commitment could serve more than {_cite_ceiling(bound, scope, book)} there"
-        return f"<li>{missed}{limit}.{protection}</li>"
+        return f"{missed}{limit}.{protection}"
     if not at_ceiling:
-        return f"<li>{missed}.</li>"
+        return f"{missed}."
     return (
-        f"<li>{missed}. This is a capacity limit: no commitment could serve more than "
+        f"{missed}. This is a capacity limit: no commitment could serve more than "
         f"{_cite_ceiling(bound, scope, book)} there, and reaching {SERVICE_TARGET:.0%} needs "
-        f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short.</li>"
+        f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short."
     )
 
 
