@@ -6,7 +6,11 @@ caused. An offer causes an enrolment through a click, so over the whole log
 
     extra enrolments per click = (offered customers' enrolments
                                   - holdout enrolments per customer x number of offered customers)
-                                 / offers they clicked
+                                 / their clicks on offers
+
+Each click counts, so two clicks on one offer are two, because each follows a separate showing and the
+figure is applied to one showing. This is the average over every offer the log showed. conversion.py says
+how a particular offer differs from it.
 
 Only residential customers are compared, because only their demand reaches the supply plan.
 """
@@ -29,7 +33,7 @@ ALPHA = 0.05
 class ProgramLift:
     # Share of customers who enrolled in the log's last year: holdout (control) against offered (treatment).
     participation: ProportionResult
-    enrolments_per_click: float  # extra enrolments each clicked offer brought, never negative
+    enrolments_per_click: float  # extra enrolments each click on an offer brought, never negative
     # The holdout's own enrolments, which set the base rate subtracted. Few of them make the estimate noisy.
     holdout_enrolments: int
     offered_enrolments: int
@@ -46,10 +50,10 @@ def estimate_lift(customers: pd.DataFrame, events: pd.DataFrame) -> ProgramLift:
     if holdout.empty or offered.empty:
         raise ValueError("measuring lift needs residential customers both in the holdout and outside it")
 
-    # A customer counts once per offer, however often they clicked it.
+    # A customer enrols in an offer once, however often the log repeats it.
     pairs = events.drop_duplicates(["customer_id", "offer_id", "event"])
     enrolments = pairs[pairs["event"] == "enroll"]
-    clicks = int(((pairs["event"] == "click") & pairs["customer_id"].isin(offered)).sum())
+    clicks = int(((events["event"] == "click") & events["customer_id"].isin(offered)).sum())
     if clicks == 0:
         raise ValueError("no offered customer clicked an offer, so there is nothing to measure lift on")
 
