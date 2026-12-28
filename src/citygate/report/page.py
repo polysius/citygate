@@ -15,6 +15,7 @@ from citygate.report.sections_drivers import (
 )
 from citygate.report.sections_flood import flood_section
 from citygate.report.sections_maintenance import maintenance_section
+from citygate.report.sections_monthly import monthly_plan_section
 from citygate.report.sections_plan import assumptions, bottom_line, candidates, requirement_matrix
 from citygate.report.theme import CSS
 
@@ -73,6 +74,7 @@ def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str,
     sections = [
         requirement_matrix(artifacts, context, book),
         candidates(artifacts, context, book),
+        monthly_plan_section(artifacts, context, book),
         flood_section(artifacts, context, book),
         maintenance_section(artifacts, context, book),
         what_changed(artifacts, context, book),
