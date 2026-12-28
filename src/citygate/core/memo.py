@@ -1,7 +1,7 @@
 """Reuse a slow, pure step's result when one process calls it again with equal inputs.
 
-``citygate results`` runs the decision cycle five times, and no what-if changes what the forecaster or
-the recommender reads, so without this each of them is fitted five times over.
+``citygate results`` runs the decision cycle six times, and most what-ifs do not change what the forecaster
+or the recommender reads, so without this each of them would be fitted again for each run.
 """
 
 from __future__ import annotations

@@ -45,8 +45,7 @@ WHAT_IFS: tuple[dict[str, str], ...] = (
     PROGRAMS_OFF,
     {"temperature_shift_f": "-3"},
     # Half the default window: it takes about a quarter off how far the scenarios run above actual send-out. Ten
-    # years takes off
-    # more, but then the plan holds only one weather year per held-out fold.
+    # years takes off more, but then the plan holds only one weather year per held-out fold.
     {"weather_year_count": "15"},
     {"trend_weather_years": "True"},
 )

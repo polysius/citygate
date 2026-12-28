@@ -81,16 +81,18 @@ uv run citygate demo
 ```
 
 The demo needs no network or GPU. It writes the synthetic world, builds the warehouse, runs the decision cycle
-and prints the plan, the capacity each asset loses and the path of the brief. On a shared 4 CPU Linux machine,
-at a load average of 4 to 12 from other jobs, one demo took 10 minutes and 9 minutes of CPU time. The same
-cycle took 3.5 minutes inside `citygate results` at a load average of about 5, so the time depends on the load.
+and prints the plan, the capacity each asset loses and the path of the brief. With `OMP_NUM_THREADS=1`, one
+demo took 77 seconds on a shared 4 CPU Linux machine at a load average of about 4.5, nearly all of it CPU time.
+Without that setting the numerical libraries start their own threads, and on a busier machine runs have taken
+several minutes.
 
-Runs write under `data/`. Set `CITYGATE_DATA_DIR` to write somewhere else, and `CITYGATE_SEED` to change the
+Runs write under `data/`. Set `CITYGATE_DATA_DIR` to write somewhere else, after copying `data/real` into
+that folder, since the runs read the real sources from there. Set `CITYGATE_SEED` to change the
 seed from 7.
 
 To ask what happens if something changes, set a graph variable and run again. Each run regenerates the world
-and solves the whole cycle. On the same machine the `storm_surge_m=3` run took 3.4 minutes and 5.8 minutes of
-CPU time. A certain surge leaves one surge state, so the plan solves 30 cases instead of 120.
+and solves the whole cycle. A certain surge, as with `storm_surge_m=3`, leaves one surge state, so the plan
+solves 30 cases instead of 120 and the run is quicker than the default.
 
 ```
 uv run citygate run --set storm_surge_m=3
@@ -145,8 +147,8 @@ uv run citygate results
 
 It runs the decision cycle on seed 7 and five what-if runs in a temporary data folder, then reads each number
 from the warehouse those runs wrote. It also replans past plan years, refits the plan for the sensitivity
-table, prices the turbine and inspection model errors and resamples the weather years. On the same machine, at a
-load average of 2 to 8, it took 11.5 minutes and 17 minutes of CPU time. `--data-dir DIR` keeps the runs, and
+table, prices the turbine and inspection model errors and resamples the weather years. With `OMP_NUM_THREADS=1`
+it took about 9 minutes on the same machine at a load average of about 5. `--data-dir DIR` keeps the runs, and
 `--out FILE` writes the page somewhere else.
 
 ## Where to look next
