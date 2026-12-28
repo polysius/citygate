@@ -156,8 +156,12 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
                 models.SiteProtection(**row)
                 for row in records(data.site_protection(scope.warehouse, scope.run_id))
             ],
+            service_target=[
+                models.ServiceTarget(**_with_listed_commitments(row))
+                for row in records(data.service_target(scope.warehouse, scope.run_id))
+            ],
             weather_information=[
-                _weather_information(row)
+                models.WeatherInformation(**_with_listed_commitments(row))
                 for row in records(data.weather_information(scope.warehouse, scope.run_id))
             ],
             trended_weather_years=data.requested_weather_trend(scope.warehouse, scope.run_id),
@@ -255,13 +259,13 @@ def _listed(joined: str | None) -> list[str]:
     return joined.split(", ") if joined else []
 
 
-def _weather_information(row: dict) -> models.WeatherInformation:
+def _with_listed_commitments(row: dict) -> dict:
     # A missing list stays None, so that "not applicable" does not read as "none committed".
     commitments = {
         column: None if row[column] is None else _listed(row[column])
         for column in ("peaking_months", "overhaul_months")
     }
-    return models.WeatherInformation(**{**row, **commitments})
+    return {**row, **commitments}
 
 
 def _capacity_ceiling(ceiling: BoundSummary) -> models.CapacityCeiling:

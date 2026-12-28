@@ -157,6 +157,14 @@ def test_a_run_in_which_no_site_floods_reads_the_every_site_row_alone():
         assert data.site_protection(warehouse, "other").empty
 
 
+def test_the_service_target_lists_nothing_protected_first_and_every_site_last(small_settings):
+    with Warehouse(small_settings.warehouse_path, read_only=True) as warehouse:
+        assert data.service_target(warehouse, NEW)["asset_id"].tolist() == ["no site", "LNG-A", "LNG-B", "every site"]
+        assert data.service_target(warehouse, OLD).empty
+    with Warehouse() as warehouse:
+        assert data.service_target(warehouse, "any").empty
+
+
 def test_the_weather_year_count_is_the_years_replayed_not_the_years_asked_for(small_settings):
     scenarios = pd.DataFrame({"run_id": NEW, "scenario": [0, 0, 1, 1, 2, 2]})
     set_weather_year_count(small_settings, NEW, 40)

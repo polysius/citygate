@@ -186,6 +186,14 @@ def add_run(
         "plan": ["optimised", "mean_weather", "perfect_weather_foresight"],
         "expected_cost_musd": [100.0, 107.0 if run_id == OLD_RUN else 102.5, 99.0],
     })
+    # Only the latest run's capacity rules the target out with nothing protected.
+    old = run_id == OLD_RUN
+    service_target = pd.DataFrame({
+        "asset_id": ["no site", "LNG-A"],
+        "status": ["met" if old else "ceiling_short", "met"],
+        "ceiling_served_fraction": [1.0 if old else 0.97, 0.99],
+        "expected_cost_musd": [101.0 if old else None, 99.6],
+    })
     frames = {
         "art_supply_plan": plan, "art_maintenance_schedule": maintenance, "art_capacity_derates": derates,
         "art_recommendations": recommendations,
@@ -193,6 +201,7 @@ def add_run(
         "art_revenue_variance": variance, "art_capacity_surge_states": surge_capacity,
         "art_plan_surge_outcomes": surge_outcomes, "art_forecast_backtest": backtest,
         "art_site_protection": site_protection, "art_weather_information": weather_information,
+        "art_service_target": service_target,
     }
     for table, frame in frames.items():
         stamped = frame.copy()

@@ -9,6 +9,7 @@ from PIL import Image
 from citygate.agent.guardrails import DEFAULT_MAX_CALLS, MAX_QUESTION_CHARS
 from citygate.agent.llm import OFFLINE_MODE
 from citygate.core.settings import Settings
+from citygate.core.warehouse import Warehouse
 from citygate.serve.app import create_app
 from tests.console.small_run import BRIEF_HTML, NEW, OLD, add_failed_run, add_trended_scenarios
 
@@ -117,6 +118,35 @@ def test_plan_lists_the_value_of_protecting_each_flooded_site(client):
     assert protection[2]["resource"] is None
 
 
+def test_plan_says_what_meeting_the_service_target_costs_under_each_protection(client):
+    study = client.get("/plan").json()["service_target"]
+    assert [row["asset_id"] for row in study] == ["no site", "LNG-A", "LNG-B", "every site"]
+    assert study[0] == {
+        "asset_id": "no site",
+        "status": "ceiling_short",
+        "ceiling_served_fraction": 0.97,
+        "expected_cost_musd": None,
+        "added_cost_musd": None,
+        "protection_value_musd": None,
+        "lowest_served_fraction": None,
+        "nominated_mmcf": None,
+        "peaking_months": None,
+        "overhaul_months": None,
+    }
+    assert study[1]["added_cost_musd"] == -0.4
+    assert study[1]["peaking_months"] == ["2027-02"]
+    assert study[3]["peaking_months"] == []
+
+
+def test_plan_passes_through_a_status_and_column_it_does_not_know(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("ALTER TABLE art_service_target ADD COLUMN relative_gap DOUBLE")
+        warehouse.execute("UPDATE art_service_target SET status = 'solver could not tell' WHERE asset_id = 'no site'")
+    study = TestClient(create_app(small_settings)).get("/plan").json()["service_target"]
+    assert study[0]["status"] == "solver could not tell"
+    assert study[0]["relative_gap"] is None
+
+
 def test_plan_compares_planning_for_every_weather_year_with_an_average_winter_and_foresight(client):
     compared = client.get("/plan").json()["weather_information"]
     assert [row["plan"] for row in compared] == ["optimised", "mean_weather", "perfect_weather_foresight"]
@@ -159,6 +189,7 @@ def test_plan_of_a_run_from_before_the_ceilings_returns_none_for_them(client):
     assert plan["capacity_ceiling"] is None
     assert plan["capacity_bound_cases"] == []
     assert plan["site_protection"] == []
+    assert plan["service_target"] == []
 
 
 def test_forecast_gives_each_models_month_ahead_scores_and_none_for_an_older_run(client):

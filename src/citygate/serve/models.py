@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from citygate.agent.guardrails import MAX_QUESTION_CHARS
 
@@ -52,6 +52,26 @@ class SiteProtection(BaseModel):
     # understates what protection is worth. Seeing each year's demand in advance could bias it either way.
     value_musd: float | None
     lowest_served_fraction: float | None  # single worst case with the protection
+
+
+class ServiceTarget(BaseModel):
+    """The cheapest plan that meets the service target in every weather year and surge, for one protection."""
+
+    model_config = ConfigDict(extra="allow")  # columns a newer study stores pass through
+
+    asset_id: str  # "no site" for nothing protected, "every site" for all of them at once
+    # "met", "ceiling_short" (today's contracted capacity rules the target out), "infeasible" (no one plan
+    # serves every case), or another text a newer study stores. Only "met" means the target is met.
+    status: str
+    ceiling_served_fraction: float | None  # the most any commitment could serve in the worst case
+    # The rest is None unless the status is "met".
+    expected_cost_musd: float | None  # leaves out the cost of the protection itself
+    added_cost_musd: float | None  # above the optimised plan, which has no target
+    protection_value_musd: float | None  # None also for "no site" and when "no site" has no cost
+    lowest_served_fraction: float | None  # single worst case
+    nominated_mmcf: float | None  # pipeline gas over the plan year
+    peaking_months: list[str] | None  # "YYYY-MM"; empty when no peaking is contracted
+    overhaul_months: list[str] | None  # "asset_id YYYY-MM"
 
 
 class WeatherInformation(BaseModel):
@@ -134,6 +154,7 @@ class PlanResponse(BaseModel):
     flood_risk_premium_musd: float | None  # what flood risk adds to the optimised plan's expected cost
     surge_states: list[SurgeState]  # empty for a run that did not weigh storm surges
     site_protection: list[SiteProtection]  # most valuable first; empty for a run that did not value it
+    service_target: list[ServiceTarget]  # nothing protected first; empty for a run that did not price the target
     # The optimised plan, the plan for an average winter and perfect foresight; empty for a run without them.
     weather_information: list[WeatherInformation]
     trended_weather_years: bool  # whether the run moved its weather years along the warming trend
