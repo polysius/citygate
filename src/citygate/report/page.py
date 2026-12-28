@@ -7,6 +7,7 @@ import pandas as pd
 from citygate.report.evidence import ClaimBook, esc, method_summary, render_appendix
 from citygate.report.fmt import day_label, month_label
 from citygate.report.inputs import BriefArtifacts, BriefContext
+from citygate.report.sections_changes import since_previous_section
 from citygate.report.sections_drivers import (
     forecast_section,
     quality_section,
@@ -21,6 +22,7 @@ from citygate.report.theme import CSS
 
 CONTENTS = (
     ("bottom-line", "Bottom line"),
+    ("since-previous", "What changed since the previous run"),
     ("reading", "How to read this brief"),
     ("matrix", "Requirements check"),
     ("candidates", "The two plans"),
@@ -71,6 +73,7 @@ def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str,
     book = ClaimBook()
     # Sections are built in page order so claim numbers read top to bottom.
     decision = bottom_line(artifacts, context, book)
+    since_previous = since_previous_section(artifacts, context, book)
     sections = [
         requirement_matrix(artifacts, context, book),
         candidates(artifacts, context, book),
@@ -86,7 +89,7 @@ def render_brief(artifacts: BriefArtifacts, context: BriefContext) -> tuple[str,
         _method_footer(context),
     ]
     # The guide counts the claims, so it is written once every section has made its own.
-    body = [decision, _reading_guide(method_summary(book.claims)), *sections]
+    body = [decision, since_previous, _reading_guide(method_summary(book.claims)), *sections]
     page = _page(artifacts, context, "\n\n".join(body))
     return page, book.frame()
 
