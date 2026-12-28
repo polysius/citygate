@@ -184,7 +184,7 @@ the trend and by the rule of thumb, and costs each plan on the year that followe
 | XCOM123 | `graph`, `hazard` | The node-graph runtime and the storm-surge solver |
 | sysquest | `academy` | The learning engine, with a new curriculum |
 | deep-research | `report` | The cited brief format |
-| ghostty-windows | `console` | The terminal the console and inline charts target |
+| ghostty-windows | none as code; `contrib/ghostty` holds a config | The terminal the console and inline charts target |
 
 [docs/PROVENANCE.md](docs/PROVENANCE.md) lists what was ported from each project, what was left out, and
 why. [docs/decisions.tsv](docs/decisions.tsv) logs each design decision made while building the twin.

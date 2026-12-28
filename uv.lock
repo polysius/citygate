@@ -118,9 +118,6 @@ clip = [
     { name = "torch" },
     { name = "transformers" },
 ]
-deep = [
-    { name = "torch" },
-]
 llm = [
     { name = "anthropic" },
 ]
@@ -153,11 +150,10 @@ requires-dist = [
     { name = "sqlglot", specifier = ">=26" },
     { name = "textual", specifier = ">=1.0" },
     { name = "torch", marker = "extra == 'clip'", specifier = ">=2.6" },
-    { name = "torch", marker = "extra == 'deep'", specifier = ">=2.6" },
     { name = "transformers", marker = "extra == 'clip'", specifier = ">=4.48" },
     { name = "uvicorn", specifier = ">=0.34" },
 ]
-provides-extras = ["llm", "clip", "deep"]
+provides-extras = ["llm", "clip"]
 
 [package.metadata.requires-dev]
 dev = [

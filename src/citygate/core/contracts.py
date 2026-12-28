@@ -88,8 +88,9 @@ class Citation:
 class LakehouseBuild(Artifact):
     """The result of loading bronze, cleaning to silver, gating quality and building gold.
 
-    Downstream modules read gold tables from the warehouse. They take this artifact as an
-    input so that the graph only runs them after a build, and so lineage records it.
+    Downstream modules read gold tables from the warehouse. They take this artifact as an input so that
+    lineage records which build they read, and so that they fail when no build has run. Exec wires, not
+    this input, decide that the build runs first.
     """
 
     KIND: ClassVar[str] = "LakehouseBuild"

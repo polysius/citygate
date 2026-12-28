@@ -425,9 +425,8 @@ one, add a row that names the row it corrects, as the `fix` and `audit` rows do.
   carry it: the real-brief claim check in `tests/report/test_real_run.py`, the end-to-end what-if in
   `tests/integration/test_decision_cycle.py` and the lakehouse speed test in `tests/lakehouse/test_build.py`.
   CI runs `uv run pytest -m "not slow"` (`.github/workflows/ci.yml`). `uv run pytest` runs them as well.
-- `network` is declared for tests that need the internet, with the note that they are skipped unless
-  `CITYGATE_NETWORK_TESTS=1`. At this commit no test uses the marker and no code reads that variable, so a new
-  network test must skip itself.
+- `network` is declared for tests that need the internet. No test carries it today and nothing skips it on
+  its own, so a new network test must skip itself when the network is missing.
 
 **Run a what-if.** Set a graph variable with `--set` and run the cycle again:
 

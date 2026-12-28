@@ -31,8 +31,6 @@ dependencies = [
 llm = ["anthropic>=0.50"]
 # Pretrained CLIP embeddings for inspection search. The default embedder needs neither torch nor a download.
 clip = ["torch>=2.6", "transformers>=4.48"]
-# The LSTM forecaster from lstm-load-forecasting. It lost to seasonal naive there, so it is a challenger only.
-deep = ["torch>=2.6"]
 
 [project.scripts]
 citygate = "citygate.cli:main"
@@ -53,7 +51,7 @@ pythonpath = ["src"]
 addopts = "-q"
 markers = [
     "slow: trains real models end to end; deselect with -m 'not slow'",
-    "network: needs the internet; skipped unless CITYGATE_NETWORK_TESTS=1",
+    "network: needs the internet; no test carries it today, so deselecting it skips nothing",
 ]
 
 [tool.ruff]
