@@ -615,25 +615,44 @@ def value_weather_information(
     The optimised plan was chosen on these years, which favours it against the mean-weather plan.
     ``lowest_served_fraction`` and the commitments are blank for ``PERFECT_WEATHER``, which commits differently
     in every year.
+
+    ``relative_gap`` is the solver's gap of the fit that chose the row's commitments, zero when it proved them
+    optimal to within ``DEFAULT_RELATIVE_GAP``. On ``OPTIMISED`` it is the share of its cost that may sit above
+    the true optimum: the value of the stochastic solution may be understated, and the value of perfect information
+    overstated, by up to that share of the optimised plan's cost. On ``MEAN_WEATHER`` it is the gap of the fit to
+    the mean demand, which does not bound how far the cost on every year would move with a better fit. It is blank
+    for ``PERFECT_WEATHER``, whose one-year solves run with no time limit.
     """
-    mean_fit = solve_supply_plan(
-        demand.mean(axis=0, keepdims=True), prices, assumptions, time_limit_seconds=time_limit_seconds
-    )
-    mean_on_every_year = solve_supply_plan(demand, prices, assumptions, fixed=mean_fit.commitments)
+    mean_fit, mean_on_every_year = plan_for_mean_weather(demand, prices, assumptions, time_limit_seconds)
     # One year is a tiny program, so these solves need no time limit.
     foresight_costs = [perfect_hindsight_outcome(year, prices, assumptions).total_cost_musd for year in demand]
     rows = [
-        _weather_information_row(OPTIMISED, months, optimised),
-        _weather_information_row(MEAN_WEATHER, months, mean_on_every_year),
+        _weather_information_row(OPTIMISED, months, optimised, optimised.relative_gap),
+        # Costing fixed commitments is exact, so the gap that matters is the one of the fit that chose them.
+        _weather_information_row(MEAN_WEATHER, months, mean_on_every_year, mean_fit.relative_gap),
         {"plan": PERFECT_WEATHER, "expected_cost_musd": float(np.mean(foresight_costs))},
     ]
     return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
 
 
-def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan) -> dict:
+def plan_for_mean_weather(
+    demand: np.ndarray,
+    prices: np.ndarray,
+    assumptions: SupplyAssumptions,
+    time_limit_seconds: float | None = None,
+) -> tuple[SolvedPlan, SolvedPlan]:
+    """The fit to the years' mean demand in each month, and its commitments costed on every year."""
+    mean_fit = solve_supply_plan(
+        demand.mean(axis=0, keepdims=True), prices, assumptions, time_limit_seconds=time_limit_seconds
+    )
+    return mean_fit, solve_supply_plan(demand, prices, assumptions, fixed=mean_fit.commitments)
+
+
+def _weather_information_row(name: str, months: tuple[date, ...], plan: SolvedPlan, relative_gap: float) -> dict:
     return {
         "plan": name,
         "expected_cost_musd": plan.expected_cost_musd,
+        "relative_gap": relative_gap,
         "lowest_served_fraction": lowest_served_fraction(plan),
         **_commitment_summary(months, plan.commitments),
     }

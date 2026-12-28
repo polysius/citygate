@@ -156,9 +156,9 @@ def make_plan(
 def make_weather_information(optimised_cost: float) -> pd.DataFrame:
     """The plan for an average winter costs more and serves less; knowing the year in advance saves a little."""
     rows = [
-        ("optimised", optimised_cost, 0.963, 30_000.0, "2027-01, 2027-02, 2027-03", ""),
-        ("mean_weather", optimised_cost + 4.25, 0.901, 29_500.0, "2027-01", ""),
-        ("perfect_weather_foresight", optimised_cost - 1.5, None, None, None, None),
+        ("optimised", optimised_cost, 0.963, 30_000.0, "2027-01, 2027-02, 2027-03", "", 0.0),
+        ("mean_weather", optimised_cost + 4.25, 0.901, 29_500.0, "2027-01", "", 0.0),
+        ("perfect_weather_foresight", optimised_cost - 1.5, None, None, None, None, None),
     ]
     return pd.DataFrame(rows, columns=list(SupplyPlan.WEATHER_INFORMATION_COLUMNS))
 
