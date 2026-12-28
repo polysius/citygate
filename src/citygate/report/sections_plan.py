@@ -11,6 +11,7 @@ from citygate.core.contracts import EVERY_SITE, NO_SITE
 from citygate.decision.capacity_bound import BoundSummary, shortfall_to_target_sql, summarise_capacity_bound
 from citygate.decision.planning import (
     MEAN_WEATHER,
+    NO_PLAN_MEETS,
     OPTIMISED,
     OPTIMISED_OUT_OF_SAMPLE,
     PERFECT_WEATHER,
@@ -18,6 +19,7 @@ from citygate.decision.planning import (
     RULE_OF_THUMB_OUT_OF_SAMPLE,
     SERVICE_TARGET,
     TARGET_MET,
+    UNDECIDED,
     sites_by_value,
 )
 from citygate.report.evidence import DOCUMENT, SQL, ClaimBook, Scope, esc, sql_literal
@@ -278,15 +280,21 @@ def storm_is_certain(surges: pd.DataFrame) -> bool:
     return len(heights) == 1 and heights[0] > 0
 
 
-def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> str:
-    """What protecting one flooded site would do for R2; empty when no single protection would meet it."""
+def _first_protection_meeting_target(plan) -> pd.Series | None:
+    """The most valuable protection whose re-solved plan, with no target set, meets R2; None if none does."""
     if plan.site_protection.empty:
-        return ""
+        return None
     sites = sites_by_value(plan.site_protection)
     meeting = sites[sites["lowest_served_fraction"] >= SERVICE_TARGET]
-    if meeting.empty:
+    return None if meeting.empty else meeting.iloc[0]
+
+
+def _protecting_site_that_meets_target(plan, scope: Scope, book: ClaimBook) -> str:
+    """What protecting one flooded site would do for R2; empty when no single protection would meet it."""
+    site = _first_protection_meeting_target(plan)
+    if site is None:
         return ""
-    site = meeting.iloc[0]
+    sites = sites_by_value(plan.site_protection)
     asset_id = str(site["asset_id"])
     value, lowest = float(site["value_musd"]), float(site["lowest_served_fraction"])
     if asset_id == str(sites.iloc[0]["asset_id"]):
@@ -322,7 +330,7 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
 
     missed = f"The plan misses {requirement}: the worst case serves {worst.cited}"
     bound = summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET)
-    if bound is not None and not bound.is_reached_by(worst.served):
+    if _falls_short_of_its_ceiling(bound, worst.served):
         # The ceiling chooses commitments for each case alone, knowing it, so it is an upper bound on what any
         # plan could serve there, not a level one set of commitments is shown to reach in every case.
         ceiling = _cite_ceiling(bound, scope, book)
@@ -350,6 +358,19 @@ def _service_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         f"{_cite_ceiling(bound, scope, book)} there, and reaching {SERVICE_TARGET:.0%} needs "
         f"{_cite_shortfall(bound, scope, book)} more gas in the months that run short.</li>"
     )
+
+
+def _falls_short_of_its_ceiling(bound, lowest_served: float) -> bool:
+    """Whether the plan's worst case is below what commitments chosen case by case could serve there."""
+    return bound is not None and not bound.is_reached_by(lowest_served)
+
+
+def _protection_named_by_r2_item(plan, lowest_served: float) -> str | None:
+    """The site the R2 item names as meeting R2, so the price item does not name it a second time."""
+    if _falls_short_of_its_ceiling(summarise_capacity_bound(plan.surge_outcomes, SERVICE_TARGET), lowest_served):
+        return None  # that branch of the R2 item names no protection
+    site = _first_protection_meeting_target(plan)
+    return None if site is None else str(site["asset_id"])
 
 
 SERVICE_TARGET_TABLE = "art_service_target"
@@ -400,26 +421,22 @@ def _worth_under_target(plan, scope: Scope, book: ClaimBook, site: pd.Series) ->
     return f"{start} worth up to {worth_cited} a year to the plan under R2."
 
 
+def _more_or_less(change_musd: float) -> str:
+    return "more" if change_musd >= 0 else "less"
+
+
 def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
     """What meeting R2 costs and what protection is then worth; empty when the plan already meets it."""
     lowest = lowest_case_served(plan, OPTIMISED) if not plan.surge_outcomes.empty else None
     if plan.service_target.empty or lowest is None or lowest >= SERVICE_TARGET:
         return ""
     unprotected = plan.service_target.set_index("asset_id").loc[NO_SITE]
-    if unprotected["status"] != TARGET_MET:
-        # The R2 item already says that capacity rules the target out and which protection would meet it.
+    if unprotected["status"] == TARGET_MET:
+        sentence = _price_within_contracts(plan, scope, book, float(unprotected["added_cost_musd"]))
+    else:
+        sentence = _without_a_plan_of_its_own(plan, scope, book, str(unprotected["status"]), lowest)
+    if not sentence:
         return ""
-    site = best_site_under_target(plan.service_target)
-    added = float(unprotected["added_cost_musd"])
-    added_cited = _cite_service_target_figure(
-        scope, book, "added_cost_musd", NO_SITE, added,
-        "Extra expected cost a year of meeting R2 through the plan's own commitments, within today's contracts",
-    )
-    ending = "." if site is None else _worth_under_target(plan, scope, book, site)
-    sentence = (
-        f"Meeting R2 through the plan's own commitments, within today's contracts, would cost {added_cited} a year "
-        f"more{ending}"
-    )
     rests_on = "The storm is certain in this run" if storm_is_certain(plan.surge_outcomes) else (
         "These figures rest on assumed surge probabilities"
     )
@@ -428,6 +445,54 @@ def _cost_of_target_item(plan, scope: Scope, book: ClaimBook) -> str:
         "left out, so on those counts what protection is worth is understated. The plan also sees each weather year's "
         "demand in advance, which could bias it either way.</li>"
     )
+
+
+def _price_within_contracts(plan, scope: Scope, book: ClaimBook, added: float) -> str:
+    """The price of meeting R2 when the plan's own commitments can, and what protection is then worth."""
+    added_cited = _cite_service_target_figure(
+        scope, book, "added_cost_musd", NO_SITE, added,
+        "Change in expected cost a year from meeting R2 through the plan's own commitments, within today's "
+        "contracts",
+    )
+    site = best_site_under_target(plan.service_target)
+    ending = "." if site is None else _worth_under_target(plan, scope, book, site)
+    return (
+        f"Meeting R2 through the plan's own commitments, within today's contracts, would cost {added_cited} a year "
+        f"{_more_or_less(added)}{ending}"
+    )
+
+
+# What the price item says when nothing protected gives a plan that meets R2. A capacity limit is left to the R2
+# item, which names the ceiling and the gas the target needs.
+_NO_UNPROTECTED_PLAN = {
+    NO_PLAN_MEETS: (
+        "Even so, no one plan within today's contracts meets R2 in every case with nothing protected: the "
+        "commitments that serve one case leave another short."
+    ),
+    UNDECIDED: (
+        "The solver ran out of time before it could tell whether a plan within today's contracts meets R2 with "
+        "nothing protected."
+    ),
+}
+
+
+def _without_a_plan_of_its_own(plan, scope: Scope, book: ClaimBook, status: str, lowest: float) -> str:
+    """The item when nothing protected meets R2: why, unless the R2 item says it, and the protection that does."""
+    lead = _NO_UNPROTECTED_PLAN.get(status, "")
+    site = best_site_under_target(plan.service_target)
+    if site is None or str(site["asset_id"]) == _protection_named_by_r2_item(plan, lowest):
+        return lead
+    asset_id, added = str(site["asset_id"]), float(site["added_cost_musd"])
+    added_cited = _cite_service_target_figure(
+        scope, book, "added_cost_musd", asset_id, added,
+        f"Change in expected cost a year from meeting R2 with {asset_id} protected",
+    )
+    protection = (
+        f"With {esc(asset_id)} protected, the cheapest plan that meets R2 within today's contracts is expected to "
+        f"cost {added_cited} a year {_more_or_less(added)} than today's optimised plan, not counting the cost of "
+        "the protection."
+    )
+    return f"{lead} {protection}" if lead else protection
 
 
 WEATHER_INFORMATION_TABLE = "art_weather_information"

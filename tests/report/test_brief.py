@@ -448,14 +448,60 @@ def test_the_bottom_line_prices_r2_and_what_protection_is_worth_under_it(run, br
     assert "could bias it either way" in sentence
 
 
-def test_the_bottom_line_adds_no_price_item_when_only_protection_meets_r2(run, brief_context):
-    # The R2 item already names the capacity limit and the protection; a second item would repeat it.
-    plan = plan_missing_r2_below_the_ceiling()
-    plan = dataclasses.replace(
-        plan, service_target=make_service_target(plan.expected_cost_musd, unprotected_met=False)
+def with_unprotected_status(plan, status: str):
+    """The plan with a service target study in which nothing protected gives a plan meeting R2."""
+    study = make_service_target(plan.expected_cost_musd, unprotected_met=False)
+    study.loc[study["asset_id"] == "no site", "status"] = status
+    return dataclasses.replace(plan, service_target=study)
+
+
+def test_the_bottom_line_names_the_protection_the_study_finds_when_the_r2_item_names_none(run, brief_context):
+    # Below its ceiling the R2 item names no protection, though the study finds LNG-A meets R2.
+    plan = with_unprotected_status(plan_missing_r2_below_the_ceiling(), "ceiling_short")
+
+    sentence = cost_of_target_sentence(run, brief_context, plan)
+
+    assert sentence.startswith(
+        "With LNG-A protected, the cheapest plan that meets R2 within today's contracts is expected to cost $0.20M "
+        "a year more than today's optimised plan, not counting the cost of the protection."
     )
 
+
+def test_the_bottom_line_does_not_name_a_protection_the_r2_item_already_named(run, brief_context):
+    plan = plan_missing_r2_at_the_ceiling(protected_lowest={"LNG-A": 0.985})
+    plan = with_unprotected_status(plan, "ceiling_short")
+
+    assert "Protecting LNG-A from flood would meet it" in bottom_line_r2(run, brief_context, plan)
     assert cost_of_target_sentence(run, brief_context, plan) == ""
+
+
+def test_the_bottom_line_says_no_one_plan_meets_r2_when_each_case_alone_could(run, brief_context):
+    plan = with_unprotected_status(plan_missing_r2_below_the_ceiling(), "infeasible")
+
+    sentence = cost_of_target_sentence(run, brief_context, plan)
+
+    assert sentence.startswith("Even so, no one plan within today's contracts meets R2 in every case")
+    assert "With LNG-A protected" in sentence
+
+
+def test_the_bottom_line_does_not_word_an_undecided_study_as_a_miss(run, brief_context):
+    plan = with_unprotected_status(plan_missing_r2_below_the_ceiling(), "solver could not tell")
+
+    sentence = cost_of_target_sentence(run, brief_context, plan)
+
+    assert sentence.startswith("The solver ran out of time before it could tell")
+    assert "no one plan" not in sentence
+
+
+def test_a_cheaper_plan_meeting_r2_is_worded_as_costing_less(run, brief_context):
+    plan = plan_missing_r2_below_the_ceiling()
+    study = make_service_target(plan.expected_cost_musd)
+    study.loc[study["asset_id"] == "no site", ["expected_cost_musd", "added_cost_musd"]] = (
+        plan.expected_cost_musd - 0.5, -0.5,
+    )
+    plan = dataclasses.replace(plan, service_target=study)
+
+    assert "would cost $0.50M a year less" in cost_of_target_sentence(run, brief_context, plan)
 
 
 def test_the_bottom_line_states_no_price_for_a_target_the_plan_already_meets(run, brief_context):
