@@ -359,6 +359,30 @@ def _weather_information(keys: dict[str, str]) -> pd.DataFrame:
     )
 
 
+def add_plan_changes(settings: Settings) -> None:
+    """Give ``run-new`` a peaking month ``run-old`` lacks, and both runs the outcomes their costs come from.
+
+    The two runs already differ in every nomination and in the month of the one overhaul.
+    """
+    outcomes = pd.DataFrame(
+        {
+            "run_id": [OLD, OLD, NEW, NEW],
+            "strategy": "optimised",
+            "weather_year": [2015, 2016, 2015, 2016],
+            "total_cost_musd": [9.0, 11.0, 19.0, 21.0],
+        }
+    )
+    with Warehouse(settings.warehouse_path) as warehouse:
+        warehouse.append("art_plan_strategy_outcomes", outcomes)
+        warehouse.execute("UPDATE art_supply_plan SET peaking_active = true WHERE run_id = ? AND month = ?",
+                          [NEW, MONTHS[2]])
+
+
+def move_to_another_graph(settings: Settings, run_id: str) -> None:
+    with Warehouse(settings.warehouse_path) as warehouse:
+        warehouse.execute("UPDATE runs SET graph = 'another_graph' WHERE run_id = ?", [run_id])
+
+
 def add_trended_scenarios(settings: Settings, run_id: str, trend_f_per_year: float) -> None:
     """Store the run's scenarios as moved along a warming trend, and the variable that asked for it."""
     scenarios = pd.DataFrame({"run_id": [run_id], "scenario": [0], "trend_f_per_year": [trend_f_per_year]})

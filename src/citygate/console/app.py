@@ -25,7 +25,9 @@ from citygate.decision.break_even import move_words
 from citygate.decision.capacity_bound import BoundSummary
 from citygate.decision.planning import CEILING_SHORT, NO_PLAN_MEETS, TARGET_MET
 from citygate.forecast.scenarios import DEFAULT_WEATHER_YEARS
-from citygate.report.fmt import joined
+from citygate.report.fmt import joined, month_key, musd, plain
+from citygate.report.inputs import MOVED_FRACTION, MOVED_MMCF, PlanChanges
+from citygate.report.sections_changes import DEFAULT_SETTING, NOT_SCHEDULED, signed, signed_musd
 from citygate.report.sections_flood import storm_is_certain
 from citygate.report.sections_plan import (
     SERVICE_TARGET,
@@ -37,6 +39,14 @@ from citygate.report.sections_plan import (
 )
 
 MAX_ANSWER_ROWS = 50
+
+# The month-by-month table's expected flows: the plan column and its header.
+EXPECTED_FLOW_COLUMNS = (
+    ("expected_storage_withdrawn_mmcf", "withdrawn"),
+    ("expected_storage_injected_mmcf", "injected"),
+    ("expected_peaking_mmcf", "peak gas"),
+    ("expected_unserved_mmcf", "unserved"),
+)
 
 
 def _academy_available() -> bool:
@@ -190,6 +200,105 @@ def _break_even_note(moves: pd.DataFrame) -> str:
     return f"{lead} {joined(named, last='or')}; the capacities and limits are assumptions of the twin, not data."
 
 
+def _volume(mmcf: float) -> str:
+    """Whole MMcf, as the brief's monthly tables print it."""
+    # round() first, so that solver noise just below zero does not print as "-0".
+    return "" if pd.isna(mmcf) else f"{round(mmcf):,}"
+
+
+def _monthly_rows(plan: pd.DataFrame, maintenance: pd.DataFrame) -> list[list[str]]:
+    """One row per plan month, then the totals for the year."""
+    if plan.empty:
+        return []
+    starting: dict[str, list[str]] = {}
+    for job in maintenance.itertuples():
+        starting.setdefault(month_key(job.chosen_month), []).append(str(job.asset_id))
+    rows = [
+        [
+            month_key(month["month"]),
+            _volume(month["nomination_mmcf"]),
+            _yes_no(bool(month["peaking_active"])),
+            ", ".join(sorted(starting.get(month_key(month["month"]), []))) or "none",
+            _volume(month["mean_demand_mmcf"]),
+            *(_volume(month[column]) for column, _ in EXPECTED_FLOW_COLUMNS),
+        ]
+        for month in plan.to_dict("records")
+    ]
+    # min_count leaves the total blank, not 0, for a run that did not store the column.
+    total = {
+        column: _volume(plan[column].sum(min_count=1))
+        for column in ("nomination_mmcf", "mean_demand_mmcf", *(column for column, _ in EXPECTED_FLOW_COLUMNS))
+    }
+    peaking_months = int(plan["peaking_active"].astype(bool).sum())
+    rows.append([
+        "total",
+        total["nomination_mmcf"],
+        f"{peaking_months} mo",
+        str(len(maintenance)),
+        total["mean_demand_mmcf"],
+        *(total[column] for column, _ in EXPECTED_FLOW_COLUMNS),
+    ])
+    return rows
+
+
+def _changes_note(changes: PlanChanges | None, has_plan: bool) -> str:
+    """What moved since the previous run. It does not say which input moved which part of the plan."""
+    if changes is None:
+        if not has_plan:
+            return "This run has no supply plan to compare."
+        return "No earlier run of this graph in the warehouse has a plan to compare with."
+
+    lines = [f"Compared with run {changes.previous_run_id}, the latest earlier run of this graph with a plan."]
+    if changes.previous_plan_span is not None:
+        first, last = changes.previous_plan_span
+        lines.append(
+            f"The previous run planned {first} to {last}. Months are compared only where both runs plan them, "
+            "and the demand totals cover different months."
+        )
+    lines.append(
+        f"Nominations that moved by more than {MOVED_FRACTION:.0%} or {plain(MOVED_MMCF)} MMcf: "
+        f"{len(changes.moved_months) or 'none'}"
+    )
+    lines += [
+        f"  {month}  {moved.before:,.0f} to {moved.after:,.0f} MMcf ({signed(moved.change, 0)})"
+        for month, moved in changes.moved_months
+    ]
+    lines.append(f"Peaking months added: {', '.join(changes.peaking_added) or 'none'}")
+    lines.append(f"Peaking months dropped: {', '.join(changes.peaking_dropped) or 'none'}")
+    lines.append(f"Overhauls that changed: {len(changes.moved_overhauls) or 'none'}")
+    lines += [
+        f"  {asset}  {before or NOT_SCHEDULED} to {after or NOT_SCHEDULED}"
+        for asset, before, after in changes.moved_overhauls
+    ]
+    cost = changes.expected_cost_musd
+    if cost is not None:
+        basis = "held out weather years" if changes.cost_on_held_out_weather else "in sample"
+        lines.append(
+            f"Expected cost, {basis}: {musd(cost.before)} to {musd(cost.after)} ({signed_musd(cost.change)})"
+        )
+    served = changes.lowest_served_fraction
+    if served is not None:
+        lines.append(
+            f"Lowest served in any fitted weather year and surge: {service(served.before)} to "
+            f"{service(served.after)} ({signed(served.change * 100, 2)} points)"
+        )
+    demand, price = changes.demand_mmcf, changes.citygate_price
+    lines.append(
+        f"Expected demand over the plan year: {demand.before:,.0f} to {demand.after:,.0f} MMcf "
+        f"({signed(demand.change, 0)})"
+    )
+    lines.append(
+        f"Mean citygate price: ${price.before:,.2f} to ${price.after:,.2f} per Mcf ({signed(price.change, 2)})"
+    )
+    lines.append(f"Settings that differ: {len(changes.changed_settings) or 'none'}")
+    lines += [
+        f"  {name}  {before or DEFAULT_SETTING} to {after or DEFAULT_SETTING}"
+        for name, before, after in changes.changed_settings
+    ]
+    lines.append("This shows what moved. It does not say which input moved which part of the plan.")
+    return "\n".join(lines)
+
+
 class CitygateConsole(App):
     CSS = f"""
     Screen {{ background: {theme.BACKGROUND}; color: {theme.FOREGROUND}; }}
@@ -257,6 +366,15 @@ class CitygateConsole(App):
                 yield Static(id="service-target-note", classes="muted")
                 yield Static("Monthly nomination against capacity", classes="heading")
                 yield Static(id="plan-bars")
+                yield Static("The plan month by month, MMcf", classes="heading")
+                yield DataTable(id="monthly", cursor_type="row")
+                yield Static(
+                    "An overhaul is listed in the month it starts. Demand, storage, peak gas and unserved are what "
+                    "the plan expects over its weather years, not commitments.",
+                    classes="muted",
+                )
+                yield Static("What changed since the previous run", classes="heading")
+                yield Static(id="changes")
                 yield Static("Capacity derates by asset and reason", classes="heading")
                 yield DataTable(id="derates", cursor_type="row")
                 yield Static("Turbine overhauls: the month the plan chose", classes="heading")
@@ -325,6 +443,9 @@ class CitygateConsole(App):
         self._show_site_protection(view)
         self._show_service_target(view)
         self.query_one("#plan-bars", Static).update(charts.plan_bars(view.plan))
+        self._show_monthly(view)
+        # Text, so that a setting's brackets are not read as markup.
+        self.query_one("#changes", Static).update(Text(_changes_note(view.changes, not view.plan.empty)))
         fill_table(
             self.query_one("#derates", DataTable),
             ("asset", "resource", "reason", "asset-months lost"),
@@ -349,6 +470,16 @@ class CitygateConsole(App):
         if view.reduction_mmcf is not None:
             lines.append(f"Efficiency programs remove {view.reduction_mmcf:,.0f} MMcf of residential demand.")
         self.query_one("#reduction", Static).update("\n".join(lines))
+
+    def _show_monthly(self, view: data.RunView) -> None:
+        fill_table(
+            self.query_one("#monthly", DataTable),
+            (
+                "month", "nominated", "peaking", "overhauls", "demand",
+                *(header for _, header in EXPECTED_FLOW_COLUMNS),
+            ),
+            _monthly_rows(view.plan, view.maintenance),
+        )
 
     def _show_strategies(self, view: data.RunView) -> None:
         ceiling = view.capacity_ceiling

@@ -22,6 +22,7 @@ from citygate.console.data import records
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.decision.capacity_bound import BoundSummary
+from citygate.report.inputs import BeforeAfter, PlanChanges
 from citygate.report.sections_plan import SERVICE_TARGET
 from citygate.serve import models
 from citygate.vision import serve as vision_serve
@@ -169,6 +170,7 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
             trend_f_per_year=data.weather_trend_f_per_year(scope.warehouse, scope.run_id),
             capacity_ceiling=None if ceiling is None else _capacity_ceiling(ceiling),
             capacity_bound_cases=[] if ceiling is None else [_bound_case(row) for row in records(surge_cases)],
+            since_previous=_since_previous(data.changes_since_previous(scope.warehouse, scope.run_id)),
         )
 
     @app.get("/capacity", response_model=models.CapacityResponse)
@@ -253,6 +255,38 @@ def create_app(settings: Settings, *, live: bool = False, searcher=None) -> Fast
 def _strategy(row: dict, ceiling: BoundSummary | None) -> models.Strategy:
     is_limit = data.worst_case_is_capacity_limit(row["lowest_served_fraction"], ceiling)
     return models.Strategy(**row, worst_case_is_capacity_limit=is_limit)
+
+
+def _first_of(month: str | None) -> str | None:
+    """A YYYY-MM month as the date the other month fields of the response use."""
+    return None if month is None else f"{month}-01"
+
+
+def _change(figure: BeforeAfter | None) -> models.Change | None:
+    if figure is None:
+        return None
+    return models.Change(before=figure.before, after=figure.after, change=figure.change)
+
+
+def _since_previous(changes: PlanChanges | None) -> models.SincePrevious | None:
+    if changes is None:
+        return None
+    return models.SincePrevious(
+        previous_run_id=changes.previous_run_id,
+        moved_months=[
+            models.MovedMonth(month=_first_of(month), before_mmcf=moved.before, after_mmcf=moved.after)
+            for month, moved in changes.moved_months
+        ],
+        peaking_months_added=[_first_of(month) for month in changes.peaking_added],
+        peaking_months_dropped=[_first_of(month) for month in changes.peaking_dropped],
+        moved_overhauls=[
+            models.MovedOverhaul(asset_id=asset, before_month=_first_of(before), after_month=_first_of(after))
+            for asset, before, after in changes.moved_overhauls
+        ],
+        cost_on_held_out_weather=changes.cost_on_held_out_weather,
+        expected_cost_musd=_change(changes.expected_cost_musd),
+        lowest_served_fraction=_change(changes.lowest_served_fraction),
+    )
 
 
 def _listed(joined: str | None) -> list[str]:

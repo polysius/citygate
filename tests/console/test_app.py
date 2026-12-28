@@ -9,7 +9,14 @@ from textual.widgets import DataTable, Input, OptionList, RichLog, Static, Tabbe
 from citygate.console.app import CitygateConsole
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
-from tests.console.small_run import NEW, OLD, set_weather_trend, set_weather_year_count
+from tests.console.small_run import (
+    NEW,
+    OLD,
+    add_plan_changes,
+    move_to_another_graph,
+    set_weather_trend,
+    set_weather_year_count,
+)
 
 SIZE = (150, 60)
 
@@ -332,3 +339,59 @@ async def test_plan_tab_names_no_move_for_a_run_that_stored_none(small_settings)
     app = CitygateConsole(small_settings, run_id=OLD)
     async with app.run_test(size=SIZE):
         assert "One plan would meet R2" not in _text(app, "#service-target-note")
+
+
+NO_PREVIOUS_RUN = "No earlier run of this graph in the warehouse has a plan to compare with."
+
+
+@pilot_test
+async def test_plan_tab_shows_the_plan_month_by_month_with_a_total(small_settings):
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=(100, 50)):
+        assert _cells(app, "#monthly") == [
+            ["2027-01", "200", "no", "none", "90", "0", "20", "0", "0"],
+            ["2027-02", "600", "yes", "CS-B", "280", "30", "0", "15", "2"],
+            ["2027-03", "400", "no", "none", "190", "10", "0", "0", "0"],
+            ["total", "1,200", "1 mo", "1", "560", "40", "20", "15", "2"],
+        ]
+        table = app.query_one("#monthly", DataTable)
+        assert table.virtual_size.width <= table.size.width  # no sideways scroll at 100 columns
+
+
+@pilot_test
+async def test_plan_tab_leaves_the_flows_blank_for_a_run_that_did_not_store_them(small_settings):
+    with Warehouse(small_settings.warehouse_path) as warehouse:
+        warehouse.execute("UPDATE art_supply_plan SET expected_unserved_mmcf = NULL")
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert [row[-1] for row in _cells(app, "#monthly")] == ["", "", "", ""]
+
+
+@pilot_test
+async def test_plan_tab_says_when_there_is_no_previous_run(small_settings):
+    app = CitygateConsole(small_settings, run_id=OLD)
+    async with app.run_test(size=SIZE):
+        assert _text(app, "#changes") == NO_PREVIOUS_RUN
+
+
+@pilot_test
+async def test_plan_tab_lists_what_moved_since_the_previous_run(small_settings):
+    add_plan_changes(small_settings)
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        note = _text(app, "#changes")
+        assert f"Compared with run {OLD}" in note
+        assert "  2027-02  300 to 600 MMcf (+300)" in note
+        assert "Peaking months added: 2027-03\nPeaking months dropped: none" in note
+        assert "  CS-B  2027-01 to 2027-02" in note
+        assert "Expected cost, in sample: $10.00M to $20.00M (+$10.00M)" in note
+        assert "Expected demand over the plan year: 560 to 560 MMcf (0)" in note
+        assert "Settings that differ: none" in note
+
+
+@pilot_test
+async def test_plan_tab_does_not_compare_with_a_run_of_another_graph(small_settings):
+    move_to_another_graph(small_settings, OLD)
+    app = CitygateConsole(small_settings)
+    async with app.run_test(size=SIZE):
+        assert _text(app, "#changes") == NO_PREVIOUS_RUN

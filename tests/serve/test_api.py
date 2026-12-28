@@ -11,7 +11,15 @@ from citygate.agent.llm import OFFLINE_MODE
 from citygate.core.settings import Settings
 from citygate.core.warehouse import Warehouse
 from citygate.serve.app import create_app
-from tests.console.small_run import BRIEF_HTML, NEW, OLD, add_failed_run, add_trended_scenarios
+from tests.console.small_run import (
+    BRIEF_HTML,
+    NEW,
+    OLD,
+    add_failed_run,
+    add_plan_changes,
+    add_trended_scenarios,
+    move_to_another_graph,
+)
 
 
 @pytest.fixture
@@ -362,3 +370,31 @@ def test_plan_lists_how_far_each_assumption_has_to_move_to_meet_the_service_targ
     }
     assert moves[2]["plan_move"] is None
     assert client.get("/plan", params={"run_id": OLD}).json()["break_even"] == []
+
+
+def test_plan_of_the_first_run_has_nothing_since_a_previous_one(client):
+    assert client.get("/plan", params={"run_id": OLD}).json()["since_previous"] is None
+
+
+def test_plan_says_what_moved_since_the_previous_run(small_settings):
+    add_plan_changes(small_settings)
+    changes = TestClient(create_app(small_settings)).get("/plan").json()["since_previous"]
+    assert changes == {
+        "previous_run_id": OLD,
+        "moved_months": [
+            {"month": "2027-01-01", "before_mmcf": 100.0, "after_mmcf": 200.0},
+            {"month": "2027-02-01", "before_mmcf": 300.0, "after_mmcf": 600.0},
+            {"month": "2027-03-01", "before_mmcf": 200.0, "after_mmcf": 400.0},
+        ],
+        "peaking_months_added": ["2027-03-01"],
+        "peaking_months_dropped": [],
+        "moved_overhauls": [{"asset_id": "CS-B", "before_month": "2027-01-01", "after_month": "2027-02-01"}],
+        "cost_on_held_out_weather": False,
+        "expected_cost_musd": {"before": 10.0, "after": 20.0, "change": 10.0},
+        "lowest_served_fraction": {"before": 0.97, "after": 0.97, "change": 0.0},
+    }
+
+
+def test_plan_does_not_compare_with_a_run_of_another_graph(small_settings):
+    move_to_another_graph(small_settings, OLD)
+    assert TestClient(create_app(small_settings)).get("/plan").json()["since_previous"] is None

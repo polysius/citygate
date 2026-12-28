@@ -164,6 +164,39 @@ class Overhaul(BaseModel):
     kept_usual_date: bool | None
 
 
+class Change(BaseModel):
+    """One figure in the previous run and in this one."""
+
+    before: float
+    after: float
+    change: float
+
+
+class MovedMonth(BaseModel):
+    month: str
+    before_mmcf: float
+    after_mmcf: float
+
+
+class MovedOverhaul(BaseModel):
+    asset_id: str
+    before_month: str | None  # None when that run did not schedule it
+    after_month: str | None
+
+
+class SincePrevious(BaseModel):
+    """What moved since the latest earlier run of this graph with a plan. Months are first-of-month dates."""
+
+    previous_run_id: str
+    moved_months: list[MovedMonth]  # pipeline nominations that moved by more than 1% or 100 MMcf
+    peaking_months_added: list[str]
+    peaking_months_dropped: list[str]
+    moved_overhauls: list[MovedOverhaul]
+    cost_on_held_out_weather: bool  # False when the two expected costs are in sample
+    expected_cost_musd: Change | None  # None when either run did not store it
+    lowest_served_fraction: Change | None  # single worst case; None when either run did not store it
+
+
 class PlanResponse(BaseModel):
     run_id: str
     months: list[PlanMonth]
@@ -182,6 +215,7 @@ class PlanResponse(BaseModel):
     trend_f_per_year: float | None  # that trend in degrees F a year; None for years replayed as recorded
     capacity_ceiling: CapacityCeiling | None  # None for runs written before ceilings were stored
     capacity_bound_cases: list[CapacityBoundCase]  # empty for runs written before ceilings were stored
+    since_previous: SincePrevious | None  # None without an earlier run to compare with
 
 
 class CapacityMonth(BaseModel):
